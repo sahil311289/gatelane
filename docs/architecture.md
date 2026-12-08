@@ -1,0 +1,78 @@
+# How Jarvis fits together
+
+Four moving parts, one queue, one process.
+
+```
+ ┌────────────┐   long poll    ┌──────────────────────────────┐
+ │  Telegram  │◀──────────────▶│  bridge (node, one process)  │
+ │  your chat │   text/photos  │                              │
+ └────────────┘                │  commands.mjs  → what you said
+                               │  queue.mjs     → the task list
+                               │  runs.mjs      → the pipeline
+                               │  sort.mjs      → the daily order
+                               │  rules.mjs     → how it behaves
+                               └───────┬───────────────┬──────┘
+                                       │               │
+                         spawns        │               │  git
+                                       ▼               ▼
+                              ┌────────────────┐  ┌──────────────┐
+                              │ cline CLI      │  │ queue repo   │
+                              │ (the agent)    │  │ work repo    │
+                              └───────┬────────┘  └──────────────┘
+                                      │ model calls
+                              ┌───────▼────────┐
+                              │ OpenRouter or  │
+                              │ local LLM      │
+                              └────────────────┘
+```
+
+## The one rule everything follows
+
+The queue file is the source of truth. A task exists in exactly one of four
+sections, and every command is a move between them:
+
+```
+Backlog ──approve──▶ Approved for Execution ──start──▶ In Progress ──ship──▶ Done
+```
+
+Nothing is invented by the bot: `start` takes the head of the approved list, and
+a task only reaches Done when you say "ship it" (or `AUTO_SHIP=true` says you do
+not want to be asked).
+
+## A task, step by step
+
+1. **Pick.** `start next` reads the queue (or your Jira/GitHub source) and takes
+   the first approved task.
+2. **Branch.** `agent/<slug-from-the-title>` is created from your base branch, or
+   checked out if it already exists, so a rework continues where it stopped.
+3. **Prompt.** The task, the repo's `.clinerules`, the branch and the gate command
+   are assembled into one prompt (`cline.mjs: buildPrompt`).
+4. **Run.** `cline --cwd <repo> --model … --auto-approve true --json` runs with a
+   timeout that kills the whole process group if it hangs.
+5. **Gate.** `GATE_COMMAND` runs in the repo. A red gate stops the task from
+   committing when `REQUIRE_GATE=true` (the default).
+6. **Commit and push** on the task branch only — never on the base branch.
+7. **Report.** Exit code, gate result, the last 20 lines of agent output, and the
+   branch name come back to the chat.
+8. **Ship.** `ship it` merges into the base branch and writes the Done record with
+   the merge commit's branch name.
+
+## Why the queue lives in its own repo
+
+The queue is the thing you edit most and it is not code. In its own repo it
+commits separately, your work repo's history stays about the work, and one queue
+can drive several repos if you want that. Set `QUEUE_REPO`; leave it empty and the
+queue sits in the work repo.
+
+## Where state lives
+
+| State | Where |
+|---|---|
+| tasks | the queue file (or Jira/GitHub) |
+| your answers | `.env`, mode `0600` |
+| agent sessions | `~/.cline` (Cline's own store) |
+| screenshots and logs | `EVIDENCE_DIR`, `logs/` |
+| the poll offset and last-run times | memory of the running process; a restart re-reads Telegram from the top |
+
+Nothing is in a database, so a restart is always safe: the worst case is that a
+message that arrived while the process was down is handled when it comes back.

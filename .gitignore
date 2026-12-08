@@ -1,0 +1,28 @@
+# secrets and local state - never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+token*
+telegram_bot_token
+stack/data/
+
+# bridge runtime
+bridge/node_modules/
+bridge/*.log
+logs/
+*.log
+.cline/
+runs/
+
+# editors and OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# generated
+build/
+dist/
+coverage/

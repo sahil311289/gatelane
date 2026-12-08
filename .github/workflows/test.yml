@@ -1,0 +1,50 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  node:
+    name: node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: parse every file
+        run: make lint
+
+      - name: unit tests
+        run: make test
+
+      - name: end to end, with fakes
+        run: make smoke
+
+  scripts:
+    name: wizard and doctor load
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: wizard parses and exports what the tests use
+        run: |
+          node --check scripts/wizard.mjs
+          node --check scripts/doctor.mjs
+          node --check scripts/smoke.mjs
+      - name: doctor reports a missing .env instead of crashing
+        run: |
+          set +e
+          node scripts/doctor.mjs
+          code=$?
+          set -e
+          test "$code" -ne 0

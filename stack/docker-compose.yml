@@ -1,0 +1,52 @@
+# A local model for Jarvis, when you do not want to pay per token.
+#
+#   make local          # start it
+#   make stop           # stop it
+#   make logs           # watch it
+#
+# Then in .env, either run `make wizard` and choose "local", or set:
+#   MODEL_ORDER=local
+#   LOCAL_LLM_BASE_URL=http://localhost:11434
+#   LOCAL_LLM_MODEL=qwen2.5-coder:7b
+#
+# The first start pulls the model (a few GB). GPU is used when Docker can see one;
+# on a machine without a GPU it still runs, just slowly.
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: jarvis-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=30m
+    # Uncomment when you have an NVIDIA GPU and the container toolkit installed.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+    restart: unless-stopped
+
+  # Pulls the model once, then exits. Keeps `make local` a one-liner.
+  pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "OLLAMA_HOST=http://ollama:11434 ollama pull ${LOCAL_MODEL:-qwen2.5-coder:7b}"
+    restart: "no"
+
+volumes:
+  ollama:

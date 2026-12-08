@@ -1,0 +1,82 @@
+# Cost model
+
+What a task costs, and where the money actually goes.
+
+## The shape of a task
+
+A task is a conversation: the agent reads files, edits, runs the gate, maybe repeats.
+Cost scales with **tokens read**, not with how long you waited.
+
+| Part | Rough tokens | Note |
+|---|---|---|
+| system prompt + `.clinerules` | 1–3k per turn | paid on every turn; keep the rules short |
+| the task brief | 200–2k | one entry from the queue |
+| files it reads | 2–50k | the big variable: whole files, not snippets |
+| its own edits | 1–10k | written back out |
+| gate output it reads | 0.5–5k | a full suite log is expensive |
+
+## The rates, checked 2026-12-07
+
+From `openrouter.ai/models`:
+
+| Model | Input | Output |
+|---|---|---|
+| deepseek/deepseek-v4.1-flash-1017 (default) | $0.02/M | $0.20/M |
+| qwen/qwen3-coder | $0.30/M | $1.00/M |
+| openai/gpt-5 | $1.25/M | $10.00/M |
+| anthropic/claude-sonnet-4.5 | $3.00/M | $15.00/M |
+
+## Worked examples
+
+Input dominates: the agent re-sends the conversation every turn, so a 20-turn task
+with a 30k-token context has already read about 600k tokens even if it never opened
+another file.
+
+| Task | In | Out | DeepSeek | GPT-5 | Sonnet 4.5 |
+|---|---|---|---|---|---|
+| one file, one gate run | 150k | 8k | $0.005 | $0.27 | $0.57 |
+| a normal task, 20 turns | 600k | 20k | $0.016 | $0.95 | $2.10 |
+| 60 turns and a big log | 2M | 60k | $0.052 | $3.10 | $6.90 |
+
+Ten normal tasks a day on the default is about **16 cents**; the same ten on Sonnet is
+about **$21**. That gap, not the ranking, is why DeepSeek is the default for both
+roles until a task proves it needs more.
+
+The gate is the hidden cost multiplier:
+
+| Behaviour | Cost |
+|---|---|
+| run the suite once at the end | baseline |
+| run it after every edit | 3–10× |
+
+On the default those multipliers are fractions of a cent, which is why it is cheap to
+be generous with context there and expensive to be sloppy on a frontier model.
+| read a 2,000-line failure log | adds a lot, and rarely helps |
+
+So say the narrowest gate in the task when you can: "gate: `go test ./pkg/server`".
+
+## Cheaper without being worse
+
+1. **Two models.** Sorting on a cheap model, coding on whatever the task needs.
+2. **A local model for routine work.** `MODEL_ORDER=local,openrouter` takes the
+   rename-and-test jobs off the bill.
+3. **Tight briefs.** A task that names the file and the test costs a third of "make
+   the reports better".
+4. **One task per branch.** Rework from a clean branch is cheaper than one giant
+   task that has to re-read everything.
+5. **`AUTO_UPDATE_MINUTES=0`.** Automatic starts are great, but they spend without
+   you watching.
+
+## What it never does
+
+- No retry storm: a timeout kills the run instead of letting it loop.
+- No background polling of a model. The only waiting is Telegram's long poll, which
+  is free.
+- No telemetry of ours to pay for.
+
+## Tracking it yourself
+
+Each provider has usage pages (OpenRouter: *Activity*; Ollama: local, free). The
+bridge tells you the branch, the gate result and the agent's exit code per task, so
+you can line up spend with outcomes and drop the tasks that cost more than they
+return.

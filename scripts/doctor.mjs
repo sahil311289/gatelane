@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// `make doctor` - checks a setup without changing it. Every failure prints the
+// exact fix, because the point is to not spend an evening guessing.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import process from 'node:process';
+
+import { readEnvFile } from '../bridge/src/env.mjs';
+import { isGitRepo, queueSections, looksLikeQueue } from '../bridge/src/detect.mjs';
+import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../bridge/src/probe.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const results = [];
+
+function record(ok, label, detail = '', fix = '') {
+  results.push({ ok, label, detail, fix });
+}
+
+function which(name) {
+  const probe = process.platform === 'win32' ? 'where' : 'which';
+  const out = spawnSync(probe, [name], { encoding: 'utf8' });
+  return out.status === 0 ? String(out.stdout).split('\n')[0].trim() : '';
+}
+
+export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch } = {}) {
+  results.length = 0;
+
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  record(nodeMajor >= 20, `node ${process.version}`, '', nodeMajor >= 20 ? '' : 'Install Node 20+ from nodejs.org');
+
+  for (const [tool, fix] of [
+    ['git', 'Install git: https://git-scm.com'],
+    ['cline', 'Install Cline: npm i -g cline'],
+  ]) {
+    const path = which(tool);
+    record(Boolean(path), `${tool} ${path || 'not found'}`, '', path ? '' : fix);
+  }
+
+  if (!existsSync(envPath)) {
+    record(false, '.env exists', envPath, 'Run make wizard');
+    return results;
+  }
+  record(true, '.env exists', envPath);
+
+  const { values } = await readEnvFile(envPath);
+
+  const token = values.TELEGRAM_BOT_TOKEN ?? '';
+  if (!token) {
+    record(false, 'TELEGRAM_BOT_TOKEN set', '', 'Run make wizard, step 2');
+  } else {
+    const me = await getMe(token, { fetchImpl });
+    record(me.ok, `bot token ${me.ok ? `@${me.username}` : 'rejected'}`, me.ok ? '' : me.error, me.ok ? '' : 'Check the token with BotFather, then rerun make wizard');
+  }
+
+  const chatId = values.TELEGRAM_CHAT_ID ?? '';
+  record(/^-?\d+$/.test(chatId), 'TELEGRAM_CHAT_ID is a number', chatId || 'empty', chatId ? '' : 'Run make wizard, step 3');
+
+  const repo = values.AGENT_REPO ?? '';
+  const repoOk = Boolean(repo) && isGitRepo(repo);
+  record(repoOk, 'AGENT_REPO is a git repo', repo || 'empty', repoOk ? '' : 'Run make wizard, step 4, and point it at the repo the agent should work in');
+
+  const queueRepo = values.QUEUE_REPO ?? '';
+  if (queueRepo) {
+    const queueOk = isGitRepo(queueRepo);
+    record(queueOk, 'QUEUE_REPO is a git repo', queueRepo, queueOk ? '' : 'Run make wizard, step 5, or point it at a real clone');
+  }
+  const queueRoot = queueRepo || repo;
+
+  if (repoOk) {
+    const queueName = values.QUEUE_FILE || 'README.md';
+    const queuePath = join(queueRoot, queueName);
+    if (!existsSync(queuePath)) {
+      record(false, `queue file ${queueName}`, 'missing', 'Run make wizard, step 5, to create one');
+    } else {
+      const text = await readFile(queuePath, 'utf8');
+      const ok = looksLikeQueue(text);
+      const counts = queueSections(text);
+      record(
+        ok,
+        `queue file ${queueName}`,
+        ok
+          ? `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`
+          : 'missing one of the four sections',
+        ok ? '' : 'Add the headings: Approved for Execution, In Progress, Done, Backlog',
+      );
+      if (counts.inProgress !== null && counts.inProgress > 1) {
+        record(false, 'In Progress cap', `${counts.inProgress} tasks open`, 'Keep one task in progress at a time');
+      }
+    }
+  }
+
+  record(Boolean((values.GATE_COMMAND ?? '').trim()), 'GATE_COMMAND set', values.GATE_COMMAND || 'empty', values.GATE_COMMAND ? '' : 'Run make wizard, step 4');
+
+  if (String(values.PR_MODE || '').toLowerCase() === 'true') {
+    const ghPath = which('gh');
+    record(Boolean(ghPath), `gh ${ghPath || 'not found'}`, '', ghPath ? '' : 'PR_MODE needs the GitHub CLI: https://cli.github.com');
+  }
+
+  const order = (values.MODEL_ORDER || 'openrouter').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const provider of order) {
+    if (provider === 'openrouter') {
+      const key = values.OPENROUTER_API_KEY ?? '';
+      if (!key) {
+        record(false, 'OpenRouter key', 'empty', 'Run make wizard, step 6, or choose the local model');
+        continue;
+      }
+      const check = await checkOpenRouter(key, { fetchImpl });
+      record(check.ok, `OpenRouter key ${check.ok ? 'accepted' : 'rejected'}`, check.ok ? check.label || '' : check.error, check.ok ? '' : 'Replace the key at openrouter.ai/keys');
+      record(Boolean(values.OPENROUTER_MODEL), 'OpenRouter model', values.OPENROUTER_MODEL || 'empty', values.OPENROUTER_MODEL ? '' : 'Set OPENROUTER_MODEL in .env');
+    }
+    if (provider === 'local') {
+      const base = values.LOCAL_LLM_BASE_URL ?? '';
+      if (!base) {
+        record(false, 'Local model URL', 'empty', 'Run make wizard, step 6, or start it with make local');
+        continue;
+      }
+      const check = await checkLocalModel(base, values.LOCAL_LLM_MODEL ?? '', { fetchImpl });
+      record(
+        check.ok,
+        `local model at ${normalizeBaseUrl(base)}`,
+        check.ok ? `${check.models.length} model(s)` : check.error,
+        check.ok ? '' : 'Start the server (make local) and check the model name',
+      );
+    }
+  }
+
+  const source = (values.TASK_SOURCE || 'file').toLowerCase();
+  record(['file', 'github', 'jira'].includes(source), 'TASK_SOURCE', source, '');
+  if (source === 'github') {
+    record(Boolean(values.GITHUB_TOKEN), 'GITHUB_TOKEN set', '', values.GITHUB_TOKEN ? '' : 'Run make wizard, step 6');
+    record(/^[\w.-]+\/[\w.-]+$/.test(values.GITHUB_REPO || ''), 'GITHUB_REPO owner/name', values.GITHUB_REPO || 'empty', '');
+  }
+  if (source === 'jira') {
+    record(Boolean(values.JIRA_BASE_URL), 'JIRA_BASE_URL set', values.JIRA_BASE_URL || 'empty', '');
+    record(Boolean(values.JIRA_API_TOKEN), 'JIRA_API_TOKEN set', '', values.JIRA_API_TOKEN ? '' : 'Run make wizard, step 6');
+  }
+
+  record(Number(values.TASK_TIMEOUT_MINUTES ?? '0') > 0, 'TASK_TIMEOUT_MINUTES', `${values.TASK_TIMEOUT_MINUTES || 'unset'} min`, Number(values.TASK_TIMEOUT_MINUTES) > 0 ? '' : 'Set it in .env, e.g. 45');
+
+  return results;
+}
+
+function print(list) {
+  let failures = 0;
+  for (const item of list) {
+    if (!item.ok) failures += 1;
+    const mark = item.ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗\x1b[0m';
+    console.log(`  ${mark} ${item.label}${item.detail ? ` - ${item.detail}` : ''}`);
+    if (!item.ok && item.fix) console.log(`      fix: ${item.fix}`);
+  }
+  console.log('');
+  console.log(failures === 0 ? '  Everything checks out.' : `  ${failures} thing${failures === 1 ? '' : 's'} to fix above.`);
+  return failures;
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  console.log('\n  Jarvis doctor\n');
+  const list = await doctor();
+  process.exitCode = print(list) === 0 ? 0 : 1;
+}

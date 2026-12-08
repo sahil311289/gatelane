@@ -1,0 +1,179 @@
+// .env reading and writing. The file is the only state the bridge keeps, so it
+// has to survive a wizard run that only changes one answer.
+
+import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+
+export const ENV_KEYS = [
+  'TELEGRAM_BOT_TOKEN',
+  'TELEGRAM_CHAT_ID',
+  'AGENT_REPO',
+  'QUEUE_REPO',
+  'QUEUE_FILE',
+  'GATE_COMMAND',
+  'BRANCH_PREFIX',
+  'GIT_REMOTE',
+  'GIT_BASE_BRANCH',
+  'OPENROUTER_API_KEY',
+  'OPENROUTER_MODEL',
+  'OPENROUTER_CODING_MODEL',
+  'OPENROUTER_SORT_MODEL',
+  'LOCAL_LLM_BASE_URL',
+  'LOCAL_LLM_MODEL',
+  'MODEL_ORDER',
+  'TASK_TIMEOUT_MINUTES',
+  'SORT_TIME',
+  'MAX_CONCURRENT_TASKS',
+  'AUTO_START_NEXT',
+  'AUTO_UPDATE_MINUTES',
+  'AUTO_SHIP',
+  'MERGE_REQUIRES_APPROVAL',
+  'REQUIRE_GATE',
+  'CONVENTIONAL_COMMITS',
+  'PR_MODE',
+  'MAX_TASKS_PER_DAY',
+  'MAX_RUN_MINUTES_PER_DAY',
+  'TASK_SOURCE',
+  'GITHUB_TOKEN',
+  'GITHUB_REPO',
+  'GITHUB_LABEL_APPROVED',
+  'GITHUB_LABEL_IN_PROGRESS',
+  'GITHUB_LABEL_DONE',
+  'GITHUB_PROJECT_NUMBER',
+  'GITHUB_PROJECT_STATUS_FIELD',
+  'GITHUB_PROJECT_IN_PROGRESS',
+  'GITHUB_PROJECT_DONE',
+  'JIRA_BASE_URL',
+  'JIRA_EMAIL',
+  'JIRA_API_TOKEN',
+  'JIRA_JQL',
+  'JIRA_JQL_BACKLOG',
+  'JIRA_PROJECT_KEY',
+  'JIRA_STATUS_APPROVED',
+  'JIRA_STATUS_IN_PROGRESS',
+  'JIRA_STATUS_DONE',
+  'NOTIFY_GATES',
+  'NOTIFY_DIFF',
+  'EVIDENCE_DIR',
+  'LOG_LEVEL',
+];
+
+// Plain KEY=value, one per line. Quotes are optional and stripped, # comments
+// and blank lines are ignored, and anything the wizard does not know about is
+// kept so hand-written notes survive.
+export function parseEnv(text) {
+  const values = {};
+  const order = [];
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    let value = line.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    values[key] = value;
+    if (!order.includes(key)) order.push(key);
+  }
+  return { values, order };
+}
+
+export function serializeEnv(values, order = ENV_KEYS, extraKeys = []) {
+  const keys = [...ENV_KEYS.filter((k) => k in values), ...extraKeys.filter((k) => k in values)];
+  const lines = [
+    '# Written by `make wizard`. Safe to edit by hand; keep this file private.',
+    '# The bridge reads it at start. Re-run the wizard to change anything.',
+    '',
+  ];
+  let lastGroup = '';
+  for (const key of keys) {
+    const group = groupOf(key);
+    if (group !== lastGroup) {
+      lines.push(`# ${group}`);
+      lastGroup = group;
+    }
+    lines.push(`${key}=${values[key] ?? ''}`);
+  }
+  const unknown = order.filter((k) => !keys.includes(k));
+  if (unknown.length) {
+    lines.push('', '# Kept from your previous file');
+    for (const key of unknown) lines.push(`${key}=${values[key]}`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+const RAW_RULES = [
+  'MAX_CONCURRENT_TASKS',
+  'AUTO_START_NEXT',
+  'AUTO_UPDATE_MINUTES',
+  'AUTO_SHIP',
+  'MERGE_REQUIRES_APPROVAL',
+  'REQUIRE_GATE',
+  'CONVENTIONAL_COMMITS',
+  'PR_MODE',
+  'MAX_TASKS_PER_DAY',
+  'MAX_RUN_MINUTES_PER_DAY',
+  'BRANCH_PREFIX',
+];
+
+function groupOf(key) {
+  if (key.startsWith('TELEGRAM_')) return 'Telegram';
+  if (['AGENT_REPO', 'QUEUE_REPO', 'QUEUE_FILE', 'GATE_COMMAND', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
+    return 'The repo the agent works in';
+  }
+  if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER') return 'Models';
+  if (key === 'TASK_SOURCE' || key.startsWith('GITHUB_') || key.startsWith('JIRA_')) return 'Tasks come from';
+  if (RAW_RULES.includes(key)) return 'Rules';
+  return 'Behaviour';
+}
+
+export async function readEnvFile(path) {
+  if (!existsSync(path)) return { values: {}, order: [] };
+  const text = await readFile(path, 'utf8');
+  return parseEnv(text);
+}
+
+// Write through a temp file and rename, so a crash never leaves half a .env.
+// 0600: the token inside is enough to drive the bot.
+export async function writeEnvFile(path, values, order) {
+  const tmp = `${path}.tmp`;
+  await writeFile(tmp, serializeEnv(values, order), { mode: 0o600 });
+  await rename(tmp, path);
+  await chmod(path, 0o600);
+}
+
+export function envSummary(values) {
+  const mask = (v) => {
+    const s = String(v ?? '');
+    if (!s) return '(not set)';
+    if (s.length <= 8) return `${s.slice(0, 2)}…`;
+    return `${s.slice(0, 4)}…${s.slice(-4)}`;
+  };
+  return [
+    ['Bot token', mask(values.TELEGRAM_BOT_TOKEN)],
+    ['Chat id', values.TELEGRAM_CHAT_ID || '(not set)'],
+    ['Repo', values.AGENT_REPO || '(not set)'],
+    ['Queue repo', values.QUEUE_REPO || '(same as the work repo)'],
+    ['Queue file', values.QUEUE_FILE || 'README.md'],
+    ['Gate command', values.GATE_COMMAND || '(not set)'],
+    ['Model order', values.MODEL_ORDER || 'openrouter'],
+    ['Coding model', values.OPENROUTER_CODING_MODEL || '(not set)'],
+    ['Sorting model', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL || '(not set)'],
+    ['Sort time', values.SORT_TIME || '06:00'],
+    ['Tasks from', values.TASK_SOURCE || 'file'],
+    ['Tasks at a time', values.MAX_CONCURRENT_TASKS || '1'],
+    ['Auto updates', Number(values.AUTO_UPDATE_MINUTES || 0) > 0 ? `every ${values.AUTO_UPDATE_MINUTES} min` : 'off'],
+    ['Merging', values.PR_MODE === 'true' ? 'pull request' : 'local merge'],
+    ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
+    ['Local model', values.LOCAL_LLM_MODEL || '(not set)'],
+    ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
+    ['Evidence dir', values.EVIDENCE_DIR || './evidence'],
+  ];
+}

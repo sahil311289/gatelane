@@ -1,0 +1,71 @@
+# Telegram setup, the parts that matter
+
+You need one bot and one chat id. Five minutes.
+
+## 1. Make the bot
+
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot`.
+2. Pick a name ("Jarvis") and a username ending in `bot` (`my_jarvis_bot`).
+3. It replies with a token that looks like `8123456789:AAH...`. That is
+   `TELEGRAM_BOT_TOKEN`. Treat it like a password: anyone holding it can read the
+   bot's messages and send as it.
+
+The wizard checks the token with `getMe` before saving it, so a typo fails at once
+and you see the bot's username.
+
+## 2. Keep it off the public listing
+
+BotFather → `/setjoingroups` → **Disable** (unless you want it in a group), and
+`/setprivacy` → **Enable**. A bot that only answers you does not need either, but
+disabling them means a stranger cannot add your bot to a group and read what the
+agent says.
+
+## 3. Your chat id
+
+The bridge answers exactly one chat id and ignores everything else, so a leaked
+token cannot spend your money on someone else's tasks.
+
+Easiest: run `make wizard`, choose "Read it from your next message", and send the
+bot anything. It fills the id in.
+
+By hand: send the bot a message, then
+
+```sh
+TOKEN=... # your token
+curl -s "https://api.telegram.org/bot$TOKEN/getUpdates" | grep -o '"chat":{"id":[-0-9]*'
+```
+
+The number is `TELEGRAM_CHAT_ID`. Private chats are positive; group chats are
+negative (`-100…` is normal for supergroups).
+
+## 4. Something that can block you
+
+- **A webhook is set.** `getUpdates` returns `409 Conflict` when a webhook is
+  registered. Clear it: `curl "https://api.telegram.org/bot$TOKEN/deleteWebhook"`.
+- **Two bridges at once.** Both poll, both see half the messages. Run one.
+- **Bot can't message first.** You must send it a message before it can reply.
+- **Rate limits.** Telegram allows about 30 messages a second to one chat; the
+  bridge sends a handful per task, so this only matters if you script it.
+
+## 5. What the chat looks like
+
+```
+you: help
+jarvis: Jarvis commands
+        start N        run approved task N (or "start next")
+        …
+
+you: start next
+jarvis: On it: start next
+jarvis: Finished: **Add CSV export to reports.**
+        branch: `agent/add-csv-export-to-reports`
+        agent: exit 0
+        gate: passed — npm test
+        pushed `agent/add-csv-export-to-reports`
+
+        Reply "ship it" to merge, or "rework <note>" to try again.
+```
+
+Photos the agent produces in `EVIDENCE_DIR` are posted back with `sendPhoto`, so a
+UI change can be seen from your phone. Files (`diff`, logs) arrive with
+`sendDocument`.

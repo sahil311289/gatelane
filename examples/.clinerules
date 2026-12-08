@@ -1,0 +1,34 @@
+# Rules for the agent in this repo. Copy to your repo as `.clinerules`,
+# or merge these lines into the file you already have.
+#
+# Everything here is part of the prompt for every task, so keep it short and
+# factual. Long prose costs tokens on every run and gets ignored.
+
+## Non-negotiables
+
+- Never commit to `main` (or the base branch). Work only on the branch you were
+  given.
+- Never force-push, never rewrite history, never `git checkout --` someone's work.
+- Never delete a test to make a suite pass. Fix the code or report the failure.
+- Never invent a dependency. If you think one is needed, say so and stop.
+- Never touch secrets: no reading `.env`, no printing tokens, no committing keys.
+
+## Before you say you are done
+
+- The gate command must pass. Run it once at the end, not after every edit.
+- Every change has a reason that is in the task. No drive-by refactors.
+- If you added or changed behaviour, add or change a test for it.
+- If you could not finish, say exactly where you stopped and why.
+
+## Style
+
+- Match the file you are editing: same naming, same formatting, same idioms.
+- Small commits are better than one big one, but one task is one branch.
+- Prefer clarity over cleverness; this code will be read by someone tired.
+
+## How to report back
+
+- What you changed, file by file.
+- The gate result, verbatim, in one line.
+- Anything you did not do, and why.
+- Never claim a test passed unless you ran it.

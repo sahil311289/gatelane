@@ -1,0 +1,287 @@
+// One message in, one reply out. The loop around it only moves bytes; every side
+// effect is passed in through `ctx`, so the whole thing is testable without
+// Telegram, git or a model.
+
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { HELP, parseCommand } from './commands.mjs';
+import { addBacklog, approveBacklog, queueCounts } from './queue.mjs';
+import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
+import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
+import { applyOrder, readOrder, saveOrder } from './order.mjs';
+import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
+import { describeUsage, todayUsage } from './usage.mjs';
+import { runOneOff, runShip, runStart } from './runs.mjs';
+
+export function queuePaths(values) {
+  const root = values.QUEUE_REPO && values.QUEUE_REPO.trim() ? values.QUEUE_REPO : values.AGENT_REPO;
+  return { root, file: join(root, values.QUEUE_FILE || 'README.md') };
+}
+
+export async function readQueueFile(values, { read = readFile } = {}) {
+  const { file } = queuePaths(values);
+  try {
+    return { ok: true, text: await read(file, 'utf8'), file };
+  } catch (error) {
+    return { ok: false, error: `cannot read ${file}: ${error?.message ?? error}`, file };
+  }
+}
+
+export async function writeQueueFile(values, text, { write = writeFile } = {}) {
+  const { file } = queuePaths(values);
+  await write(file, text);
+  return { ok: true, file };
+}
+
+export async function handleCommand({ text, ctx }) {
+  const command = parseCommand(text);
+  const { values } = ctx;
+
+  switch (command.kind) {
+    case 'empty':
+      return { reply: '' };
+    case 'help':
+      return { reply: HELP };
+    case 'status':
+      return { reply: await statusReply({ ctx }) };
+    case 'rules':
+      return {
+        reply: `${describeRules(readWorkflowRules(values))}\n\nChange any of it: run ${'`'}make wizard${'`'} again; it shows these values and lets you keep or change each one.`,
+      };
+    case 'approve':
+      return approveReply({ ctx, command });
+    case 'add':
+      return addReply({ ctx, command });
+    case 'sort':
+      return { reply: await sortQueue({ ctx, force: true }) };
+    case 'start':
+      return { reply: await runStart({ ctx, target: command.target }) };
+    case 'rework':
+      return { reply: await runStart({ ctx, target: 'next', note: command.note, rework: true }) };
+    case 'ship':
+      return { reply: await runShip({ ctx }) };
+    case 'stop':
+      return { reply: stopReply({ ctx }) };
+    case 'logs':
+      return { reply: await logsReply({ ctx, asFile: command.asFile }) };
+    case 'files': {
+      const files = ctx.git?.changedFiles?.() ?? [];
+      return { reply: files.length ? files.join('\n') : 'No changes on this branch.' };
+    }
+    case 'diff': {
+      const diff = ctx.git?.diff?.() ?? '';
+      if (!diff) return { reply: 'No diff to show.' };
+      return { reply: diff.length > 3500 ? `${diff.slice(0, 3500)}\n… (truncated)` : diff };
+    }
+    case 'unknown':
+      return { reply: `${command.hint}\n\n${HELP}` };
+    default:
+      return { reply: await runOneOff({ ctx, text: command.text ?? text }) };
+  }
+}
+
+// Everything below works on the queue file. When a tracker is the source, the same
+// commands go to the tracker instead, and a provider that cannot do something says
+// so rather than editing a file nobody reads.
+function sourceKind(ctx) {
+  return String(ctx.values.TASK_SOURCE || 'file').toLowerCase();
+}
+
+function needsTrackerSupport(ctx, what, fn) {
+  return sourceKind(ctx) !== 'file' && !fn
+    ? `${what} is not available for ${sourceKind(ctx)} yet.`
+    : '';
+}
+
+async function logsReply({ ctx, asFile = false }) {
+  const logs = await listRunLogs(ctx.values);
+  if (!logs.length) return 'No run logs yet.';
+  const newest = logs[0];
+  const read = await readRunLog(newest.path);
+  if (!read.ok) return read.error;
+  if (asFile && ctx.telegram?.sendDocument) {
+    const sent = await ctx.telegram.sendDocument({
+      filename: newest.name,
+      content: read.text,
+      caption: `${logs.length} log(s) kept; this is the newest.`,
+    });
+    return sent?.ok ? `Sent ${newest.name}.` : `Could not send it: ${sent?.error ?? 'unknown error'}`;
+  }
+  return `Newest of ${logs.length} log(s): ${newest.name}
+
+\`\`\`
+${tailLines(read.text, 60)}
+\`\`\``;
+}
+
+async function statusReply({ ctx }) {
+  const kind = String(ctx.values.TASK_SOURCE || 'file').toLowerCase();
+  if (ctx.source) {
+    const listed = await ctx.source.list({ status: 'approved' });
+    const lines = [`tasks from: ${kind}`];
+    if (!listed.ok) lines.push(`could not read them: ${listed.error}`);
+    else {
+      lines.push(`approved there: ${listed.tasks.length}`);
+      for (const task of listed.tasks.slice(0, 3)) lines.push(`- ${task.title || task.id}`);
+    }
+    if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
+    if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
+    return lines.join('\n');
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  const counts = queueCounts(queue.text);
+  const lines = [
+    `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`,
+  ];
+  if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
+  if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
+  lines.push(describeUsage(await todayUsage(ctx.values, ctx), readWorkflowRules(ctx.values)));
+  const sorted = lastSortedAt(queue.text);
+  lines.push(sorted ? `last sort: ${sorted}` : 'never sorted');
+  return lines.join('\n');
+}
+
+async function approveReply({ ctx, command }) {
+  if (sourceKind(ctx) !== 'file') {
+    const missing = needsTrackerSupport(ctx, 'approve', ctx.source?.approve);
+    if (missing) return { reply: missing };
+    if (!ctx.source?.listBacklog) return { reply: `approve needs a backlog list, which ${sourceKind(ctx)} does not have here.` };
+    const backlog = await ctx.source.listBacklog();
+    if (!backlog.ok) return { reply: `Could not read the backlog: ${backlog.error}` };
+    const picked = [];
+    for (const number of command.numbers) {
+      const task = backlog.tasks[number - 1];
+      if (task) picked.push(task);
+    }
+    if (!picked.length) return { reply: 'None of those backlog numbers exist there.' };
+    const moved = [];
+    for (const task of picked) {
+      const result = await ctx.source.approve(task);
+      if (!result.ok) return { reply: `Approved ${moved.length} then stopped: ${result.error}` };
+      moved.push(task.title || task.id);
+    }
+    return { reply: `Approved in ${sourceKind(ctx)}: ${moved.join(', ')}. Reply "start next" to run one.` };
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return { reply: queue.error };
+  const result = approveBacklog(queue.text, command.numbers);
+  if (!result.ok) return { reply: result.error };
+  await writeQueueFile(ctx.values, result.text, ctx);
+  return { reply: `Approved ${command.numbers.join(', ')}. Reply "start next" to run it.` };
+}
+
+async function addReply({ ctx, command }) {
+  if (sourceKind(ctx) !== 'file') {
+    const missing = needsTrackerSupport(ctx, 'add', ctx.source?.create);
+    if (missing) return { reply: missing };
+    const created = await ctx.source.create({ title: command.task, approve: command.approve });
+    if (!created.ok) return { reply: `Could not create it: ${created.error}` };
+    const where = created.task?.id || created.key || 'the tracker';
+    return {
+      reply: command.approve
+        ? `Created ${where} and approved it. Reply "start next" to run it.`
+        : `Created ${where} in the backlog. Reply "approve N" when you want it run.`,
+    };
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return { reply: queue.error };
+  const added = addBacklog(queue.text, command.task);
+  if (!added.ok) return { reply: added.error };
+  let next = added.text;
+  if (command.approve) {
+    const counts = queueCounts(next);
+    const approved = approveBacklog(next, [counts.backlog]);
+    if (approved.ok) next = approved.text;
+  }
+  await writeQueueFile(ctx.values, next, ctx);
+  return {
+    reply: command.approve
+      ? 'Added and approved. Reply "start next" to run it.'
+      : 'Added to the backlog. Reply "approve N" when you want it run.',
+  };
+}
+
+function stopReply({ ctx }) {
+  if (!ctx.state?.childKill) return { reply: 'Nothing is running.' };
+  ctx.state.childKill();
+  return { reply: 'Stopped.' };
+}
+
+// The daily sort and `sort now`: read the approved list, ask the sorting model
+// for an order, write it back with a stamp so it will not run again today.
+export async function sortQueue({ ctx, force = false }) {
+  const { values, llm } = ctx;
+  if (sourceKind(ctx) !== 'file') return sortTracker({ ctx, force });
+  const queue = await readQueueFile(values, ctx);
+  if (!queue.ok) return queue.error;
+  const due = force
+    ? { due: true }
+    : dueForSort({ lastSortStamp: lastSortedAt(queue.text), sortTime: values.SORT_TIME });
+  if (!due.due) return `Not sorting: ${due.reason}.`;
+
+  const { entries } = readApproved(queue.text);
+  if (entries.length < 2) return 'Nothing to sort: fewer than two approved tasks.';
+  if (!llm) return 'No model configured, so the queue was left alone.';
+
+  const list = entries.map((e, i) => `${i + 1}. ${e.text.split('\n')[0]}`).join('\n');
+  const answer = await llm.chat({
+    forSort: true,
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You order a software backlog. Reply with the task numbers in the order they should be done, best first, as a comma separated list and nothing else. Judge by value, risk, and what blocks what.',
+      },
+      { role: 'user', content: list },
+    ],
+  });
+  if (!answer.ok) return `Sort failed: ${answer.error}`;
+  const order = parseOrderAnswer(answer.text, entries.length);
+  const sorted = reorderApproved(queue.text, order);
+  if (!sorted.ok) return sorted.error;
+  if (sorted.changed) await writeQueueFile(values, sorted.text, ctx);
+  return `Sorted ${entries.length} approved tasks with ${answer.model}.`;
+}
+
+// Trackers cannot be re-ordered by API (GitHub has no issue order; Jira priority
+// is too coarse), so the sort records today's order and `start next` follows it.
+async function sortTracker({ ctx, force }) {
+  const { values, llm, source } = ctx;
+  if (!source?.list) return `Not sorting: ${sourceKind(ctx)} has no task list here.`;
+  const kind = sourceKind(ctx);
+
+  const order = await readOrder(values, ctx);
+  const today = stampOf(new Date());
+  if (!force && order.date === today) return 'Not sorting: already sorted today.';
+
+  const listed = await source.list({ status: 'approved' });
+  if (!listed.ok) return `Not sorting: could not read ${kind}: ${listed.error}`;
+  const tasks = listed.tasks ?? [];
+  if (tasks.length < 2) return 'Nothing to sort: fewer than two approved tasks.';
+  if (!llm) return 'No model configured, so the order was left alone.';
+
+  const list = tasks.map((task, i) => `${i + 1}. ${task.title || task.id}`).join('\n');
+  const answer = await llm.chat({
+    forSort: true,
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You order a software backlog. Reply with the task numbers in the order they should be done, best first, as a comma separated list and nothing else. Judge by value, risk, and what blocks what.',
+      },
+      { role: 'user', content: list },
+    ],
+  });
+  if (!answer.ok) return `Sort failed: ${answer.error}`;
+
+  const indexes = parseOrderAnswer(answer.text, tasks.length);
+  const ordered = [
+    ...indexes.map((i) => tasks[i]),
+    ...tasks.filter((_, i) => !indexes.includes(i)),
+  ];
+  const saved = await saveOrder(values, ordered.map((task) => task.id), ctx);
+  if (!saved.ok) return `Sorted, but could not record it: ${saved.error}`;
+  return `Sorted ${tasks.length} approved ${kind} tasks with ${answer.model}; "start next" follows that order today.`;
+}

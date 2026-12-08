@@ -1,0 +1,644 @@
+#!/usr/bin/env node
+// `make wizard` - every value Jarvis needs, asked for in order and checked as
+// you type, ending in a working .env. Re-runnable: existing answers are offered
+// as defaults, so changing one thing does not mean answering everything again.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import process from 'node:process';
+
+import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
+import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
+import {
+  detectGateCommand,
+  detectLanguages,
+  findQueueFile,
+  looksLikeQueue,
+  queueSections,
+  QUEUE_TEMPLATE,
+} from '../bridge/src/detect.mjs';
+import { ensureRepo, parseRepoInput, recommendedQueuePath } from '../bridge/src/repo.mjs';
+import { parseSortTime } from '../bridge/src/sort.mjs';
+import { readRules as readWorkflowRules } from '../bridge/src/rules.mjs';
+import {
+  checkGithubRepo,
+  checkJira,
+  checkLocalModel,
+  checkOpenRouter,
+  getMe,
+  listOpenRouterModels,
+  waitForChatId,
+} from '../bridge/src/probe.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const STEPS = 10;
+
+export const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+
+export const OPENROUTER_SHORTLIST = [
+  { id: DEFAULT_MODEL, hint: 'DeepSeek: #1 on OpenRouter by usage, cheapest per task' },
+  { id: 'anthropic/claude-sonnet-4.5', hint: 'strong all-rounder when a task is hard' },
+  { id: 'openai/gpt-5', hint: 'long files, careful refactors' },
+  { id: 'google/gemini-2.5-pro', hint: 'cheap reasoning, large context' },
+  { id: 'qwen/qwen3-coder', hint: 'code-first, good value' },
+  { id: 'deepseek/deepseek-chat', hint: 'cheapest usable' },
+];
+
+function commandPath(name, runCommand = spawnSync) {
+  const which = process.platform === 'win32' ? 'where' : 'which';
+  const out = runCommand(which, [name], { encoding: 'utf8' });
+  if (out?.status !== 0) return '';
+  return String(out.stdout ?? '').split('\n')[0].trim();
+}
+
+export async function runWizard({
+  prompter,
+  fetchImpl = fetch,
+  cwd = process.cwd(),
+  envPath = join(ROOT, '.env'),
+  runCommand = spawnSync,
+  sleep,
+  log = console.log,
+} = {}) {
+  if (!prompter) throw new Error('runWizard needs a prompter');
+
+  const existing = await readEnvFile(envPath);
+  const values = { ...existing.values };
+  const order = [...existing.order];
+
+  prompter.line(bold('\n  Jarvis setup'));
+  prompter.line(dim('  Eight questions. Every answer is checked before it is saved.'));
+  prompter.line(dim(`  Writing ${envPath}`));
+
+  // 1. tools ---------------------------------------------------------------
+  prompter.step(1, STEPS, 'The three tools');
+  const nodeVersion = process.version.replace(/^v/, '');
+  const found = {
+    node: nodeVersion,
+    git: commandPath('git', runCommand),
+    cline: commandPath('cline', runCommand),
+  };
+  for (const name of ['node', 'git', 'cline']) {
+    if (found[name]) prompter.ok(name === 'node' ? `node v${nodeVersion}` : `${name} at ${found[name]}`);
+    else prompter.fail(`${name} not found on PATH`);
+  }
+  if (!found.node) {
+    prompter.fail('Node 20 or newer is required. Install it from nodejs.org, then run make wizard again.');
+    return { written: false, reason: 'node-missing' };
+  }
+  const missing = ['git', 'cline'].filter((name) => !found[name]);
+  if (missing.length) {
+    prompter.info(`Install the rest first: ${missing.join(', ')}. Cline: npm i -g cline`);
+    const goOn = await prompter.yesNo('Continue anyway and fix it later?', { defaultValue: false });
+    if (!goOn) return { written: false, reason: `missing:${missing.join(',')}` };
+  }
+
+  // 2. bot token -----------------------------------------------------------
+  prompter.step(2, STEPS, 'Telegram bot token');
+  prompter.info('BotFather in Telegram: /newbot, then copy the token it gives you.');
+  let token = values.TELEGRAM_BOT_TOKEN ?? '';
+  if (token) {
+    const keep = await prompter.yesNo('Keep the token already saved?', { defaultValue: true });
+    if (!keep) token = '';
+  }
+  while (!token) {
+    const candidate = await prompter.secret('Token', {
+      validate: (v) => (v.includes(':') ? null : 'A bot token looks like 123456789:AA...'),
+    });
+    prompter.info('Checking with Telegram...');
+    const me = await getMe(candidate, { fetchImpl });
+    if (!me.ok) {
+      prompter.fail(`Telegram says: ${me.error}`);
+      continue;
+    }
+    prompter.ok(`This is @${me.username || me.name}.`);
+    token = candidate;
+  }
+  values.TELEGRAM_BOT_TOKEN = token;
+
+  // 3. chat id -------------------------------------------------------------
+  prompter.step(3, STEPS, 'Your chat id');
+  prompter.info('Only this chat can talk to the bot, so a leaked token cannot spend your money.');
+  let chatId = '';
+  const knownChat = values.TELEGRAM_CHAT_ID ?? '';
+  if (knownChat) {
+    const keep = await prompter.yesNo(`Keep chat id ${knownChat}?`, { defaultValue: true });
+    if (keep) chatId = knownChat;
+  }
+  if (!chatId) {
+    const how = await prompter.choice(
+      'How should I get it?',
+      [
+        { value: 'wait', label: 'Read it from your next message', hint: 'recommended' },
+        { value: 'type', label: 'I will type it' },
+      ],
+      { defaultValue: 'wait' },
+    );
+    if (how === 'wait') {
+      prompter.info('Open your bot in Telegram and send it any message now.');
+      prompter.info('Waiting up to 90 seconds...');
+      const seen = await waitForChatId(token, { fetchImpl, sleep });
+      if (seen.ok) {
+        chatId = seen.chatId;
+        prompter.ok(`Found chat ${chatId}${seen.chatTitle ? ` (${seen.chatTitle})` : ''}.`);
+      } else {
+        prompter.warn(`Could not read it: ${seen.error}`);
+      }
+    }
+    while (!chatId) {
+      chatId = await prompter.ask('Chat id', {
+        help: 'A number. Group chats are negative, e.g. -1001234567890.',
+        validate: (v) => (/^-?\d+$/.test(v) ? null : 'Chat ids are numbers'),
+      });
+    }
+  }
+  values.TELEGRAM_CHAT_ID = chatId;
+
+  // 4. repo ----------------------------------------------------------------
+  prompter.step(4, STEPS, 'The repo the agent works in');
+  prompter.info('A local folder. Jarvis never clones the work repo, so there is no git auth to get wrong.');
+  let workRepo = '';
+  let cloneParent = '';
+  while (!workRepo) {
+    const typed = await prompter.ask('Path to the work repo', {
+      defaultValue: values.AGENT_REPO || '',
+      help: 'Absolute or ~/... If it lives on GitHub, clone it yourself first and point Jarvis at the folder.',
+      validate: (v) =>
+        parseRepoInput(v, cwd).kind === 'github'
+          ? 'Use a local path: git clone it yourself, then give me the folder'
+          : null,
+    });
+    // Belt and braces: the check is repeated outside the prompt so a GitHub slug
+    // can never reach the clone path for the work repo.
+    if (parseRepoInput(typed, cwd).kind === 'github') {
+      prompter.fail('The work repo must already be on this machine. Clone it yourself, then enter its path.');
+      continue;
+    }
+    const resolved = ensureRepo(typed, { cwd, runCommand });
+    if (!resolved.ok) {
+      prompter.fail(resolved.error);
+      const retry = await prompter.yesNo('Try another path?', { defaultValue: true });
+      if (!retry) return { written: false, reason: 'no-repo' };
+      continue;
+    }
+    workRepo = resolved.path;
+  }
+  values.AGENT_REPO = workRepo;
+  const languages = detectLanguages(workRepo);
+  prompter.ok(`${workRepo}${languages.length ? ` (${languages.join(', ')})` : ''}`);
+
+  const suggestedGate = detectGateCommand(workRepo) || values.GATE_COMMAND || 'npm test';
+  prompter.info('This command must pass before anything is committed.');
+  values.GATE_COMMAND = await prompter.ask('Gate command', {
+    defaultValue: suggestedGate,
+    validate: (v) => (v.trim() ? null : 'A gate command is required; use "true" to skip gates'),
+  });
+
+  // 5. queue ---------------------------------------------------------------
+  prompter.step(5, STEPS, 'Where the task queue lives');
+  prompter.info('A queue in its own repo keeps task edits out of your code history.');
+  const existingSameRepo = Boolean(values.QUEUE_FILE) && !values.QUEUE_REPO;
+  const queueHow = await prompter.choice(
+    'Where should the queue file live?',
+    [
+      { value: 'separate', label: 'In its own repo', hint: 'recommended: queue commits stay separate' },
+      { value: 'same', label: 'Inside the work repo', hint: 'simplest, but queue edits land in code commits' },
+    ],
+    { defaultValue: existingSameRepo ? 'same' : 'separate' },
+  );
+
+  let queueRoot = workRepo;
+  if (queueHow === 'separate') {
+    const recommended = recommendedQueuePath(workRepo);
+    prompter.info(`Recommended: ${recommended} - next to your work repo, one cd .. away.`);
+    let queueDir = '';
+    while (!queueDir) {
+      const typed = await prompter.ask('Queue repo (path or owner/repo)', {
+        defaultValue: values.QUEUE_REPO || recommended,
+        help: 'Enter accepts the recommended spot next to the work repo; a new folder is created and git-initialised.',
+      });
+      const parsed = parseRepoInput(typed, cwd);
+      if (parsed.kind === 'github' && !cloneParent) {
+        prompter.info('A queue repo on GitHub uses the git credentials this machine already has.');
+        cloneParent = await prompter.ask('Clone into which folder?', {
+          defaultValue: join(process.env.HOME ?? '', 'jarvis-repos'),
+        });
+      }
+      if (parsed.kind === 'github') prompter.info(`Cloning ${parsed.slug}...`);
+
+      // A new local folder is offered, never assumed: say yes and it is created.
+      let canCreate = false;
+      if (parsed.kind === 'local' && !existsSync(parsed.path)) {
+        canCreate = await prompter.yesNo(`Create ${parsed.path} and git init it?`, {
+          defaultValue: true,
+        });
+        if (!canCreate) continue;
+      }
+      const resolved = ensureRepo(typed, { cwd, parentDir: cloneParent, runCommand, create: canCreate });
+      if (!resolved.ok) {
+        prompter.fail(resolved.error);
+        const retry = await prompter.yesNo('Try another queue repo?', { defaultValue: true });
+        if (!retry) return { written: false, reason: 'no-queue-repo' };
+        continue;
+      }
+      if (resolved.cloned) prompter.ok(`Cloned into ${resolved.path}`);
+      if (resolved.created) prompter.ok(`Created ${resolved.path} as a git repo`);
+      queueDir = resolved.path;
+    }
+    values.QUEUE_REPO = queueDir;
+    queueRoot = queueDir;
+  } else {
+    delete values.QUEUE_REPO;
+  }
+
+  prompter.info('Four sections: Approved for Execution, In Progress, Done, Backlog.');
+  const detectedQueue = findQueueFile(queueRoot);
+  if (detectedQueue) {
+    prompter.ok(`Found ${detectedQueue} in ${queueRoot}`);
+    values.QUEUE_FILE = detectedQueue;
+    const counts = queueSections(await readFile(join(queueRoot, detectedQueue), 'utf8'));
+    prompter.info(
+      `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`,
+    );
+  } else {
+    prompter.warn(`No queue file found in ${queueRoot}.`);
+    const plan = await prompter.choice(
+      'What should I do?',
+      [
+        { value: 'create', label: 'Create QUEUE.md with the four sections' },
+        { value: 'name', label: 'Use a file I will name' },
+      ],
+      { defaultValue: 'create' },
+    );
+    if (plan === 'create') {
+      values.QUEUE_FILE = 'QUEUE.md';
+      const path = join(queueRoot, 'QUEUE.md');
+      if (!existsSync(path)) {
+        await writeFile(path, QUEUE_TEMPLATE);
+        prompter.ok('Wrote QUEUE.md.');
+      } else {
+        prompter.info('QUEUE.md already exists, leaving it alone.');
+      }
+    } else {
+      values.QUEUE_FILE = await prompter.ask('Queue file name', { defaultValue: 'README.md' });
+      const text = await readFile(join(queueRoot, values.QUEUE_FILE), 'utf8').catch(() => '');
+      if (!looksLikeQueue(text)) {
+        prompter.warn(`${values.QUEUE_FILE} does not have all four sections yet; the agent will say so.`);
+      }
+    }
+  }
+
+  // 6. task source ---------------------------------------------------------
+  prompter.step(6, STEPS, 'Where tasks come from');
+  prompter.info('The queue file needs no account. GitHub and Jira can be read and updated.');
+  const sourceKind = await prompter.choice(
+    'Where do the tasks live?',
+    [
+      { value: 'file', label: 'The queue file', hint: 'default; no account anywhere' },
+      { value: 'github', label: 'GitHub issues', hint: 'status labels, and a Projects board if you use one' },
+      { value: 'jira', label: 'Jira', hint: 'a JQL search you control' },
+    ],
+    { defaultValue: (values.TASK_SOURCE || 'file').toLowerCase() },
+  );
+  values.TASK_SOURCE = sourceKind;
+
+  if (sourceKind === 'github') {
+    let ghToken = values.GITHUB_TOKEN ?? '';
+    if (ghToken) {
+      const keep = await prompter.yesNo('Keep the GitHub token already saved?', { defaultValue: true });
+      if (!keep) ghToken = '';
+    }
+    if (!ghToken) {
+      ghToken = await prompter.secret('GitHub token', {
+        help: 'A fine-grained token with issues: write on the repo you work in.',
+        validate: (v) => (v.length > 20 ? null : 'That does not look like a GitHub token'),
+      });
+    }
+    values.GITHUB_TOKEN = ghToken;
+    values.GITHUB_REPO = await prompter.ask('Repo to read tasks from (owner/name)', {
+      defaultValue: values.GITHUB_REPO || values.AGENT_REPO.split('/').slice(-2).join('/'),
+      validate: (v) => (/^[\w.-]+\/[\w.-]+$/.test(v) ? null : 'Use owner/name'),
+    });
+    prompter.info('Checking the token against that repo...');
+    const repoCheck = await checkGithubRepo(values.GITHUB_TOKEN, values.GITHUB_REPO, { fetchImpl });
+    if (!repoCheck.ok) prompter.warn(`GitHub says: ${repoCheck.error}`);
+    else prompter.ok(`${repoCheck.fullName}${repoCheck.private ? ' (private)' : ''}`);
+
+    values.GITHUB_LABEL_APPROVED = await prompter.ask('Label that means approved', {
+      defaultValue: values.GITHUB_LABEL_APPROVED || 'jarvis:approved',
+    });
+    values.GITHUB_LABEL_IN_PROGRESS = await prompter.ask('Label while it runs', {
+      defaultValue: values.GITHUB_LABEL_IN_PROGRESS || 'jarvis:in-progress',
+    });
+    values.GITHUB_LABEL_DONE = await prompter.ask('Label when it is done', {
+      defaultValue: values.GITHUB_LABEL_DONE || 'jarvis:done',
+    });
+    values.GITHUB_PROJECT_NUMBER = await prompter.ask('Projects v2 board number (blank = labels only)', {
+      defaultValue: values.GITHUB_PROJECT_NUMBER || '',
+    });
+    if (values.GITHUB_PROJECT_NUMBER) {
+      values.GITHUB_PROJECT_STATUS_FIELD = await prompter.ask('Board status field', {
+        defaultValue: values.GITHUB_PROJECT_STATUS_FIELD || 'Status',
+      });
+      values.GITHUB_PROJECT_IN_PROGRESS = await prompter.ask('Board column while it runs', {
+        defaultValue: values.GITHUB_PROJECT_IN_PROGRESS || 'In Progress',
+      });
+      values.GITHUB_PROJECT_DONE = await prompter.ask('Board column when done', {
+        defaultValue: values.GITHUB_PROJECT_DONE || 'Done',
+      });
+    }
+  }
+
+  if (sourceKind === 'jira') {
+    values.JIRA_BASE_URL = await prompter.ask('Jira base URL', {
+      defaultValue: values.JIRA_BASE_URL || 'https://your-site.atlassian.net',
+      validate: (v) => (/^https?:\/\//.test(v) ? null : 'Needs http:// or https://'),
+    });
+    values.JIRA_EMAIL = await prompter.ask('Jira email', { defaultValue: values.JIRA_EMAIL || '' });
+    let jiraToken = values.JIRA_API_TOKEN ?? '';
+    if (jiraToken) {
+      const keep = await prompter.yesNo('Keep the Jira token already saved?', { defaultValue: true });
+      if (!keep) jiraToken = '';
+    }
+    if (!jiraToken) {
+      jiraToken = await prompter.secret('Jira API token', {
+        help: 'id.atlassian.com > Security > API tokens',
+      });
+    }
+    values.JIRA_API_TOKEN = jiraToken;
+    prompter.info('Checking the Jira credentials...');
+    const jiraCheck = await checkJira(values.JIRA_BASE_URL, values.JIRA_EMAIL, values.JIRA_API_TOKEN, {
+      fetchImpl,
+    });
+    if (!jiraCheck.ok) prompter.warn(`Jira says: ${jiraCheck.error}`);
+    else prompter.ok(`Signed in as ${jiraCheck.account}`);
+
+    values.JIRA_JQL = await prompter.ask('JQL for approved tasks', {
+      defaultValue: values.JIRA_JQL || 'assignee = currentUser() AND status = "Approved" ORDER BY created ASC',
+    });
+    values.JIRA_PROJECT_KEY = await prompter.ask('Jira project key for new tasks (blank = no add)', {
+      defaultValue: values.JIRA_PROJECT_KEY || '',
+    });
+    values.JIRA_JQL_BACKLOG = await prompter.ask('JQL for the backlog (approve picks from here)', {
+      defaultValue:
+        values.JIRA_JQL_BACKLOG ||
+        'assignee = currentUser() AND status = "Backlog" ORDER BY created ASC',
+    });
+    values.JIRA_STATUS_APPROVED = await prompter.ask('Status that means approved', {
+      defaultValue: values.JIRA_STATUS_APPROVED || 'Approved',
+    });
+    values.JIRA_STATUS_IN_PROGRESS = await prompter.ask('Status while it runs', {
+      defaultValue: values.JIRA_STATUS_IN_PROGRESS || 'In Progress',
+    });
+    values.JIRA_STATUS_DONE = await prompter.ask('Status when done', {
+      defaultValue: values.JIRA_STATUS_DONE || 'Done',
+    });
+  }
+
+  // 7. model ---------------------------------------------------------------
+  prompter.step(7, STEPS, 'The models');
+  const currentMode =
+    values.MODEL_ORDER ||
+    (values.LOCAL_LLM_BASE_URL && !values.OPENROUTER_API_KEY ? 'local' : 'openrouter');
+  const mode = await prompter.choice(
+    'Where should the thinking happen?',
+    [
+      { value: 'openrouter', label: 'OpenRouter', hint: 'hosted models, one key, pay per use' },
+      { value: 'local', label: 'A local model', hint: 'runs on your machine, free after setup' },
+      { value: 'both', label: 'Both', hint: 'local first, OpenRouter as the fallback' },
+    ],
+    { defaultValue: currentMode === 'local,openrouter' ? 'both' : currentMode },
+  );
+
+  if (mode === 'openrouter' || mode === 'both') {
+    let key = values.OPENROUTER_API_KEY ?? '';
+    if (key) {
+      const keep = await prompter.yesNo('Keep the OpenRouter key already saved?', { defaultValue: true });
+      if (!keep) key = '';
+    }
+    while (!key) {
+      const candidate = await prompter.secret('OpenRouter API key', {
+        help: 'openrouter.ai/keys',
+        validate: (v) => (v.startsWith('sk-or-') ? null : 'OpenRouter keys start with sk-or-'),
+      });
+      prompter.info('Checking the key...');
+      const check = await checkOpenRouter(candidate, { fetchImpl });
+      if (!check.ok) {
+        prompter.fail(`OpenRouter says: ${check.error}`);
+        continue;
+      }
+      prompter.ok(`Key accepted${check.freeTier ? ' (free tier)' : ''}.`);
+      key = candidate;
+    }
+    values.OPENROUTER_API_KEY = key;
+
+    const live = await listOpenRouterModels({ fetchImpl });
+    const pick = async (label, current) => {
+      const picked = await prompter.choice(
+        label,
+        [
+          ...OPENROUTER_SHORTLIST.map((m) => ({ value: m.id, label: m.id, hint: m.hint })),
+          { value: '__custom__', label: 'Another model id', hint: 'anything on openrouter.ai/models' },
+        ],
+        { defaultValue: current || DEFAULT_MODEL },
+      );
+      const value =
+        picked === '__custom__'
+          ? await prompter.ask('Model id', { defaultValue: current || DEFAULT_MODEL })
+          : picked;
+      if (live.ok && live.models.length && !live.models.includes(value)) {
+        prompter.warn(`${value} is not in the live list today; double-check the id.`);
+      }
+      return value;
+    };
+
+    values.OPENROUTER_CODING_MODEL = await pick('Model that writes the code', values.OPENROUTER_CODING_MODEL || values.OPENROUTER_MODEL);
+    values.OPENROUTER_SORT_MODEL = await pick('Model that sorts the tasks once a day', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL);
+  }
+
+  if (mode === 'local' || mode === 'both') {
+    let baseUrl = values.LOCAL_LLM_BASE_URL ?? '';
+    if (!baseUrl) {
+      prompter.info('Ollama listens on http://localhost:11434. `make local` starts one with Docker.');
+      baseUrl = await prompter.ask('Local model server URL', {
+        defaultValue: 'http://localhost:11434',
+        validate: (v) => (/^https?:\/\//.test(v) ? null : 'Needs http:// or https://'),
+      });
+    }
+    let model = values.LOCAL_LLM_MODEL ?? '';
+    for (;;) {
+      const check = await checkLocalModel(baseUrl, '', { fetchImpl });
+      if (!check.ok) {
+        prompter.warn(`Nothing answered at ${baseUrl}: ${check.error}`);
+        const retry = await prompter.yesNo('Try that URL again?', { defaultValue: true });
+        if (!retry) break;
+        baseUrl = await prompter.ask('Local model server URL', { defaultValue: baseUrl });
+        continue;
+      }
+      if (check.models.length) {
+        prompter.ok(`Server is up with ${check.models.length} model(s).`);
+        const options = check.models.slice(0, 20).map((id) => ({ value: id, label: id }));
+        options.push({ value: '__custom__', label: 'Type a model id' });
+        const chosen = await prompter.choice('Which local model?', options, {
+          defaultValue: model || check.models[0],
+        });
+        model = chosen === '__custom__' ? await prompter.ask('Model id', { defaultValue: model }) : chosen;
+      } else {
+        model = await prompter.ask('Model id', { defaultValue: model || 'qwen2.5-coder:7b' });
+      }
+      break;
+    }
+    values.LOCAL_LLM_BASE_URL = baseUrl;
+    values.LOCAL_LLM_MODEL = model;
+  }
+
+  values.MODEL_ORDER = mode === 'both' ? 'local,openrouter' : mode;
+
+  // 8. rules ---------------------------------------------------------------
+  prompter.step(8, STEPS, 'The rules');
+  prompter.info('Everything here is a value in .env, and this step shows what you picked last time.');
+  const currentRules = readWorkflowRules(values);
+
+  values.MAX_CONCURRENT_TASKS = await prompter.ask('How many tasks may be open at once', {
+    defaultValue: String(currentRules.maxConcurrentTasks),
+    help: '1 is the safe default: two agents in one repo fight over the working tree.',
+    validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 ? null : 'A whole number, 1 or more'),
+  });
+  values.AUTO_START_NEXT = String(
+    await prompter.yesNo('Start the next approved task on its own when one finishes?', {
+      defaultValue: currentRules.autoStartNext,
+    }),
+  );
+  values.AUTO_UPDATE_MINUTES = await prompter.ask('Automatic updates: minutes between self-started tasks', {
+    defaultValue: String(currentRules.autoUpdateMinutes),
+    help: '0 means only when you ask. 30 means the next task may start on its own every half hour.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'Whole minutes; 0 turns it off'),
+  });
+  values.MERGE_REQUIRES_APPROVAL = String(
+    await prompter.yesNo('Require "ship it" before a finished branch is merged?', {
+      defaultValue: currentRules.mergeRequiresApproval,
+    }),
+  );
+  values.AUTO_SHIP = String(!(values.MERGE_REQUIRES_APPROVAL === 'true'));
+  values.REQUIRE_GATE = String(
+    await prompter.yesNo('Is a task only done when its gate passes?', {
+      defaultValue: currentRules.requireGate,
+    }),
+  );
+  values.CONVENTIONAL_COMMITS = String(
+    await prompter.yesNo('Prefix commit messages with feat:/fix:/chore:?', {
+      defaultValue: currentRules.conventionalCommits,
+    }),
+  );
+  values.PR_MODE = String(
+    await prompter.yesNo('Open a pull request instead of merging locally?', {
+      defaultValue: currentRules.prMode,
+    }),
+  );
+  values.MAX_TASKS_PER_DAY = await prompter.ask('Daily cap on tasks (0 = no cap)', {
+    defaultValue: String(currentRules.maxTasksPerDay),
+    help: 'A runaway auto-update loop stops here.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'Whole number, 0 for no cap'),
+  });
+  values.MAX_RUN_MINUTES_PER_DAY = await prompter.ask('Daily cap on agent minutes (0 = no cap)', {
+    defaultValue: String(currentRules.maxRunMinutesPerDay),
+    help: 'Minutes are what a run costs in wall time; a cap here is a spend cap in practice.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'Whole number, 0 for no cap'),
+  });
+  values.BRANCH_PREFIX = await prompter.ask('Branch prefix for task branches', {
+    defaultValue: currentRules.branchPrefix,
+    validate: (v) => (v.trim() ? null : 'A prefix is required, e.g. agent/'),
+  });
+
+  // 9. behaviour -----------------------------------------------------------
+  prompter.step(9, STEPS, 'Behaviour');
+  values.TASK_TIMEOUT_MINUTES = await prompter.ask('Minutes one task may run', {
+    defaultValue: values.TASK_TIMEOUT_MINUTES || '45',
+    validate: (v) => (/^\d+$/.test(v) && Number(v) > 0 ? null : 'Whole minutes'),
+  });
+  values.SORT_TIME = await prompter.ask('Time each day to sort the queue (HH:MM)', {
+    defaultValue: values.SORT_TIME || '06:00',
+    help: 'Sorting runs once a day; nothing is re-ordered until the next day.',
+    validate: (v) => {
+      const parsed = parseSortTime(v);
+      return parsed.ok ? null : parsed.error;
+    },
+  });
+  values.NOTIFY_GATES = String(
+    await prompter.yesNo('Post the gate output in the chat?', {
+      defaultValue: (values.NOTIFY_GATES ?? 'true') !== 'false',
+    }),
+  );
+  values.NOTIFY_DIFF = String(
+    await prompter.yesNo('Post the diff as a file too?', {
+      defaultValue: (values.NOTIFY_DIFF ?? 'false') === 'true',
+    }),
+  );
+  values.EVIDENCE_DIR = await prompter.ask('Folder for screenshots the agent makes', {
+    defaultValue: values.EVIDENCE_DIR || './evidence',
+  });
+  values.LOG_LEVEL = await prompter.choice(
+    'Log level',
+    ['debug', 'info', 'warn', 'error'].map((v) => ({ value: v, label: v })),
+    { defaultValue: values.LOG_LEVEL || 'info' },
+  );
+  values.BRANCH_PREFIX = values.BRANCH_PREFIX || 'agent/';
+  values.GIT_REMOTE = values.GIT_REMOTE || 'origin';
+  values.GIT_BASE_BRANCH = values.GIT_BASE_BRANCH || 'main';
+
+  // 8. write ---------------------------------------------------------------
+  prompter.step(10, STEPS, 'Save and check');
+  prompter.line('');
+  for (const [label, value] of envSummary(values)) {
+    prompter.line(`   ${String(label).padEnd(18)} ${value}`);
+  }
+  const confirmed = await prompter.confirm('write');
+  if (!confirmed) {
+    prompter.warn('Nothing written.');
+    return { written: false, reason: 'cancelled' };
+  }
+  await writeEnvFile(envPath, values, order);
+  prompter.ok(`Saved ${envPath} (mode 0600).`);
+  log(`jarvis: wrote ${envPath}`);
+  return { written: true, envPath, values };
+}
+
+async function main() {
+  const prompter = makePrompter();
+  try {
+    const result = await runWizard({ prompter });
+    if (!result.written) {
+      prompter.warn(`Setup stopped: ${result.reason}`);
+      process.exitCode = 1;
+      return;
+    }
+    prompter.blank();
+    prompter.line(bold('  Checking the whole setup...'));
+    const doctor = spawnSync(process.execPath, [join(ROOT, 'scripts/doctor.mjs')], { stdio: 'inherit' });
+    if (doctor.status !== 0) {
+      prompter.warn('Doctor found problems above. Fix them, then run make doctor.');
+      process.exitCode = 1;
+      return;
+    }
+    const start = await prompter.yesNo('Start Jarvis now?', { defaultValue: true });
+    if (start) {
+      prompter.line(dim('  Starting the bridge. Ctrl-C stops it.'));
+      spawnSync(process.execPath, [join(ROOT, 'bridge/src/bridge.mjs')], { stdio: 'inherit' });
+      return;
+    }
+    prompter.line(`\n  ${green('Ready.')} Run ${bold('make dev')} when you want it up.`);
+  } finally {
+    prompter.close();
+  }
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  main().catch((error) => {
+    console.error(red(`wizard failed: ${error?.stack ?? error}`));
+    process.exitCode = 1;
+  });
+}

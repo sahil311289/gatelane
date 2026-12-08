@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  checkLocalModel,
+  checkOpenRouter,
+  getMe,
+  listOpenRouterModels,
+  normalizeBaseUrl,
+  telegramBotUrl,
+  waitForChatId,
+} from '../src/probe.mjs';
+
+const json = (body, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => JSON.stringify(body),
+});
+
+test('the bot url is built once, in one place', () => {
+  assert.equal(telegramBotUrl('123:abc', 'getMe'), 'https://api.telegram.org/bot123:abc/getMe');
+});
+
+test('getMe reports the bot, and a rejection is not silent', async () => {
+  const ok = await getMe('123:abc', {
+    fetchImpl: async () => json({ ok: true, result: { username: 'jarvis_bot', first_name: 'Jarvis' } }),
+  });
+  assert.deepEqual(ok, { ok: true, username: 'jarvis_bot', name: 'Jarvis' });
+
+  const bad = await getMe('123:abc', {
+    fetchImpl: async () => json({ ok: false, description: 'Unauthorized' }, 401),
+  });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'Unauthorized');
+
+  assert.equal((await getMe('')).ok, false);
+});
+
+test('waitForChatId reads the first chat it sees and advances the offset', async () => {
+  let calls = 0;
+  const seen = await waitForChatId('123:abc', {
+    pollMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return json({ ok: true, result: [] });
+      return json({
+        ok: true,
+        result: [{ update_id: 7, message: { chat: { id: 8614315, first_name: 'Sam', type: 'private' } } }],
+      });
+    },
+  });
+  assert.equal(seen.ok, true);
+  assert.equal(seen.chatId, '8614315');
+  assert.equal(seen.chatType, 'private');
+});
+
+test('waitForChatId gives up and says so', async () => {
+  const result = await waitForChatId('123:abc', {
+    timeoutMs: 0,
+    pollMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => json({ ok: true, result: [] }),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no message/);
+});
+
+test('an OpenRouter key is checked against the key endpoint', async () => {
+  const ok = await checkOpenRouter('sk-or-abc', {
+    fetchImpl: async () => json({ data: { label: 'my key', is_free_tier: false, usage: 1.5 } }),
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.label, 'my key');
+
+  const bad = await checkOpenRouter('nope', {
+    fetchImpl: async () => json({ error: { message: 'No auth credentials found' } }, 401),
+  });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /No auth/);
+});
+
+test('the model list is read without a key', async () => {
+  const live = await listOpenRouterModels({
+    fetchImpl: async () => json({ data: [{ id: 'a/b' }, { id: '' }] }),
+  });
+  assert.deepEqual(live.models, ['a/b']);
+});
+
+test('a local server url gets one /v1, never two', () => {
+  assert.equal(normalizeBaseUrl('http://localhost:11434'), 'http://localhost:11434/v1');
+  assert.equal(normalizeBaseUrl('http://localhost:11434/'), 'http://localhost:11434/v1');
+  assert.equal(normalizeBaseUrl('http://localhost:11434/v1'), 'http://localhost:11434/v1');
+  assert.equal(normalizeBaseUrl(''), '');
+});
+
+test('a local model is checked for reachability and for the named model', async () => {
+  const reachable = await checkLocalModel('http://localhost:11434', 'qwen2.5-coder:7b', {
+    fetchImpl: async () => json({ data: [{ id: 'qwen2.5-coder:7b' }] }),
+  });
+  assert.equal(reachable.ok, true);
+
+  const wrongName = await checkLocalModel('http://localhost:11434', 'llama3', {
+    fetchImpl: async () => json({ data: [{ id: 'qwen2.5-coder:7b' }] }),
+  });
+  assert.equal(wrongName.ok, false);
+  assert.match(wrongName.error, /none named llama3/);
+
+  const down = await checkLocalModel('http://localhost:11434', '', {
+    fetchImpl: async () => {
+      throw new Error('ECONNREFUSED');
+    },
+  });
+  assert.equal(down.ok, false);
+  assert.match(down.error, /ECONNREFUSED/);
+});

@@ -1,0 +1,64 @@
+# FAQ
+
+**Is this just Cline with extra steps?**
+Cline is the agent. Jarvis is the part that makes it usable from a phone: a queue,
+a branch per task, a gate before commit, an approval before merge, and a chat that
+survives you closing the laptop.
+
+**Do I need to be a developer to run it?**
+You need to be comfortable in a terminal for the first ten minutes (the wizard does
+the rest) and with git for the first merge. After that it is Telegram.
+
+**Can it run without a phone?**
+Yes. The bridge is a long-poll loop; the Telegram part is replaceable. But the chat
+is the point — approvals from a phone are why nothing merges itself.
+
+**Why a queue file instead of an issue per task?**
+Because order is a decision, and the file is where you can see and change it in one
+place. If you live in Jira or GitHub, `TASK_SOURCE` reads and updates there instead;
+the queue file then becomes optional.
+
+**What happens if I stop the process mid-task?**
+The task stays In Progress and the branch keeps whatever was written. `rework` picks
+it up again, or finish it by hand and `ship it`.
+
+**Two tasks at once?**
+`MAX_CONCURRENT_TASKS=2` and they run in parallel on their own branches, telling you
+how many are open. It is off by default because two agents in one working tree
+overwrite each other.
+
+**Does it commit to main?**
+No. It commits to `agent/<slug>` and pushes that. Merging is `ship it` (or
+`AUTO_SHIP=true`, which you have to ask for explicitly).
+
+**What if the model is wrong?**
+That is what the gate and the review are for. A red gate stops the commit; a bad but
+green change is caught by you before `ship it`. `rework <note>` re-runs with your
+correction in the prompt.
+
+**Which model should I pick?**
+Start with the default (DeepSeek via OpenRouter). Add a local model when you want
+routine work to be free. Put a frontier model in `OPENROUTER_CODING_MODEL` for the
+hard refactors and switch back after.
+
+**Does my code go anywhere it should not?**
+To your model provider, and nowhere else — unless you turn on GitHub or Jira, in
+which case task text and results go there too. Telegram carries the conversation.
+`docs/security.md` is honest about the rest.
+
+**How do I see screenshots the agent took?**
+Files it writes to `EVIDENCE_DIR` are posted back with `sendPhoto`. Ask for a UI
+walkthrough in the task and the images arrive in the chat.
+
+**Can it work across several repos?**
+One `AGENT_REPO` per bridge instance. The queue can be shared (one queue repo, one
+bridge per repo), or run two bridges with two `.env` files and two bots.
+
+**Is the wizard the only way to configure it?**
+It is the supported way, and everything is in `.env` if you prefer editing by hand.
+`make doctor` checks whatever you wrote, and `rules` in the chat shows how it is
+currently set.
+
+**What is not included?**
+No hosted service, no web UI, no database, no sandbox. See "What this is not" in the
+README.

@@ -1,0 +1,16 @@
+{
+  "name": "jarvis-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Telegram to Cline bridge: text your bot, the agent works in your repo.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/bridge.mjs",
+    "doctor": "node ../../scripts/doctor.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "MIT"
+}

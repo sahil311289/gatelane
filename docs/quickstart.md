@@ -1,0 +1,82 @@
+# Quickstart, in full
+
+Fifteen minutes from nothing to a task running. The wizard does all of this; this
+page is what it is doing, for when you want to see the pieces.
+
+## 0. What you need
+
+- Node 20 or newer (`node --version`)
+- git, and a repo you want worked on
+- the Cline CLI: `npm i -g cline` (or `brew install cline`), then `cline --version`
+- a Telegram account
+- either an OpenRouter key or a machine that can run a local model
+
+## 1. Get the code
+
+```sh
+git clone https://github.com/sahil311289/jarvis.git
+cd jarvis
+```
+
+## 2. Run the wizard
+
+```sh
+make wizard
+```
+
+Ten questions, each checked before it is saved:
+
+| Step | What it asks | How it is checked |
+|---|---|---|
+| 1 | node, git, cline on PATH | it looks for them |
+| 2 | bot token | `getMe`, and it shows the bot's username |
+| 3 | your chat id | reads your next message from `getUpdates`, or you type it |
+| 4 | the repo to work in | a local path only; must already be a git repo (Jarvis never clones the work repo, so no git auth is involved) |
+| 5 | where the queue lives | its own repo (recommended, next to the work repo) or the work repo |
+| 6 | where tasks come from | file, GitHub issues, or Jira; credentials checked live |
+| 7 | the models | DeepSeek by default, for coding and for sorting |
+| 8 | the rules | concurrency, auto-start, auto-update cadence, merge gate, commits |
+| 9 | behaviour | timeout, daily sort time, notifications, log level |
+| 10 | summary | type `write`; then it runs `doctor` and offers to start |
+
+It writes `.env` (mode `0600`), creates `QUEUE.md` in your queue repo if there is
+no queue yet, and never overwrites a file it did not make.
+
+## 3. Try it
+
+In Telegram, message your bot:
+
+```
+help            → the command list
+add try this    → appends to the backlog
+approve 1       → approves it
+start next      → the agent runs it on a new branch
+ship it         → merges it and marks it Done
+```
+
+A first task that proves the loop end to end: `add+approve add a line to
+README.md saying hello and run the gate`. Small, safe, and it exercises the branch,
+the gate, the commit and the merge.
+
+## 4. Keep it running
+
+`make dev` is fine for the first day. Then install it as a service:
+`docs/ops.md`. Restarting is always safe.
+
+## 5. Make it yours
+
+- `make wizard` again for any value; every answer comes back filled in.
+- `rules` in the chat prints the live configuration.
+- `.clinerules` in your repo is part of every prompt; copy
+  `examples/.clinerules` to start.
+- The task brief is the biggest lever on quality. Say where the code is, what
+  "done" means, and which gate proves it.
+
+## The four files that matter
+
+| File | Why |
+|---|---|
+| `.env` | every setting, written by the wizard |
+| `QUEUE.md` (in your queue repo) | what gets built, and in what order |
+| `.clinerules` (in your work repo) | the rules every task is given |
+| `logs/` | what happened, when the chat is not enough |

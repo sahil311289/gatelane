@@ -1,0 +1,71 @@
+# The stack: models, and what they cost
+
+Two models are configured, both asked for by the wizard, both defaulting to
+DeepSeek through OpenRouter. That default is not aspirational: on
+[OpenRouter's rankings](https://openrouter.ai/rankings), usage through 2026-12-07,
+`deepseek/deepseek-v4.1-flash-1017` is **#1 by tokens processed** - 77.8T for the
+week against 13T for the runner-up, its own sibling - and #1 on both the 24-hour and
+30-day boards.
+
+Published rates on 2026-12-07, from `openrouter.ai/models`:
+
+| Model | Input | Output | Cost of a 600k-in / 20k-out task |
+|---|---|---|---|
+| **deepseek/deepseek-v4.1-flash-1017** (default) | **$0.02/M** | **$0.20/M** | **$0.016** |
+| qwen/qwen3-coder | $0.30/M | $1.00/M | $0.20 |
+| openai/gpt-5 | $1.25/M | $10.00/M | $0.95 |
+| anthropic/claude-sonnet-4.5 | $3.00/M | $15.00/M | $2.10 |
+
+The default is therefore 12x cheaper than the next model on the shortlist and 60-130x
+cheaper than the frontier pair, for a workload where most tokens are input the agent
+read rather than output it wrote. That is the whole argument for using it for both
+roles until a task proves it needs more:
+
+| Role | Env value | Default | What it does |
+|---|---|---|---|
+| Coding | `OPENROUTER_CODING_MODEL` | `deepseek/deepseek-v4.1-flash-1017` | the model `cline` runs the task with |
+| Sorting | `OPENROUTER_SORT_MODEL` | same | the daily backlog ordering and short summaries |
+
+Any OpenRouter id works (`anthropic/claude-sonnet-4.5`, `openai/gpt-5`,
+`google/gemini-2.5-pro`, `qwen/qwen3-coder`, …). The wizard lists a shortlist and
+also accepts a typed id, warning if it is not in the live model list that day.
+
+## Why two
+
+Sorting is a small, high-volume job: it reads a list of titles and writes an order.
+A cheap model does that well. Coding is where quality matters, so you may want a
+stronger model there and a cheap one for sorting — that split is exactly why the
+two values are separate.
+
+## Fallback order
+
+`MODEL_ORDER` says which provider is tried first: `openrouter`, `local`, or
+`local,openrouter`. The first that answers wins, and if both fail the reply tells
+you which error each one gave, so a bad key never looks like a bad prompt.
+
+## What a task costs
+
+Rough numbers, using the caps the code enforces (a 45-minute task, one repo):
+
+| Provider | Model class | Typical task | Note |
+|---|---|---|---|
+| OpenRouter | DeepSeek flash | a few cents | most of our tasks: one file, one test run |
+| OpenRouter | frontier (Claude/GPT class) | 10–30× that | worth it for a hard refactor, painful for a rename |
+| Local | 7B coder | free after setup | slower; fine for small edits, weaker on long files |
+| Local | 30B+ coder | free after setup | needs a real GPU; much closer to a frontier model |
+
+Exact per-task cost depends on how much the agent reads. The lever that matters is
+the gate command: a task that runs the whole suite ten times costs ten times more
+than one that runs it once at the end. Say so in the task if it matters.
+
+## Choosing a local model
+
+`make local` starts Ollama and pulls `qwen2.5-coder:7b`. Good defaults by hardware:
+
+| Hardware | Model | Expectation |
+|---|---|---|
+| laptop, no GPU | `qwen2.5-coder:7b` | usable for small, well-scoped tasks |
+| 16–24 GB GPU | `qwen2.5-coder:14b` or `32b` | most everyday tasks |
+| 48 GB+ | `qwen2.5-coder:32b`, `devstral` | close enough to stop paying for routine work |
+
+Details, including how to change the model the compose file pulls: `local-llm.md`.

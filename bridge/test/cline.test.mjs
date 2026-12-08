@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { buildClineArgs, buildPrompt, readJsonLines, runCline, tailOutput } from '../src/cline.mjs';
+
+test('the prompt carries the rules, the branch, the gate and the task', () => {
+  const prompt = buildPrompt({
+    task: 'Add a health endpoint.',
+    rules: 'Never commit to main.',
+    queueFile: 'QUEUE.md',
+    branch: 'agent/health',
+    gateCommand: 'npm test',
+    extra: 'keep it small',
+  });
+  assert.match(prompt, /Follow the project rules/);
+  assert.match(prompt, /Never commit to main\./);
+  assert.match(prompt, /agent\/health/);
+  assert.match(prompt, /npm test/);
+  assert.match(prompt, /QUEUE\.md/);
+  assert.match(prompt, /# Note from the user\nkeep it small/);
+  assert.match(prompt, /# The task\nAdd a health endpoint\./);
+});
+
+test('the args are the documented cline flags', () => {
+  const args = buildClineArgs({
+    prompt: 'do it',
+    cwd: '/repo',
+    model: 'deepseek/deepseek-v4.1-flash-1017',
+    provider: 'openrouter',
+    apiKey: 'sk-or-x',
+    system: 'be brief',
+    timeoutSeconds: 600,
+  });
+  assert.deepEqual(args, [
+    '--cwd', '/repo',
+    '--provider', 'openrouter',
+    '--model', 'deepseek/deepseek-v4.1-flash-1017',
+    '--key', 'sk-or-x',
+    '--system', 'be brief',
+    '--auto-approve', 'true',
+    '--json',
+    '--timeout', '600',
+    'do it',
+  ]);
+});
+
+test('a run that exits cleanly is ok and keeps its output', async () => {
+  const result = await runCline({
+    command: process.execPath,
+    args: ['-e', "console.log('hello from cline')"],
+    timeoutMs: 10_000,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.exitCode, 0);
+  assert.match(result.output, /hello from cline/);
+});
+
+test('a non-zero exit is a failure with its code', async () => {
+  const result = await runCline({
+    command: process.execPath,
+    args: ['-e', "console.error('boom'); process.exit(3)"],
+    timeoutMs: 10_000,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.exitCode, 3);
+  assert.match(result.output, /boom/);
+  assert.match(result.error, /exited 3/);
+});
+
+test('a hung run is killed and reported as timed out', async () => {
+  const started = Date.now();
+  const result = await runCline({
+    command: process.execPath,
+    args: ['-e', 'setTimeout(() => {}, 60000)'],
+    timeoutMs: 1_000,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.timedOut, true);
+  assert.match(result.error, /stopped after/);
+  assert.ok(Date.now() - started < 20_000, 'it does not wait for the child');
+});
+
+test('a command that does not exist fails without throwing', async () => {
+  const result = await runCline({ command: '/nonexistent/cline', args: [], timeoutMs: 1_000 });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /ENOENT|spawn/);
+});
+
+test('output is trimmed from the top for the chat, and json lines are parsed', () => {
+  const long = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n');
+  const tail = tailOutput(long, 3);
+  assert.match(tail, /7 earlier lines/);
+  assert.match(tail, /line 10/);
+
+  const events = readJsonLines('{"type":"say","text":"a"}\nnot json\n{"type":"done"}');
+  assert.equal(events.length, 2);
+  assert.equal(events[1].type, 'done');
+});

@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { runWizard, DEFAULT_MODEL } from '../../scripts/wizard.mjs';
+import { readEnvFile, writeEnvFile } from '../src/env.mjs';
+
+// A prompter that answers from a table keyed by a substring of the question,
+// and fails loudly if the wizard asks something unexpected.
+function scripted(answers) {
+  const asked = [];
+  const answerFor = (label) => {
+    for (const [match, value] of answers) {
+      if (label.includes(match)) return value;
+    }
+    return undefined;
+  };
+  const prompter = {
+    asked,
+    close() {},
+    line() {},
+    blank() {},
+    step(n, total, title) {
+      asked.push(`step:${title}`);
+    },
+    info() {},
+    ok() {},
+    warn() {},
+    fail(message) {
+      asked.push(`fail:${message}`);
+    },
+    async ask(label, { defaultValue = '' } = {}) {
+      const value = answerFor(label);
+      return value === undefined ? defaultValue : value;
+    },
+    async secret(label) {
+      const value = answerFor(label);
+      if (value === undefined) throw new Error(`unexpected secret prompt: ${label}`);
+      return value;
+    },
+    async choice(label, options, { defaultValue } = {}) {
+      const value = answerFor(label);
+      if (value === undefined) return defaultValue ?? options[0].value;
+      assert.ok(options.some((o) => o.value === value), `${value} is not one of the choices`);
+      return value;
+    },
+    async yesNo(label, { defaultValue = true } = {}) {
+      const value = answerFor(label);
+      return value === undefined ? defaultValue : value;
+    },
+    async confirm() {
+      return true;
+    },
+  };
+  return prompter;
+}
+
+// One fake server for Telegram, OpenRouter and a local model.
+function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
+  return async (url) => {
+    const string = String(url);
+    const respond = (body, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      text: async () => JSON.stringify(body),
+    });
+    if (string.includes('api.telegram.org') && string.includes('getMe')) {
+      return respond({ ok: true, result: { username: 'jarvis_bot', first_name: 'Jarvis' } });
+    }
+    if (string.includes('api.telegram.org') && string.includes('getUpdates')) {
+      return respond({
+        ok: true,
+        result: [{ update_id: 1, message: { chat: { id: chatId, type: 'private', first_name: 'Sam' } } }],
+      });
+    }
+    if (string.includes('openrouter.ai/api/v1/key')) {
+      return openRouter
+        ? respond({ data: { label: 'mine', is_free_tier: false } })
+        : respond({ error: { message: 'bad key' } }, 401);
+    }
+    if (string.includes('openrouter.ai/api/v1/models')) {
+      return respond({ data: [{ id: 'anthropic/claude-sonnet-4.5' }] });
+    }
+    if (string.includes('/models')) {
+      return respond({ data: [{ id: 'qwen2.5-coder:7b' }] });
+    }
+    return respond({}, 404);
+  };
+}
+
+async function gitRepo(files = { 'go.mod': 'module demo' }) {
+  const dir = await mkdtemp(join(tmpdir(), 'jarvis-target-'));
+  await mkdir(join(dir, '.git'), { recursive: true });
+  for (const [name, body] of Object.entries(files)) {
+    await writeFile(join(dir, name), body);
+  }
+  return dir;
+}
+
+test('the wizard writes a complete .env for a fresh setup', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123456789:AAHsecret'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', 'sk-or-testkey'],
+  ]);
+
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.TELEGRAM_BOT_TOKEN, '123456789:AAHsecret');
+  assert.equal(values.TELEGRAM_CHAT_ID, '8614315', 'chat id comes from the first message');
+  assert.equal(values.AGENT_REPO, repo);
+  assert.equal(values.GATE_COMMAND, 'go test ./...', 'gate detected from go.mod');
+  assert.equal(values.QUEUE_FILE, 'QUEUE.md');
+  assert.equal(values.MODEL_ORDER, 'openrouter');
+  assert.equal(values.OPENROUTER_CODING_MODEL, DEFAULT_MODEL, 'DeepSeek writes the code by default');
+  assert.equal(values.OPENROUTER_SORT_MODEL, DEFAULT_MODEL, 'DeepSeek sorts the queue by default');
+  assert.equal(values.TASK_TIMEOUT_MINUTES, '45');
+  assert.equal((await stat(envPath)).mode & 0o777, 0o600);
+
+  const queue = await readFile(join(repo, 'QUEUE.md'), 'utf8');
+  for (const heading of ['Approved for Execution', 'In Progress', 'Done', 'Backlog']) {
+    assert.ok(queue.includes(heading), `template is missing ${heading}`);
+  }
+});
+
+test('a rerun keeps every answer and asks for no secret again', async () => {
+  const repo = await gitRepo({ 'package.json': '{"scripts":{"test":"node --test"}}' });
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const envPath = join(home, '.env');
+  await writeEnvFile(
+    envPath,
+    {
+      TELEGRAM_BOT_TOKEN: '123:kept',
+      TELEGRAM_CHAT_ID: '99',
+      AGENT_REPO: repo,
+      QUEUE_FILE: 'README.md',
+      GATE_COMMAND: 'npm test',
+      OPENROUTER_API_KEY: 'sk-or-kept',
+      OPENROUTER_CODING_MODEL: 'openai/gpt-5',
+      OPENROUTER_SORT_MODEL: 'openai/gpt-5',
+      MODEL_ORDER: 'openrouter',
+      TASK_TIMEOUT_MINUTES: '30',
+    },
+    [],
+  );
+  await writeFile(
+    join(repo, 'README.md'),
+    '### Approved for Execution\n1. a\n### In Progress\nNothing in progress.\n### Done\n### Backlog\n',
+  );
+
+  const prompter = scripted([]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch({ openRouter: false }),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.TELEGRAM_BOT_TOKEN, '123:kept');
+  assert.equal(values.TELEGRAM_CHAT_ID, '99');
+  assert.equal(values.OPENROUTER_CODING_MODEL, 'openai/gpt-5');
+  assert.equal(values.TASK_TIMEOUT_MINUTES, '30');
+  assert.equal(values.QUEUE_FILE, 'README.md');
+  assert.ok(!prompter.asked.some((a) => a.startsWith('fail:')), prompter.asked.join(', '));
+});
+
+test('a path that is not a git repo is refused and the wizard can stop', async () => {
+  const plain = await mkdtemp(join(tmpdir(), 'jarvis-plain-'));
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', plain],
+    ['Try another path', false],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath: join(home, '.env'),
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, false);
+  assert.equal(result.reason, 'no-repo');
+  assert.ok(prompter.asked.some((a) => a.includes('not a git repo')));
+});
+
+test('the local model path is validated against the running server', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.MODEL_ORDER, 'local');
+  assert.equal(values.LOCAL_LLM_BASE_URL, 'http://localhost:11434');
+  assert.equal(values.LOCAL_LLM_MODEL, 'qwen2.5-coder:7b', 'picked from the server list');
+  assert.equal(values.OPENROUTER_API_KEY, undefined, 'no cloud key is asked for');
+});
+
+test('the queue can live in its own repo, away from the code', async () => {
+  const workRepo = await gitRepo();
+  const queueRepo = await gitRepo({ 'notes.md': 'queue goes here' });
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', workRepo],
+    ['Where should the queue file live?', 'separate'],
+    ['Queue repo (path or owner/repo)', queueRepo],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.AGENT_REPO, workRepo);
+  assert.equal(values.QUEUE_REPO, queueRepo, 'the queue repo is saved on its own');
+  assert.equal(values.QUEUE_FILE, 'QUEUE.md');
+
+  const queue = await readFile(join(queueRepo, 'QUEUE.md'), 'utf8');
+  assert.ok(queue.includes('Approved for Execution'));
+  await assert.rejects(readFile(join(workRepo, 'QUEUE.md'), 'utf8'), 'the work repo stays untouched');
+});
+
+test('the queue repo defaults to a folder next to the work repo', async () => {
+  const workRepo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', workRepo],
+    ['Where should the queue file live?', 'separate'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  const recommended = `${workRepo}-queue`;
+  assert.equal(values.QUEUE_REPO, recommended, 'the default is the sibling folder');
+  assert.equal(values.QUEUE_FILE, 'QUEUE.md');
+  assert.equal((await stat(recommended)).isDirectory(), true, 'the folder was created');
+  const queue = await readFile(join(recommended, 'QUEUE.md'), 'utf8');
+  assert.ok(queue.includes('Approved for Execution'));
+});
+
+test('a GitHub slug is refused for the work repo, and a local path is taken', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const envPath = join(home, '.env');
+  let attempt = 0;
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+  const ask = prompter.ask.bind(prompter);
+  prompter.ask = async (label, options) => {
+    if (label.startsWith('Path to the work repo')) {
+      attempt += 1;
+      return attempt === 1 ? 'someone/some-repo' : repo;
+    }
+    return ask(label, options);
+  };
+
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.AGENT_REPO, repo, 'the local path wins, nothing was cloned');
+  assert.ok(
+    prompter.asked.some((line) => /must already be on this machine/.test(line)),
+    'the GitHub answer was refused with a reason',
+  );
+});
