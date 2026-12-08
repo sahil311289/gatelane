@@ -630,7 +630,8 @@ async function main() {
       return;
     }
     prompter.line(`\n  ${green('Ready.')} Run ${bold('make dev')} when you want it up.`);
-    prompter.line(dim('  Rather not run it yourself? See docs/managed.md.'));
+    prompter.line(dim('  Rather not run it yourself? A managed option exists:'));
+    prompter.line(dim('  https://calendar.app.google/6YbMgQQ2rw7WRaS39  (docs/managed.md)'));
   } finally {
     prompter.close();
   }

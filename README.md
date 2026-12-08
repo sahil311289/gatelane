@@ -35,7 +35,7 @@ history; there is no proprietary runtime and nothing locks if you stop.
 Two shapes: **managed** (per seat, monthly) or **self-hosted with setup** (a
 one-off engagement, you keep running it).
 
-[What managed includes, what it costs, how to start ->](docs/managed.md)
+**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** - or read [what managed includes and what it costs](docs/managed.md) first.
 
 ## Start here: the wizard
 

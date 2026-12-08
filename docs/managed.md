@@ -42,11 +42,16 @@ that has one), say so on the call and I will tell you rather than pretend.
 
 ## How to start
 
-Open an issue titled "managed" on
-[this repository](https://github.com/sahil311289/gatelane/issues/new), or use the
-contact on the maintainer's GitHub profile. Say which shape interests you and what
-your repo looks like (language, gate command, tracker); you will get a straight
-answer about fit and price.
+**Book a 20-minute call:** [calendar.app.google/6YbMgQQ2rw7WRaS39](https://calendar.app.google/6YbMgQQ2rw7WRaS39)
+
+Pick a slot and come with three things: the repo you want it to work in, the
+command that proves a change is good (your gate), and where your tasks live today
+(nothing, GitHub, Jira). You will leave the call knowing whether this fits and
+what it costs; no pitch deck.
+
+Prefer writing? Open an issue titled "managed" on
+[this repository](https://github.com/sahil311289/gatelane/issues/new) with the same
+three answers.
 
 ## Common questions
 

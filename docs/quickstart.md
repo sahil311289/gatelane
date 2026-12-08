@@ -66,8 +66,8 @@ the gate, the commit and the merge.
 ## 5. Rather not run it yourself
 
 Everything above is free and stays free. If you would rather someone else kept it
-healthy - bot, updates, gates, the 11pm wedge - there is a managed option:
-`docs/managed.md`.
+healthy - bot, updates, gates, the 11pm wedge - there is a managed option.
+[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) or read `docs/managed.md` first.
 
 ## 6. Make it yours
 
