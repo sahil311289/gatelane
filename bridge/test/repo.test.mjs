@@ -28,16 +28,16 @@ test('a local path in any shape stays local', () => {
 
 test('owner/repo and github urls both mean a clone', () => {
   for (const raw of [
-    'sahil311289/jarvis',
-    'https://github.com/sahil311289/jarvis',
-    'https://github.com/sahil311289/jarvis.git',
-    'git@github.com:sahil311289/jarvis.git',
+    'sahil311289/gatelane',
+    'https://github.com/sahil311289/gatelane',
+    'https://github.com/sahil311289/gatelane.git',
+    'git@github.com:sahil311289/gatelane.git',
   ]) {
     const parsed = parseRepoInput(raw);
     assert.equal(parsed.kind, 'github', raw);
-    assert.equal(parsed.slug, 'sahil311289/jarvis', raw);
-    assert.equal(cloneUrlFor(parsed), 'https://github.com/sahil311289/jarvis.git', raw);
-    assert.equal(repoName(parsed), 'jarvis', raw);
+    assert.equal(parsed.slug, 'sahil311289/gatelane', raw);
+    assert.equal(cloneUrlFor(parsed), 'https://github.com/sahil311289/gatelane.git', raw);
+    assert.equal(repoName(parsed), 'gatelane', raw);
   }
 });
 
@@ -46,11 +46,11 @@ test('an empty answer is not a repo', () => {
   assert.equal(ensureRepo('').ok, false);
 });
 
-test('the clone folder defaults under ~/jarvis-repos', () => {
+test('the clone folder defaults under ~/gatelane-repos', () => {
   const parsed = parseRepoInput('owner/thing');
   assert.equal(
     defaultCloneDir(parsed, { parentDir: '', homeDir: '/home/me' }),
-    '/home/me/jarvis-repos/thing',
+    '/home/me/gatelane-repos/thing',
   );
   assert.equal(
     defaultCloneDir(parsed, { parentDir: '/opt/repos', homeDir: '/home/me' }),
@@ -59,7 +59,7 @@ test('the clone folder defaults under ~/jarvis-repos', () => {
 });
 
 test('a github repo is cloned once and reused after that', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'jarvis-clone-'));
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-clone-'));
   const calls = [];
   const syncRun = (cmd, args) => {
     calls.push([cmd, ...args].join(' '));
@@ -83,7 +83,7 @@ test('a github repo is cloned once and reused after that', async () => {
 });
 
 test('a clone that git refuses is reported, not swallowed', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'jarvis-clone-'));
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-clone-'));
   const fail = () => ({ status: 128, stdout: '', stderr: 'fatal: repository not found\n' });
   const result = ensureRepo('owner/missing', { parentDir: parent, runCommand: fail });
   assert.equal(result.ok, false);
@@ -91,7 +91,7 @@ test('a clone that git refuses is reported, not swallowed', async () => {
 });
 
 test('a local folder without .git is refused with a usable message', async () => {
-  const plain = await mkdtemp(join(tmpdir(), 'jarvis-plain-'));
+  const plain = await mkdtemp(join(tmpdir(), 'gatelane-plain-'));
   const result = ensureRepo(plain);
   assert.equal(result.ok, false);
   assert.match(result.error, /not a git repo/);
@@ -109,7 +109,7 @@ test('the recommended queue repo sits next to the work repo', () => {
 });
 
 test('a missing local folder is only created when asked', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'jarvis-new-queue-'));
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-new-queue-'));
   const target = join(parent, 'app-queue');
 
   const refused = ensureRepo(target, {});
@@ -132,7 +132,7 @@ test('a missing local folder is only created when asked', async () => {
 });
 
 test('a failed git init is reported', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'jarvis-bad-queue-'));
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-bad-queue-'));
   const target = join(parent, 'app-queue');
   const result = ensureRepo(target, {
     create: true,

@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { listRunLogs, readRunLog, runLogDir, runLogName, tailLines, writeRunLog } from '../src/runlog.mjs';
 
 test('logs live under the queue repo, not the work repo', () => {
-  assert.equal(runLogDir({ QUEUE_REPO: '/q', AGENT_REPO: '/w' }), '/q/.jarvis/logs');
-  assert.equal(runLogDir({ QUEUE_REPO: '', AGENT_REPO: '/w' }), '/w/.jarvis/logs');
+  assert.equal(runLogDir({ QUEUE_REPO: '/q', AGENT_REPO: '/w' }), '/q/.gatelane/logs');
+  assert.equal(runLogDir({ QUEUE_REPO: '', AGENT_REPO: '/w' }), '/w/.gatelane/logs');
   assert.equal(runLogDir({}), '');
 });
 
@@ -19,7 +19,7 @@ test('the file name carries the time and a slug of the task', () => {
 });
 
 test('a run log is written, listed newest first and read back', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-log-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-log-'));
   const values = { QUEUE_REPO: dir };
 
   const first = await writeRunLog(values, {

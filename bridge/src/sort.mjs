@@ -2,7 +2,7 @@
 // day with the sorting model, writes the new order into the queue, and leaves it
 // alone until tomorrow. A manual "sort now" overrides the schedule.
 
-const SORT_MARKER = /<!--\s*jarvis:sorted\s+([0-9T:.Z-]+)\s*-->/;
+const SORT_MARKER = /<!--\s*gatelane:sorted\s+([0-9T:.Z-]+)\s*-->/;
 
 export function parseSortTime(value, fallback = '06:00') {
   const raw = String(value ?? '').trim() || fallback;
@@ -97,7 +97,7 @@ export function reorderApproved(queueText, order, { stamp = new Date() } = {}) {
   const lines = text.split('\n');
   const head = lines.slice(0, parsed.sectionStart + 1);
   const tail = lines.slice(parsed.sectionEnd);
-  const stampLine = `<!-- jarvis:sorted ${stampIso(stamp)} -->`;
+  const stampLine = `<!-- gatelane:sorted ${stampIso(stamp)} -->`;
   const rebuilt = [...head, '', stampLine, '', block, ...(tail.length ? ['', ...tail] : [])].join('\n');
   return { ok: true, text: rebuilt, changed: block !== parsed.entries.map((e, i) => `${i + 1}. ${e.text}`).join('\n\n') };
 }

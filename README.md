@@ -1,8 +1,8 @@
-# Jarvis
+# Gatelane
 
 > "Just a rather very intelligent system." A coding agent you run from Telegram.
 
-Jarvis is the stack behind the way I ship: I text a bot from my phone, Cline
+Gatelane is the stack behind the way I ship: I text a bot from my phone, Cline
 does the work in a git repo on my machine, and the branch, the tests and the
 screenshots come back in the chat. You approve what happens next. Nothing merges
 itself.
@@ -23,8 +23,8 @@ through every value, checks it as you type, writes your `.env`, verifies the
 whole setup and offers to start the bridge:
 
 ```sh
-git clone https://github.com/sahil311289/jarvis.git
-cd jarvis
+git clone https://github.com/sahil311289/gatelane.git
+cd gatelane
 make wizard        # or: node scripts/wizard.mjs
 ```
 
@@ -36,8 +36,8 @@ The wizard asks for, in this order, and verifies each one:
 3. **Your chat id** - you send your bot any message, the wizard reads it from
    `getUpdates` and fills the id in itself. Typing it by hand is also allowed.
 4. **The repo to work in** - a **local path only** (`~/code/app`, `/srv/app`).
-   Jarvis never clones the work repo, so there is no git auth for it to get
-   wrong: clone it yourself and point Jarvis at the folder. It detects the repo's
+   Gatelane never clones the work repo, so there is no git auth for it to get
+   wrong: clone it yourself and point Gatelane at the folder. It detects the repo's
    gate command (`go test ./...`, `flutter analyze && flutter test`, `npm test`,
    `cargo test`, `pytest`) so you can accept or change it. A GitHub slug is
    refused here with that instruction.
@@ -141,10 +141,10 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 
 ## The queue is sorted once a day
 
-Ordering the backlog is a judgement call, so Jarvis does it once a day, at
+Ordering the backlog is a judgement call, so Gatelane does it once a day, at
 `SORT_TIME` (default `06:00`), with the sorting model: it reads the approved
 tasks, re-orders them by value, risk and what blocks what, rewrites the list and
-stamps `<!-- jarvis:sorted ... -->` into the queue. Before the next day it will
+stamps `<!-- gatelane:sorted ... -->` into the queue. Before the next day it will
 not sort again, so the order you are working through stays still. `sort now` in
 the chat runs it on demand. A model answer that is partial or nonsense can only
 re-order: nothing is ever dropped.
@@ -154,7 +154,7 @@ re-order: nothing is ever dropped.
 The queue file is the default and needs no account anywhere. Set `TASK_SOURCE`
 to read and update tasks where your team already works:
 
-| Source | What Jarvis reads | What it writes back |
+| Source | What Gatelane reads | What it writes back |
 |---|---|---|
 | `file` (default) | the queue file's four sections | the queue file |
 | `github` | issues carrying the approved label | swaps labels to in-progress then done, comments the branch and gates, and moves the Projects v2 card when a board number is set |
@@ -162,7 +162,7 @@ to read and update tasks where your team already works:
 
 With a tracker as the source every command maps onto it: `start` claims and
 completes the issue, `approve` adds the agreed label (or transitions the ticket),
-`add` creates one, and the daily sort records today's order in `.jarvis/order.json`
+`add` creates one, and the daily sort records today's order in `.gatelane/order.json`
 so `start next` runs the right task first without rewriting your board. Setup,
 permissions and the failure rules: `docs/integrations.md`.
 

@@ -8,58 +8,58 @@ make dev        # foreground, Ctrl-C stops it (good for the first day)
 
 ## systemd (Linux)
 
-`/etc/systemd/system/jarvis.service`:
+`/etc/systemd/system/gatelane.service`:
 
 ```ini
 [Unit]
-Description=Jarvis: Telegram to Cline bridge
+Description=Gatelane: Telegram to Cline bridge
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=youruser
-WorkingDirectory=/home/youruser/jarvis
-ExecStart=/usr/bin/node /home/youruser/jarvis/bridge/src/bridge.mjs
+WorkingDirectory=/home/youruser/gatelane
+ExecStart=/usr/bin/node /home/youruser/gatelane/bridge/src/bridge.mjs
 Restart=always
 RestartSec=10
 # the agent needs your git and cline on PATH
 Environment=PATH=/usr/local/bin:/usr/bin:/bin:/home/youruser/.local/bin
-StandardOutput=append:/home/youruser/jarvis/logs/bridge.log
-StandardError=append:/home/youruser/jarvis/logs/bridge.log
+StandardOutput=append:/home/youruser/gatelane/logs/bridge.log
+StandardError=append:/home/youruser/gatelane/logs/bridge.log
 
 [Install]
 WantedBy=multi-user.target
 ```
 
 ```sh
-mkdir -p ~/jarvis/logs
+mkdir -p ~/gatelane/logs
 sudo systemctl daemon-reload
-sudo systemctl enable --now jarvis
-sudo systemctl status jarvis
-tail -f ~/jarvis/logs/bridge.log
+sudo systemctl enable --now gatelane
+sudo systemctl status gatelane
+tail -f ~/gatelane/logs/bridge.log
 ```
 
 ## launchd (macOS)
 
-`~/Library/LaunchAgents/dev.jarvis.bridge.plist`:
+`~/Library/LaunchAgents/dev.gatelane.bridge.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>dev.jarvis.bridge</string>
+  <key>Label</key><string>dev.gatelane.bridge</string>
   <key>ProgramArguments</key>
   <array>
     <string>/opt/homebrew/bin/node</string>
-    <string>/Users/youruser/jarvis/bridge/src/bridge.mjs</string>
+    <string>/Users/youruser/gatelane/bridge/src/bridge.mjs</string>
   </array>
-  <key>WorkingDirectory</key><string>/Users/youruser/jarvis</string>
+  <key>WorkingDirectory</key><string>/Users/youruser/gatelane</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>/Users/youruser/jarvis/logs/bridge.log</string>
-  <key>StandardErrorPath</key><string>/Users/youruser/jarvis/logs/bridge.log</string>
+  <key>StandardOutPath</key><string>/Users/youruser/gatelane/logs/bridge.log</string>
+  <key>StandardErrorPath</key><string>/Users/youruser/gatelane/logs/bridge.log</string>
   <key>EnvironmentVariables</key>
   <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string></dict>
 </dict>
@@ -67,9 +67,9 @@ tail -f ~/jarvis/logs/bridge.log
 ```
 
 ```sh
-launchctl load ~/Library/LaunchAgents/dev.jarvis.bridge.plist
-launchctl list | grep jarvis
-tail -f ~/jarvis/logs/bridge.log
+launchctl load ~/Library/LaunchAgents/dev.gatelane.bridge.plist
+launchctl list | grep gatelane
+tail -f ~/gatelane/logs/bridge.log
 ```
 
 ## cron (anywhere)
@@ -78,7 +78,7 @@ cron is fine if you accept a restart every few minutes. Keep one instance with a
 lock file:
 
 ```cron
-*/5 * * * * cd /home/you/jarvis && flock -n /tmp/jarvis.lock /usr/bin/node bridge/src/bridge.mjs >> logs/bridge.log 2>&1
+*/5 * * * * cd /home/you/gatelane && flock -n /tmp/gatelane.lock /usr/bin/node bridge/src/bridge.mjs >> logs/bridge.log 2>&1
 ```
 
 `flock -n` makes a second run exit immediately instead of polling Telegram twice.
@@ -88,7 +88,7 @@ On macOS use `npx -y flock` or the `lockf` equivalent.
 
 ```sh
 # after pulling a new copy
-git pull && make test && make restart      # or: sudo systemctl restart jarvis
+git pull && make test && make restart      # or: sudo systemctl restart gatelane
 ```
 
 The process holds nothing important in memory beyond the Telegram offset, so a

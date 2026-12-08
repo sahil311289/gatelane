@@ -169,7 +169,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
             branch,
             base: values.GIT_BASE_BRANCH || 'main',
             title: entry.text.split('\n')[0].slice(0, 70),
-            body: `Opened by Jarvis for the task in the queue.\n\nGate: ${values.GATE_COMMAND} passed.`,
+            body: `Opened by Gatelane for the task in the queue.\n\nGate: ${values.GATE_COMMAND} passed.`,
             ghCommand: values.GH_COMMAND || 'gh',
           });
           commitNote = pr.ok
@@ -309,7 +309,7 @@ export function changedPath(line) {
   return text.slice(3).trim().replace(/^"(.*)"$/, '$1');
 }
 
-// Files the bridge itself writes (the queue note, its .jarvis folder) do not count
+// Files the bridge itself writes (the queue note, its .gatelane folder) do not count
 // as "your uncommitted work".
 function dirtyPaths(ctx, values) {
   const lines = ctx.git?.changedFiles?.() ?? [];
@@ -322,5 +322,5 @@ function dirtyPaths(ctx, values) {
 function isBridgeOwned(path, queueRel) {
   const clean = String(path).replace(/^\.\//, '');
   if (queueRel && clean === queueRel) return true;
-  return clean.startsWith('.jarvis/') || clean === '.jarvis';
+  return clean.startsWith('.gatelane/') || clean === '.gatelane';
 }

@@ -9,7 +9,7 @@ import { stampOf } from './sort.mjs';
 export function usagePath(values = {}) {
   const root = String(values.QUEUE_REPO || '').trim() || values.AGENT_REPO || '';
   if (!root) return '';
-  return join(root, '.jarvis', 'usage.json');
+  return join(root, '.gatelane', 'usage.json');
 }
 
 export async function readUsage(values, { read = readFile } = {}) {

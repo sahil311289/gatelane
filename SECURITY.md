@@ -1,6 +1,6 @@
 # Security policy
 
-Jarvis runs a coding agent with your permissions, in a repo you point it at, and
+Gatelane runs a coding agent with your permissions, in a repo you point it at, and
 answers one Telegram chat. That shape has three risks worth naming: secrets, the
 chat itself, and prompt injection from the content the agent reads.
 

@@ -1,6 +1,6 @@
 # Integrations: Jira, GitHub, or the file
 
-Jarvis keeps one idea of a task: a title, a body, a status, and a URL. The queue
+Gatelane keeps one idea of a task: a title, a body, a status, and a URL. The queue
 file is the default source and needs no account. GitHub and Jira are adapters
 behind the same three calls, so the rest of the bridge does not care which one is
 in use:
@@ -17,11 +17,11 @@ credentials live, and writes every value.
 ## GitHub issues (and Projects v2)
 
 **What it reads.** Open issues carrying `GITHUB_LABEL_APPROVED`
-(default `jarvis:approved`), newest first, 50 at a time.
+(default `gatelane:approved`), newest first, 50 at a time.
 
 **What it writes.** On `claim`: removes the approved label, adds
-`jarvis:in-progress`. On `complete`: posts one comment with the branch and the
-gate result, then swaps to `jarvis:done`. If `GITHUB_PROJECT_NUMBER` is set, the
+`gatelane:in-progress`. On `complete`: posts one comment with the branch and the
+gate result, then swaps to `gatelane:done`. If `GITHUB_PROJECT_NUMBER` is set, the
 same two steps also move the card on that Projects v2 board, into the column
 named by `GITHUB_PROJECT_IN_PROGRESS` / `GITHUB_PROJECT_DONE`.
 
@@ -38,9 +38,9 @@ fails loudly with the column name it wanted.
 TASK_SOURCE=github
 GITHUB_TOKEN=github_pat_xxx
 GITHUB_REPO=your-name/your-repo
-GITHUB_LABEL_APPROVED=jarvis:approved
-GITHUB_LABEL_IN_PROGRESS=jarvis:in-progress
-GITHUB_LABEL_DONE=jarvis:done
+GITHUB_LABEL_APPROVED=gatelane:approved
+GITHUB_LABEL_IN_PROGRESS=gatelane:in-progress
+GITHUB_LABEL_DONE=gatelane:done
 GITHUB_PROJECT_NUMBER=7            # optional
 GITHUB_PROJECT_STATUS_FIELD=Status # optional
 GITHUB_PROJECT_IN_PROGRESS=In Progress
@@ -79,10 +79,10 @@ With `TASK_SOURCE=github` or `jira`, every queue command has a tracker form:
 | Command | GitHub | Jira |
 |---|---|---|
 | `start next` / `start N` | the approved issue (by label), claimed to in-progress, commented and moved to done | the approved issue (by JQL), transitioned to in-progress, commented, transitioned to done |
-| `approve 1,4` | backlog = open issues **without** the approved label; approving adds `jarvis:approved` | backlog = `JIRA_JQL_BACKLOG` (default: status "Backlog"); approving transitions to `JIRA_STATUS_APPROVED` |
+| `approve 1,4` | backlog = open issues **without** the approved label; approving adds `gatelane:approved` | backlog = `JIRA_JQL_BACKLOG` (default: status "Backlog"); approving transitions to `JIRA_STATUS_APPROVED` |
 | `add <text>` | creates an issue, labelled approved when you say `add+approve` | creates an issue in `JIRA_PROJECT_KEY`, transitioned when you say `add+approve` |
 | `status` | `tasks from: github`, how many are approved, the first three titles | same, for Jira |
-| `sort now` / daily sort | ranks the approved list and records today's order in `.jarvis/order.json`; `start next` follows it | same |
+| `sort now` / daily sort | ranks the approved list and records today's order in `.gatelane/order.json`; `start next` follows it | same |
 
 **Why a recorded order instead of reordering the board.** GitHub has no issue order
 to write to, and Jira's priority field is too coarse to rank twenty tasks. So the

@@ -1,4 +1,4 @@
-# A local model for Jarvis, when you do not want to pay per token.
+# A local model for Gatelane, when you do not want to pay per token.
 #
 #   make local          # start it
 #   make stop           # stop it
@@ -15,7 +15,7 @@
 services:
   ollama:
     image: ollama/ollama:latest
-    container_name: jarvis-ollama
+    container_name: gatelane-ollama
     ports:
       - "11434:11434"
     volumes:

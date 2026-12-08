@@ -67,7 +67,7 @@ function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
       text: async () => JSON.stringify(body),
     });
     if (string.includes('api.telegram.org') && string.includes('getMe')) {
-      return respond({ ok: true, result: { username: 'jarvis_bot', first_name: 'Jarvis' } });
+      return respond({ ok: true, result: { username: 'gatelane_bot', first_name: 'Gatelane' } });
     }
     if (string.includes('api.telegram.org') && string.includes('getUpdates')) {
       return respond({
@@ -91,7 +91,7 @@ function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
 }
 
 async function gitRepo(files = { 'go.mod': 'module demo' }) {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-target-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-target-'));
   await mkdir(join(dir, '.git'), { recursive: true });
   for (const [name, body] of Object.entries(files)) {
     await writeFile(join(dir, name), body);
@@ -101,7 +101,7 @@ async function gitRepo(files = { 'go.mod': 'module demo' }) {
 
 test('the wizard writes a complete .env for a fresh setup', async () => {
   const repo = await gitRepo();
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const envPath = join(home, '.env');
   const prompter = scripted([
     ['Token', '123456789:AAHsecret'],
@@ -140,7 +140,7 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
 
 test('a rerun keeps every answer and asks for no secret again', async () => {
   const repo = await gitRepo({ 'package.json': '{"scripts":{"test":"node --test"}}' });
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const envPath = join(home, '.env');
   await writeEnvFile(
     envPath,
@@ -182,8 +182,8 @@ test('a rerun keeps every answer and asks for no secret again', async () => {
 });
 
 test('a path that is not a git repo is refused and the wizard can stop', async () => {
-  const plain = await mkdtemp(join(tmpdir(), 'jarvis-plain-'));
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const plain = await mkdtemp(join(tmpdir(), 'gatelane-plain-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const prompter = scripted([
     ['Token', '123:abc'],
     ['Path to the work repo', plain],
@@ -202,7 +202,7 @@ test('a path that is not a git repo is refused and the wizard can stop', async (
 
 test('the local model path is validated against the running server', async () => {
   const repo = await gitRepo();
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const envPath = join(home, '.env');
   const prompter = scripted([
     ['Token', '123:abc'],
@@ -229,7 +229,7 @@ test('the local model path is validated against the running server', async () =>
 test('the queue can live in its own repo, away from the code', async () => {
   const workRepo = await gitRepo();
   const queueRepo = await gitRepo({ 'notes.md': 'queue goes here' });
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const envPath = join(home, '.env');
   const prompter = scripted([
     ['Token', '123:abc'],
@@ -261,7 +261,7 @@ test('the queue can live in its own repo, away from the code', async () => {
 
 test('the queue repo defaults to a folder next to the work repo', async () => {
   const workRepo = await gitRepo();
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const envPath = join(home, '.env');
   const prompter = scripted([
     ['Token', '123:abc'],
@@ -290,7 +290,7 @@ test('the queue repo defaults to a folder next to the work repo', async () => {
 
 test('a GitHub slug is refused for the work repo, and a local path is taken', async () => {
   const repo = await gitRepo();
-  const home = await mkdtemp(join(tmpdir(), 'jarvis-home-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
   const envPath = join(home, '.env');
   let attempt = 0;
   const prompter = scripted([

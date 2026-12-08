@@ -57,7 +57,7 @@ path was taken. `make doctor` checks `gh` is installed when this is on.
 ## Daily caps
 
 `MAX_TASKS_PER_DAY` and `MAX_RUN_MINUTES_PER_DAY` count today's runs in
-`.jarvis/usage.json` in the queue repo, so a restart does not reset them. `start`
+`.gatelane/usage.json` in the queue repo, so a restart does not reset them. `start`
 refuses once either cap is reached, and `status` prints today's usage next to the
 cap. Zero means no cap, which is the default: caps are for an unattended
 `AUTO_UPDATE_MINUTES` loop, not for a person at a keyboard.
@@ -87,7 +87,7 @@ idea without a clock: as soon as one finishes, the next begins.
 ## The daily sort
 
 See the README section. In short: once a day at `SORT_TIME`, the sorting model
-re-orders the approved list, the queue is stamped `<!-- jarvis:sorted … -->`, and
+re-orders the approved list, the queue is stamped `<!-- gatelane:sorted … -->`, and
 it will not sort again until tomorrow. Missing or nonsense answers from the model
 cannot lose a task: unknown indexes are ignored and unreferenced tasks keep their
 place at the end.

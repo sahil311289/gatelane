@@ -179,7 +179,7 @@ export async function main() {
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
   });
 
-  await bridge.ctx.telegram.send('Jarvis online. Reply "help" for the commands.');
+  await bridge.ctx.telegram.send('Gatelane online. Reply "help" for the commands.');
   await bridge.run();
 }
 

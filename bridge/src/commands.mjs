@@ -63,7 +63,7 @@ function numbersIn(raw) {
 }
 
 export const HELP = [
-  'Jarvis commands',
+  'Gatelane commands',
   '',
   'start N        run approved task N (or "start next")',
   'approve 1,4    move backlog items into the approved list, in that order',

@@ -3,7 +3,7 @@
 
 const TELEGRAM_API = 'https://api.telegram.org';
 const OPENROUTER_API = 'https://openrouter.ai/api/v1';
-const DEFAULT_HEADERS = { 'user-agent': 'jarvis-wizard' };
+const DEFAULT_HEADERS = { 'user-agent': 'gatelane-wizard' };
 
 async function jsonOrError(response) {
   const text = await response.text();

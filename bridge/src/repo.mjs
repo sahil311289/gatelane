@@ -45,7 +45,7 @@ export function repoName(parsed) {
 
 // Where a GitHub repo lands when it is cloned for you.
 export function defaultCloneDir(parsed, { parentDir = '', homeDir = process.env.HOME ?? '' } = {}) {
-  const parent = parentDir ? resolve(parentDir) : join(homeDir, 'jarvis-repos');
+  const parent = parentDir ? resolve(parentDir) : join(homeDir, 'gatelane-repos');
   return join(parent, repoName(parsed));
 }
 

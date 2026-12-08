@@ -1,7 +1,7 @@
 # FAQ
 
 **Is this just Cline with extra steps?**
-Cline is the agent. Jarvis is the part that makes it usable from a phone: a queue,
+Cline is the agent. Gatelane is the part that makes it usable from a phone: a queue,
 a branch per task, a gate before commit, an approval before merge, and a chat that
 survives you closing the laptop.
 

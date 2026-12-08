@@ -1,4 +1,4 @@
-# How Jarvis fits together
+# How Gatelane fits together
 
 Four moving parts, one queue, one process.
 

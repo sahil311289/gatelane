@@ -6,10 +6,10 @@ import { errorText, requestJson } from '../http.mjs';
 import { moveProjectCard } from './github_projects.mjs';
 
 export const GITHUB_LABELS = {
-  approved: 'jarvis:approved',
-  inProgress: 'jarvis:in-progress',
-  done: 'jarvis:done',
-  backlog: 'jarvis:backlog',
+  approved: 'gatelane:approved',
+  inProgress: 'gatelane:in-progress',
+  done: 'gatelane:done',
+  backlog: 'gatelane:backlog',
 };
 
 const API = 'https://api.github.com';
@@ -148,7 +148,7 @@ export function createGithubSource({
 
     async complete(task, { summary = '', branch = '', gates = '' } = {}) {
       const number = numberFor(task);
-      const lines = ['**Jarvis finished this task.**'];
+      const lines = ['**Gatelane finished this task.**'];
       if (branch) lines.push(`Branch: \`${branch}\``);
       if (gates) lines.push(`Gates: ${gates}`);
       if (summary) lines.push('', summary);

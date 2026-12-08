@@ -1,5 +1,5 @@
 // One log file per run, so the chat can stay short and the detail still exists.
-// They live under the queue repo's .jarvis folder: not in your work repo, not in
+// They live under the queue repo's .gatelane folder: not in your work repo, not in
 // the queue file, and easy to delete.
 
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -11,7 +11,7 @@ export function runLogDir(values = {}) {
   const root = String(values.QUEUE_REPO || '').trim() || String(values.RUN_LOG_DIR || '').trim();
   const base = root || values.AGENT_REPO || '';
   if (!base) return '';
-  return join(base, '.jarvis', 'logs');
+  return join(base, '.gatelane', 'logs');
 }
 
 export function runLogName({ at = new Date(), task = '' } = {}) {

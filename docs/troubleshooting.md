@@ -60,7 +60,7 @@ Fix it yourself and `ship it`, or ask for `rework <what to change>`.
 | `401 No auth credentials found` | `OPENROUTER_API_KEY` is wrong or unset |
 | `404 model not found` | the model id changed; pick another from `openrouter.ai/models` |
 | `local model call failed: ECONNREFUSED` | nothing is listening: `make local` |
-| `server lists N model(s), none named X` | the local model is not pulled: `docker exec -it jarvis-ollama ollama pull X` |
+| `server lists N model(s), none named X` | the local model is not pulled: `docker exec -it gatelane-ollama ollama pull X` |
 
 The reply from `runStart` includes both providers' errors when neither answers, so
 you can see which one is broken.

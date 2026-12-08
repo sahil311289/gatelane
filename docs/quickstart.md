@@ -14,8 +14,8 @@ page is what it is doing, for when you want to see the pieces.
 ## 1. Get the code
 
 ```sh
-git clone https://github.com/sahil311289/jarvis.git
-cd jarvis
+git clone https://github.com/sahil311289/gatelane.git
+cd gatelane
 ```
 
 ## 2. Run the wizard
@@ -31,7 +31,7 @@ Ten questions, each checked before it is saved:
 | 1 | node, git, cline on PATH | it looks for them |
 | 2 | bot token | `getMe`, and it shows the bot's username |
 | 3 | your chat id | reads your next message from `getUpdates`, or you type it |
-| 4 | the repo to work in | a local path only; must already be a git repo (Jarvis never clones the work repo, so no git auth is involved) |
+| 4 | the repo to work in | a local path only; must already be a git repo (Gatelane never clones the work repo, so no git auth is involved) |
 | 5 | where the queue lives | its own repo (recommended, next to the work repo) or the work repo |
 | 6 | where tasks come from | file, GitHub issues, or Jira; credentials checked live |
 | 7 | the models | DeepSeek by default, for coding and for sorting |

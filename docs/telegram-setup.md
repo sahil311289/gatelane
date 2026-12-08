@@ -5,7 +5,7 @@ You need one bot and one chat id. Five minutes.
 ## 1. Make the bot
 
 1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot`.
-2. Pick a name ("Jarvis") and a username ending in `bot` (`my_jarvis_bot`).
+2. Pick a name ("Gatelane") and a username ending in `bot` (`my_gatelane_bot`).
 3. It replies with a token that looks like `8123456789:AAH...`. That is
    `TELEGRAM_BOT_TOKEN`. Treat it like a password: anyone holding it can read the
    bot's messages and send as it.
@@ -51,13 +51,13 @@ negative (`-100…` is normal for supergroups).
 
 ```
 you: help
-jarvis: Jarvis commands
+gatelane: Gatelane commands
         start N        run approved task N (or "start next")
         …
 
 you: start next
-jarvis: On it: start next
-jarvis: Finished: **Add CSV export to reports.**
+gatelane: On it: start next
+gatelane: Finished: **Add CSV export to reports.**
         branch: `agent/add-csv-export-to-reports`
         agent: exit 0
         gate: passed — npm test

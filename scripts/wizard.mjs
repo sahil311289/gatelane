@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `make wizard` - every value Jarvis needs, asked for in order and checked as
+// `make wizard` - every value Gatelane needs, asked for in order and checked as
 // you type, ending in a working .env. Re-runnable: existing answers are offered
 // as defaults, so changing one thing does not mean answering everything again.
 
@@ -69,7 +69,7 @@ export async function runWizard({
   const values = { ...existing.values };
   const order = [...existing.order];
 
-  prompter.line(bold('\n  Jarvis setup'));
+  prompter.line(bold('\n  Gatelane setup'));
   prompter.line(dim('  Eight questions. Every answer is checked before it is saved.'));
   prompter.line(dim(`  Writing ${envPath}`));
 
@@ -159,13 +159,13 @@ export async function runWizard({
 
   // 4. repo ----------------------------------------------------------------
   prompter.step(4, STEPS, 'The repo the agent works in');
-  prompter.info('A local folder. Jarvis never clones the work repo, so there is no git auth to get wrong.');
+  prompter.info('A local folder. Gatelane never clones the work repo, so there is no git auth to get wrong.');
   let workRepo = '';
   let cloneParent = '';
   while (!workRepo) {
     const typed = await prompter.ask('Path to the work repo', {
       defaultValue: values.AGENT_REPO || '',
-      help: 'Absolute or ~/... If it lives on GitHub, clone it yourself first and point Jarvis at the folder.',
+      help: 'Absolute or ~/... If it lives on GitHub, clone it yourself first and point Gatelane at the folder.',
       validate: (v) =>
         parseRepoInput(v, cwd).kind === 'github'
           ? 'Use a local path: git clone it yourself, then give me the folder'
@@ -224,7 +224,7 @@ export async function runWizard({
       if (parsed.kind === 'github' && !cloneParent) {
         prompter.info('A queue repo on GitHub uses the git credentials this machine already has.');
         cloneParent = await prompter.ask('Clone into which folder?', {
-          defaultValue: join(process.env.HOME ?? '', 'jarvis-repos'),
+          defaultValue: join(process.env.HOME ?? '', 'gatelane-repos'),
         });
       }
       if (parsed.kind === 'github') prompter.info(`Cloning ${parsed.slug}...`);
@@ -328,13 +328,13 @@ export async function runWizard({
     else prompter.ok(`${repoCheck.fullName}${repoCheck.private ? ' (private)' : ''}`);
 
     values.GITHUB_LABEL_APPROVED = await prompter.ask('Label that means approved', {
-      defaultValue: values.GITHUB_LABEL_APPROVED || 'jarvis:approved',
+      defaultValue: values.GITHUB_LABEL_APPROVED || 'gatelane:approved',
     });
     values.GITHUB_LABEL_IN_PROGRESS = await prompter.ask('Label while it runs', {
-      defaultValue: values.GITHUB_LABEL_IN_PROGRESS || 'jarvis:in-progress',
+      defaultValue: values.GITHUB_LABEL_IN_PROGRESS || 'gatelane:in-progress',
     });
     values.GITHUB_LABEL_DONE = await prompter.ask('Label when it is done', {
-      defaultValue: values.GITHUB_LABEL_DONE || 'jarvis:done',
+      defaultValue: values.GITHUB_LABEL_DONE || 'gatelane:done',
     });
     values.GITHUB_PROJECT_NUMBER = await prompter.ask('Projects v2 board number (blank = labels only)', {
       defaultValue: values.GITHUB_PROJECT_NUMBER || '',
@@ -602,7 +602,7 @@ export async function runWizard({
   }
   await writeEnvFile(envPath, values, order);
   prompter.ok(`Saved ${envPath} (mode 0600).`);
-  log(`jarvis: wrote ${envPath}`);
+  log(`gatelane: wrote ${envPath}`);
   return { written: true, envPath, values };
 }
 
@@ -623,7 +623,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const start = await prompter.yesNo('Start Jarvis now?', { defaultValue: true });
+    const start = await prompter.yesNo('Start Gatelane now?', { defaultValue: true });
     if (start) {
       prompter.line(dim('  Starting the bridge. Ctrl-C stops it.'));
       spawnSync(process.execPath, [join(ROOT, 'bridge/src/bridge.mjs')], { stdio: 'inherit' });

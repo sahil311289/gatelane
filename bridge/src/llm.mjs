@@ -21,7 +21,7 @@ export function createLlm({
   async function callOpenRouter({ model, messages, maxTokens, temperature, timeoutMs }) {
     const result = await requestJson('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}`, 'http-referer': 'https://github.com/sahil311289/jarvis' },
+      headers: { authorization: `Bearer ${apiKey}`, 'http-referer': 'https://github.com/sahil311289/gatelane' },
       body: { model, messages, max_tokens: maxTokens, temperature },
       fetchImpl,
       timeoutMs,

@@ -12,7 +12,7 @@ import { stampOf } from './sort.mjs';
 export function orderPath(values = {}) {
   const root = (values.QUEUE_REPO || '').trim() || values.AGENT_REPO || '';
   if (!root) return '';
-  return join(root, '.jarvis', 'order.json');
+  return join(root, '.gatelane', 'order.json');
 }
 
 export async function readOrder(values, { read = readFile } = {}) {

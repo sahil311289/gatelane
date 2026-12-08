@@ -159,7 +159,7 @@ function print(list) {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
-  console.log('\n  Jarvis doctor\n');
+  console.log('\n  Gatelane doctor\n');
   const list = await doctor();
   process.exitCode = print(list) === 0 ? 0 : 1;
 }

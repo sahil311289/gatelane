@@ -16,7 +16,7 @@ import {
 } from '../src/detect.mjs';
 
 async function repo(files) {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-detect-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-detect-'));
   await mkdir(join(dir, '.git'), { recursive: true });
   for (const [name, body] of Object.entries(files)) {
     await mkdir(join(dir, name, '..'), { recursive: true });
@@ -28,7 +28,7 @@ async function repo(files) {
 test('a git worktree is a repo, a plain folder is not', async () => {
   const dir = await repo({});
   assert.equal(isGitRepo(dir), true);
-  const plain = await mkdtemp(join(tmpdir(), 'jarvis-plain-'));
+  const plain = await mkdtemp(join(tmpdir(), 'gatelane-plain-'));
   assert.equal(isGitRepo(plain), false);
 });
 

@@ -10,7 +10,7 @@ make local            # ollama + pull qwen2.5-coder:7b (the first run downloads 
 make logs             # watch it
 ```
 
-Then point Jarvis at it — easiest through the wizard:
+Then point Gatelane at it — easiest through the wizard:
 
 ```sh
 make wizard           # choose "A local model" when it asks where the thinking happens
@@ -38,7 +38,7 @@ cd stack && LOCAL_MODEL=qwen2.5-coder:32b docker compose up -d pull
 Or pull it directly:
 
 ```sh
-docker exec -it jarvis-ollama ollama pull qwen2.5-coder:32b
+docker exec -it gatelane-ollama ollama pull qwen2.5-coder:32b
 ```
 
 Then set `LOCAL_LLM_MODEL` to the same name. The wizard lists whatever the server

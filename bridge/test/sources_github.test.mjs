@@ -31,7 +31,7 @@ test('github lists approved issues and maps them to tasks', async () => {
       '/repos/me/app/issues?',
       {
         body: [
-          { number: 12, title: 'Add export', body: 'csv please', html_url: 'u', labels: [{ name: 'jarvis:approved' }] },
+          { number: 12, title: 'Add export', body: 'csv please', html_url: 'u', labels: [{ name: 'gatelane:approved' }] },
         ],
       },
     ],
@@ -44,26 +44,26 @@ test('github lists approved issues and maps them to tasks', async () => {
     { id: result.tasks[0].id, title: result.tasks[0].title, status: result.tasks[0].status },
     { id: 'gh#12', title: 'Add export', status: 'approved' },
   );
-  assert.match(calls[0].url, /labels=jarvis%3Aapproved/);
+  assert.match(calls[0].url, /labels=gatelane%3Aapproved/);
   assert.equal(calls[0].headers.authorization, 'Bearer t');
 });
 
 test('github claim swaps the labels', async () => {
   const { fetchImpl, calls } = responder([
-    ['/labels/jarvis%3Aapproved', { method: 'DELETE', status: 200 }],
+    ['/labels/gatelane%3Aapproved', { method: 'DELETE', status: 200 }],
     ['/labels', { method: 'POST', body: [] }],
   ]);
   const gh = createGithubSource({ token: 't', repo: 'me/app', fetchImpl });
   const result = await gh.claim({ id: 'gh#12' });
   assert.equal(result.ok, true);
   assert.deepEqual(calls.map((c) => c.method), ['DELETE', 'POST']);
-  assert.deepEqual(calls[1].body, { labels: ['jarvis:in-progress'] });
+  assert.deepEqual(calls[1].body, { labels: ['gatelane:in-progress'] });
 });
 
 test('github complete comments then marks it done', async () => {
   const { fetchImpl, calls } = responder([
     ['/comments', { method: 'POST', body: { id: 1 } }],
-    ['/labels/jarvis%3Ain-progress', { method: 'DELETE', status: 200 }],
+    ['/labels/gatelane%3Ain-progress', { method: 'DELETE', status: 200 }],
     ['/labels', { method: 'POST', body: [] }],
   ]);
   const gh = createGithubSource({ token: 't', repo: 'me/app', fetchImpl });
@@ -71,7 +71,7 @@ test('github complete comments then marks it done', async () => {
   assert.equal(result.ok, true);
   assert.match(calls[0].body.body, /agent\/x/);
   assert.match(calls[0].body.body, /npm test 12\/12/);
-  assert.deepEqual(calls[2].body, { labels: ['jarvis:done'] });
+  assert.deepEqual(calls[2].body, { labels: ['gatelane:done'] });
 });
 
 test('github errors are surfaced, not swallowed', async () => {
@@ -84,7 +84,7 @@ test('github errors are surfaced, not swallowed', async () => {
 
 test('github with a board moves the card when a task starts', async () => {
   const { fetchImpl, calls } = responder([
-    ['/labels/jarvis%3Aapproved', { method: 'DELETE', status: 200 }],
+    ['/labels/gatelane%3Aapproved', { method: 'DELETE', status: 200 }],
     ['/labels', { method: 'POST', body: [] }],
     [
       'graphql',
@@ -125,7 +125,7 @@ test('github backlog is the open issues without the approved label', async () =>
       {
         body: [
           { number: 1, title: 'not approved', labels: [{ name: 'bug' }] },
-          { number: 2, title: 'approved', labels: [{ name: 'jarvis:approved' }] },
+          { number: 2, title: 'approved', labels: [{ name: 'gatelane:approved' }] },
         ],
       },
     ],
@@ -144,11 +144,11 @@ test('github approve adds the approved label, create makes an issue', async () =
   const gh = createGithubSource({ token: 't', repo: 'me/app', fetchImpl });
 
   assert.equal((await gh.approve({ id: 'gh#7' })).ok, true);
-  assert.deepEqual(calls[0].body, { labels: ['jarvis:approved'] });
+  assert.deepEqual(calls[0].body, { labels: ['gatelane:approved'] });
 
   const created = await gh.create({ title: 'New thing', body: 'details', approve: true });
   assert.equal(created.ok, true);
   assert.equal(created.task.id, 'gh#42');
   const createCall = calls.find((c) => c.url.endsWith('/issues') && c.method === 'POST');
-  assert.deepEqual(createCall.body, { title: 'New thing', body: 'details', labels: ['jarvis:approved'] });
+  assert.deepEqual(createCall.body, { title: 'New thing', body: 'details', labels: ['gatelane:approved'] });
 });

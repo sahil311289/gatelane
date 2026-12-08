@@ -3,7 +3,7 @@
 NODE ?= node
 
 help:
-	@echo "Jarvis"
+	@echo "Gatelane"
 	@echo "  make wizard   ask for every value, check it, write .env"
 	@echo "  make doctor   check an existing setup without changing anything"
 	@echo "  make dev      run the bridge in the foreground"

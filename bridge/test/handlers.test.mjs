@@ -29,7 +29,7 @@ const QUEUE = [
 ].join('\n');
 
 async function harness({ values = {}, state = {}, llm, git, runCline, runGate } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-bridge-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-bridge-'));
   await writeFile(join(dir, 'QUEUE.md'), QUEUE);
   const ctx = {
     values: {

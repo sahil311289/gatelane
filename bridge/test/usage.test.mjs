@@ -9,13 +9,13 @@ import { readRules } from '../src/rules.mjs';
 import { stampOf } from '../src/sort.mjs';
 
 test('usage lives under the queue repo', () => {
-  assert.equal(usagePath({ QUEUE_REPO: '/q', AGENT_REPO: '/w' }), '/q/.jarvis/usage.json');
-  assert.equal(usagePath({ QUEUE_REPO: '', AGENT_REPO: '/w' }), '/w/.jarvis/usage.json');
+  assert.equal(usagePath({ QUEUE_REPO: '/q', AGENT_REPO: '/w' }), '/q/.gatelane/usage.json');
+  assert.equal(usagePath({ QUEUE_REPO: '', AGENT_REPO: '/w' }), '/w/.gatelane/usage.json');
   assert.equal(usagePath({}), '');
 });
 
 test('a missing file is zero usage, and runs accumulate in one day', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-usage-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-usage-'));
   const values = { QUEUE_REPO: dir };
   const now = new Date();
 
@@ -29,7 +29,7 @@ test('a missing file is zero usage, and runs accumulate in one day', async () =>
 });
 
 test('yesterday does not count against today', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-usage-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-usage-'));
   const values = { QUEUE_REPO: dir };
   await recordRun(values, { minutes: 30, now: new Date('2026-12-06T10:00:00Z') });
   const today = await todayUsage(values, { now: new Date('2026-12-07T10:00:00Z') });

@@ -35,7 +35,7 @@ test('key-shaped strings in ordinary files are caught', () => {
 });
 
 test('the scan stops on the first problem and names it', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-scan-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-scan-'));
   await writeFile(join(dir, 'app.js'), 'console.log(1);\n');
   await writeFile(join(dir, 'config.js'), 'const k = "sk-or-v1-abcdefghijklmnopqrstuvwx";\n');
 
@@ -53,7 +53,7 @@ test('the scan stops on the first problem and names it', async () => {
 });
 
 test('missing files and big binaries are skipped, not fatal', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-scan-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-scan-'));
   await mkdir(join(dir, 'bin'));
   await writeFile(join(dir, 'big.bin'), Buffer.alloc(2048, 1));
   const result = await scanForSecrets(

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { collectEvidence, evidenceDirFor, postEvidence } from '../src/evidence.mjs';
 
 async function dirWith(files) {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-evidence-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-evidence-'));
   for (const [name, body] of Object.entries(files)) {
     await writeFile(join(dir, name), body);
   }

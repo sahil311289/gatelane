@@ -39,7 +39,7 @@ test('serializeEnv groups keys and keeps unknown ones last', () => {
 });
 
 test('writeEnvFile round-trips and is private', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-env-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-env-'));
   const path = join(dir, '.env');
   await writeEnvFile(path, { TELEGRAM_BOT_TOKEN: '1:a', GATE_COMMAND: 'go test ./...' }, []);
   const mode = (await stat(path)).mode & 0o777;
@@ -51,7 +51,7 @@ test('writeEnvFile round-trips and is private', async () => {
 });
 
 test('readEnvFile returns empty values when the file is missing', async () => {
-  const back = await readEnvFile('/nonexistent/jarvis/.env');
+  const back = await readEnvFile('/nonexistent/gatelane/.env');
   assert.deepEqual(back.values, {});
 });
 

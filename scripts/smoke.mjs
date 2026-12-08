@@ -69,7 +69,7 @@ function fakeTelegram(messages) {
 }
 
 async function main() {
-  const root = await mkdtemp(join(tmpdir(), 'jarvis-smoke-'));
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-smoke-'));
   const repo = join(root, 'repo');
   const remote = join(root, 'remote.git');
   await mkdir(repo);

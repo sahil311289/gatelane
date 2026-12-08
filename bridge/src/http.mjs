@@ -7,7 +7,7 @@ export async function requestJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const init = { method, headers: { 'user-agent': 'jarvis', ...headers }, signal: controller.signal };
+    const init = { method, headers: { 'user-agent': 'gatelane', ...headers }, signal: controller.signal };
     if (body !== undefined) {
       init.body = typeof body === 'string' ? body : JSON.stringify(body);
       init.headers['content-type'] = init.headers['content-type'] ?? 'application/json';

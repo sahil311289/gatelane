@@ -1,6 +1,6 @@
 # Security: what you are actually giving the bot
 
-Read this before you point Jarvis at a repo you care about.
+Read this before you point Gatelane at a repo you care about.
 
 ## The short version
 
@@ -31,7 +31,7 @@ Mitigations that actually help:
 
 - **Only `TELEGRAM_CHAT_ID` is obeyed.** A message from any other chat is logged and
   dropped before it is parsed.
-- **The work repo is local only.** Jarvis never clones it and never asks for git
+- **The work repo is local only.** Gatelane never clones it and never asks for git
   credentials; it only runs git in a folder you already have, so the only
   credentials in play are ones your own `git` already uses when it pushes.
 - **A leaked token** lets someone send messages as your bot, and read updates that
@@ -64,7 +64,7 @@ file is missing rather than running with half a config.
 The agent reads your repo's text: issues, docs, comments, task bodies. Text inside
 a repo can tell the agent to do something you did not ask for, and a model can
 follow it. The pipeline limits the damage (branch, gate, no auto-merge by default,
-Done only when you say so) but it does not eliminate it. If you feed Jarvis tasks
+Done only when you say so) but it does not eliminate it. If you feed Gatelane tasks
 from an outside tracker, that tracker's content is untrusted input.
 
 ## What we do not do

@@ -14,7 +14,7 @@ const tasks = [
 ];
 
 test('a missing order file is an empty order, not an error', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-order-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-order-'));
   const order = await readOrder({ QUEUE_REPO: dir });
   assert.equal(order.ok, true);
   assert.deepEqual(order.ids, []);
@@ -22,9 +22,9 @@ test('a missing order file is an empty order, not an error', async () => {
 });
 
 test('it is kept under the queue repo, and read back the same day', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-order-'));
-  assert.equal(orderPath({ QUEUE_REPO: dir }), join(dir, '.jarvis', 'order.json'));
-  assert.equal(orderPath({ QUEUE_REPO: '', AGENT_REPO: dir }), join(dir, '.jarvis', 'order.json'));
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-order-'));
+  assert.equal(orderPath({ QUEUE_REPO: dir }), join(dir, '.gatelane', 'order.json'));
+  assert.equal(orderPath({ QUEUE_REPO: '', AGENT_REPO: dir }), join(dir, '.gatelane', 'order.json'));
   assert.equal(orderPath({}), '');
 
   const saved = await saveOrder({ QUEUE_REPO: dir }, ['gh#2', 'gh#1', 'gh#3']);
@@ -32,7 +32,7 @@ test('it is kept under the queue repo, and read back the same day', async () => 
   assert.equal(saved.date, stampOf(new Date()));
   const back = await readOrder({ QUEUE_REPO: dir });
   assert.deepEqual(back.ids, ['gh#2', 'gh#1', 'gh#3']);
-  assert.match(await readFile(join(dir, '.jarvis', 'order.json'), 'utf8'), /"ids"/);
+  assert.match(await readFile(join(dir, '.gatelane', 'order.json'), 'utf8'), /"ids"/);
 });
 
 test('the order is applied only on the day it was made', () => {
@@ -54,11 +54,11 @@ test('ids that disappeared are skipped, new tasks keep their place at the end', 
 });
 
 test('a corrupt file is treated as no order', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'jarvis-order-'));
-  await writeFile(join(dir, '.jarvis', 'order.json'), '{not json').catch(async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-order-'));
+  await writeFile(join(dir, '.gatelane', 'order.json'), '{not json').catch(async () => {
     const { mkdir } = await import('node:fs/promises');
-    await mkdir(join(dir, '.jarvis'), { recursive: true });
-    await writeFile(join(dir, '.jarvis', 'order.json'), '{not json');
+    await mkdir(join(dir, '.gatelane'), { recursive: true });
+    await writeFile(join(dir, '.gatelane', 'order.json'), '{not json');
   });
   const order = await readOrder({ QUEUE_REPO: dir });
   assert.equal(order.ok, true);

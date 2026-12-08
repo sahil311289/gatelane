@@ -23,9 +23,9 @@ test('the bot url is built once, in one place', () => {
 
 test('getMe reports the bot, and a rejection is not silent', async () => {
   const ok = await getMe('123:abc', {
-    fetchImpl: async () => json({ ok: true, result: { username: 'jarvis_bot', first_name: 'Jarvis' } }),
+    fetchImpl: async () => json({ ok: true, result: { username: 'gatelane_bot', first_name: 'Gatelane' } }),
   });
-  assert.deepEqual(ok, { ok: true, username: 'jarvis_bot', name: 'Jarvis' });
+  assert.deepEqual(ok, { ok: true, username: 'gatelane_bot', name: 'Gatelane' });
 
   const bad = await getMe('123:abc', {
     fetchImpl: async () => json({ ok: false, description: 'Unauthorized' }, 401),

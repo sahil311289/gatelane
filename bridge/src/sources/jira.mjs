@@ -143,7 +143,7 @@ export function createJiraSource({
       return transitionTo(task.id, aimed.approved);
     },
     async complete(task, { summary = '', branch = '', gates = '' } = {}) {
-      const lines = ['Jarvis finished this task.'];
+      const lines = ['Gatelane finished this task.'];
       if (branch) lines.push(`Branch: ${branch}`);
       if (gates) lines.push(`Gates: ${gates}`);
       if (summary) lines.push('', summary);
