@@ -114,3 +114,54 @@ test('a local model is checked for reachability and for the named model', async 
   assert.equal(down.ok, false);
   assert.match(down.error, /ECONNREFUSED/);
 });
+
+test('a 429 waits for retry_after and tries once more', async () => {
+  const { createTelegram } = await import('../src/telegram.mjs');
+  const slept = [];
+  let attempts = 0;
+  const telegram = createTelegram({
+    token: '123:abc',
+    chatId: '42',
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => JSON.stringify({ ok: false, description: 'Too Many Requests', parameters: { retry_after: 2 } }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, result: { message_id: 1 } }) };
+    },
+  });
+
+  const sent = await telegram.send('hello');
+  assert.equal(sent.ok, true, 'the retry delivered it');
+  assert.deepEqual(slept, [2000], 'it waited exactly retry_after');
+  assert.equal(attempts, 2);
+});
+
+test('a 429 past the retry only reports the error', async () => {
+  const { createTelegram } = await import('../src/telegram.mjs');
+  let attempts = 0;
+  const telegram = createTelegram({
+    token: '123:abc',
+    chatId: '42',
+    sleep: async () => {},
+    fetchImpl: async () => {
+      attempts += 1;
+      return {
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ ok: false, description: 'Too Many Requests', parameters: { retry_after: 1 } }),
+      };
+    },
+  });
+  const sent = await telegram.send('hello');
+  assert.equal(sent.ok, false);
+  assert.match(sent.error, /Too Many Requests/);
+  assert.equal(attempts, 2, 'exactly one retry, never a loop');
+});

@@ -96,6 +96,14 @@ restart is safe at any moment. A task that was mid-run when you restarted is sti
 in In Progress in the queue: reply `rework <note>` to run it again, or write the
 Done record yourself.
 
+## What survives a restart
+
+`.gatelane/state.json` in the queue repo keeps the Telegram offset and the ids of
+handled messages, so a restart resumes where it stopped instead of replaying your
+last instruction. A long run sends a heartbeat every five minutes
+(`HEARTBEAT_MINUTES`, 0 turns it off) so it never looks hung, and Ctrl-C posts
+"going down" to the chat before exiting.
+
 ## Logs
 
 - bridge: wherever you send stdout (the files above, or `make dev`).

@@ -1,0 +1,53 @@
+name: Feature request
+description: Something the bot should do that it does not.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep it to the smallest version that would be useful. "A local model for
+        sorting only" is easier to build than "smarter prioritisation".
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve
+      description: The thing you are doing by hand today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to happen
+      placeholder: |
+        reply: sort by
+        bot: sorts the approved list by ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: A config value, a different task brief, or a workaround.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where it belongs
+      options:
+        - the chat commands
+        - the queue and rules
+        - a task source (GitHub, Jira, another)
+        - the wizard or doctor
+        - docs
+        - not sure
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Fit
+      options:
+        - label: This can be done without adding a dependency.
+        - label: I am willing to open a pull request for it.

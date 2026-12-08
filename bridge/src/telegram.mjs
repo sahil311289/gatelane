@@ -21,7 +21,7 @@ export function chunkText(text, limit = 4000) {
   return chunks;
 }
 
-export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API } = {}) {
+export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const cleanToken = String(token ?? '').trim();
   const chat = String(chatId ?? '').trim();
 
@@ -30,15 +30,24 @@ export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      const { __retried, ...payload } = body;
+      void __retried;
       const response = await fetchImpl(`${apiBase}/bot${cleanToken}/${method}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
       const text = await response.text();
       const parsed = text ? safeJson(text) : null;
       if (!response.ok || !parsed?.ok) {
+        // Telegram rate-limits with retry_after; one wait-and-retry keeps a reply
+        // instead of dropping it. Anything longer is the caller's problem.
+        const retryAfter = Number(parsed?.parameters?.retry_after ?? 0);
+        if (response.status === 429 && retryAfter > 0 && retryAfter <= 60 && !body.__retried) {
+          await sleep(retryAfter * 1000);
+          return call(method, { ...body, __retried: true }, { timeoutMs });
+        }
         return { ok: false, error: parsed?.description ?? `HTTP ${response.status}`, status: response.status };
       }
       return { ok: true, result: parsed.result };

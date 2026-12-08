@@ -13,6 +13,8 @@ everything else.
 | messages arrive twice | two bridges are polling; kill one |
 | nothing at all in the log | the process is not running: `make dev` |
 | you messaged a group | the bridge only answers `TELEGRAM_CHAT_ID`; check the id is yours |
+| it answers twice after a restart | should not happen since `.gatelane/state.json`; delete that file to reset the offset |
+| a reply never arrives | Telegram rate limit: the bridge waits `retry_after` and retries once, then reports it in the log |
 
 ## `start` does nothing useful
 

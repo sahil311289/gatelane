@@ -18,12 +18,16 @@ import { createSource } from './sources/index.mjs';
 import { createTelegram, readMessage } from './telegram.mjs';
 import { dueForAutoUpdate, readRules } from './rules.mjs';
 import { parseCommand } from './commands.mjs';
+import { alreadyHandled, readState, remember, saveState } from './state.mjs';
 import { CHAT_ID_RE } from './validate.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Commands that run the agent: they must not block the poll loop.
 const LONG_RUNNING = new Set(['start', 'rework', 'message']);
+
+// How often a long run says it is still alive. 0 turns it off.
+const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MINUTES ?? 5) * 60_000;
 
 export function loadValues(text) {
   return parseEnv(text).values;
@@ -56,6 +60,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
   return {
     ctx,
+    values,
     handle,
     state,
 
@@ -72,6 +77,11 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       for (const update of fetched.updates) {
         const message = readMessage(update);
         if (!message) continue;
+        if (alreadyHandled(state.seen ?? [], update)) {
+          log(`skipped a message already handled: ${message.text.slice(0, 40)}`);
+          continue;
+        }
+        state.seen = remember(state.seen ?? [], update);
         if (message.chatId !== String(values.TELEGRAM_CHAT_ID)) {
           log(`ignored a message from chat ${message.chatId}`);
           continue;
@@ -81,9 +91,23 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           // A task can run for minutes. Answer at once and keep polling, so
           // `stop` (and everything else) is still reachable while it works.
           await telegram.send(`On it: ${message.text.slice(0, 60)}`).catch(() => {});
+          const startedAt = Date.now();
+          const heartbeat = HEARTBEAT_MS > 0
+            ? setInterval(() => {
+                const minutes = Math.round((Date.now() - startedAt) / 60_000);
+                telegram.send(`Still working: ${message.text.slice(0, 40)} (${minutes} min in).`).catch(() => {});
+              }, HEARTBEAT_MS)
+            : null;
+          heartbeat?.unref?.();
           void this.handle(message.text)
-            .then((reply) => (reply ? telegram.send(reply) : null))
-            .catch((error) => telegram.send(`That failed: ${error?.message ?? error}`));
+            .then((reply) => {
+              if (heartbeat) clearInterval(heartbeat);
+              return reply ? telegram.send(reply) : null;
+            })
+            .catch((error) => {
+              if (heartbeat) clearInterval(heartbeat);
+              return telegram.send(`That failed: ${error?.message ?? error}`);
+            });
           handled += 1;
           continue;
         }
@@ -92,6 +116,9 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         if (reply) await telegram.send(reply);
         handled += 1;
       }
+      await saveState(values, { offset: state.offset ?? 0, seen: state.seen ?? [] }).catch((error) =>
+        log(`could not save state: ${error?.message ?? error}`),
+      );
       return handled;
     },
 
@@ -119,6 +146,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     },
 
     async run({ pollSeconds = 50, sortEveryMs = 5 * 60 * 1000 } = {}) {
+      const saved = await readState(values);
+      state.offset = saved.offset || state.offset || 0;
+      state.seen = saved.seen ?? [];
+      if (state.offset) log(`resuming at update ${state.offset}`);
       const timer = setInterval(() => {
         this.autoUpdateIfDue()
           .then((result) => {
@@ -139,6 +170,34 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       }
     },
   };
+}
+
+// Ctrl-C or a service stop should not look like a crash in the chat, and the
+// in-memory running marker should not survive into the queue file.
+export function installShutdown({ bridge, telegram, exit = (code) => process.exit(code), log = console.log } = {}) {
+  let stopping = false;
+  const stop = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    log(`received ${signal}, shutting down`);
+    try {
+      await telegram?.send(`Going down (${signal}). Nothing is lost: reply "status" when I am back.`);
+    } catch {
+      // the chat is unreachable; the log still has the reason
+    }
+    if (bridge?.state) {
+      bridge.state.running = '';
+      bridge.state.childKill = null;
+      await saveState(bridge.values ?? {}, {
+        offset: bridge.state.offset ?? 0,
+        seen: bridge.state.seen ?? [],
+      }).catch(() => {});
+    }
+    exit(0);
+  };
+  process.once('SIGINT', () => void stop('SIGINT'));
+  process.once('SIGTERM', () => void stop('SIGTERM'));
+  return stop;
 }
 
 export async function main() {
@@ -179,6 +238,7 @@ export async function main() {
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
   });
 
+  installShutdown({ bridge, telegram: bridge.ctx.telegram, log: (line) => console.log(`${new Date().toISOString()} ${line}`) });
   await bridge.ctx.telegram.send('Gatelane online. Reply "help" for the commands.');
   await bridge.run();
 }

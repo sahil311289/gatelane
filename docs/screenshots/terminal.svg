@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300">
+  <rect width="760" height="300" fill="#12151a"/>
+  <rect x="0" y="0" width="760" height="30" fill="#1c2027"/>
+  <circle cx="18" cy="15" r="6" fill="#ff5f57"/>
+  <circle cx="38" cy="15" r="6" fill="#febc2e"/>
+  <circle cx="58" cy="15" r="6" fill="#28c840"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+    <text x="20" y="60" fill="#e6edf3">$ make smoke</text>
+    <text x="20" y="86" fill="#7fd1a0">  OK the bot answered status</text>
+    <text x="20" y="108" fill="#7fd1a0">  OK the task ran</text>
+    <text x="20" y="130" fill="#7fd1a0">  OK the gate passed</text>
+    <text x="20" y="152" fill="#7fd1a0">  OK the branch was pushed</text>
+    <text x="20" y="174" fill="#7fd1a0">  OK the task is in Done</text>
+    <text x="20" y="196" fill="#7fd1a0">  OK the work landed on main</text>
+    <text x="20" y="218" fill="#7fd1a0">  OK the history has the merge</text>
+    <text x="20" y="246" fill="#e6edf3">  End to end: queue, agent, gate, commit, push, ship, merge. All good.</text>
+  </g>
+  <text x="380" y="286" fill="#5f7488" font-family="system-ui, sans-serif" font-size="11" text-anchor="middle">placeholder - replace with a real capture</text>
+</svg>

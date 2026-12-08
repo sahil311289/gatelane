@@ -16,6 +16,12 @@ Telegram  ──►  bridge  ──►  cline CLI  ──►  your repo (git)
    └──── text, files, photos ───┘        model: OpenRouter or local
 ```
 
+## See it
+
+![The chat: start a task, see the result, ship it](docs/screenshots/telegram.svg)
+
+![The end-to-end smoke run in a terminal](docs/screenshots/terminal.svg)
+
 ## Start here: the wizard
 
 You do not need to read anything else to get running. One command walks you
@@ -80,6 +86,7 @@ you want to change.
 | `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git` and repo access, with a fix for each failure. |
 | `scripts/smoke.mjs` | `make smoke`: the whole loop end to end with a fake Telegram, a throwaway repo and a fake agent. No network. |
 | `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`. |
+| `CHANGELOG.md`, `LICENSING.md`, `TRADEMARK.md`, `SECURITY.md` | what changed, what the licence covers, what the name covers, how to report a problem. |
 
 ## Why the queue lives in its own repo
 

@@ -36,6 +36,7 @@ function git(cwd, args) {
 // A fake Telegram: getMe, getUpdates (scripted messages) and sendMessage.
 function fakeTelegram(messages) {
   const sent = [];
+  let nextId = 1;
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => {
@@ -56,10 +57,13 @@ function fakeTelegram(messages) {
         const next = messages.splice(0, 1);
         return reply({
           ok: true,
-          result: next.map((text, i) => ({
-            update_id: Date.now() + i,
-            message: { message_id: i + 1, chat: { id: 4242, type: 'private' }, text, date: 1 },
-          })),
+          result: next.map((text) => {
+            const id = nextId++;
+            return {
+              update_id: id,
+              message: { message_id: id, chat: { id: 4242, type: 'private' }, text, date: 1 },
+            };
+          }),
         });
       }
       return reply({ ok: false, description: `unknown method ${method}` });

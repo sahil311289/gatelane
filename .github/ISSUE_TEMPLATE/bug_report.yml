@@ -1,0 +1,62 @@
+name: Bug report
+description: Something did not work the way the docs say it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Two things make a fix fast: the exact reply the bot
+        sent, and the newest log from `.gatelane/logs/` (useful lines only).
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The reply you got, or the behaviour you saw.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      placeholder: |
+        1. reply "start next"
+        2. ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you are running (git rev-parse --short HEAD), your OS and Node version.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Task source
+      options: [file, github, jira, not sure]
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Model
+      options: [DeepSeek via OpenRouter, another OpenRouter model, a local model, other]
+
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Before you post
+      options:
+        - label: I removed tokens, chat ids and private repo paths from this report.
+          required: true

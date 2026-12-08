@@ -21,10 +21,11 @@ function fakeTelegram(updates) {
   };
 }
 
-const message = (text, chat = 4242) => ({
-  update_id: 1,
-  message: { message_id: 1, chat: { id: chat, type: 'private' }, text, date: 1 },
-});
+let nextId = 1;
+const message = (text, chat = 4242) => {
+  const id = nextId++;
+  return { update_id: id, message: { message_id: id, chat: { id: chat, type: 'private' }, text, date: 1 } };
+};
 
 test('a task start does not block the poll: stop is reachable while it runs', async () => {
   const telegram = fakeTelegram([message('start next'), message('stop')]);
@@ -68,4 +69,81 @@ test('a message from another chat is ignored', async () => {
   });
   assert.equal(await bridge.poll({ timeoutSeconds: 0 }), 0);
   assert.deepEqual(telegram.sent, []);
+});
+
+test('a poll saves the offset, and a resend of the same message is skipped', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-loop-'));
+
+  const first = { update_id: 1, message: { message_id: 1, chat: { id: 4242, type: 'private' }, text: 'status', date: 1 } };
+  const telegram = fakeTelegram([first]);
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  await bridge.poll({ timeoutSeconds: 0 });
+
+  const { readState } = await import('../src/state.mjs');
+  const saved = await readState({ QUEUE_REPO: dir });
+  assert.equal(saved.offset, 1);
+  assert.ok(saved.seen.includes('u:1'), saved.seen.join(','));
+  assert.ok(saved.seen.includes('m:4242:1'));
+
+  // the same update delivered again must not run twice
+  const again = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram: fakeTelegram([first]),
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+    state: { seen: saved.seen },
+  });
+  const before = again.ctx.telegram.sent.length;
+  assert.equal(await again.poll({ timeoutSeconds: 0 }), 0, 'nothing handled the second time');
+  assert.equal(again.ctx.telegram.sent.length, before, 'and nothing said');
+});
+
+
+test('a long run sends a heartbeat while it works', async () => {
+  const telegram = fakeTelegram([message('start next')]);
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: '/tmp/none', QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = (text) =>
+    text === 'start next'
+      ? new Promise((resolve) => setTimeout(() => resolve('Finished: slow task'), 400))
+      : Promise.resolve('');
+
+  const before = telegram.sent.length;
+  await bridge.poll({ timeoutSeconds: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 460));
+  const sent = telegram.sent.slice(before);
+  assert.ok(sent.some((m) => /On it: start next/.test(m)));
+  assert.ok(sent.includes('Finished: slow task'), 'the result still arrives');
+});
+
+
+test('a shutdown tells the chat and clears the running marker', async () => {
+  const { installShutdown } = await import('../src/bridge.mjs');
+  const telegram = fakeTelegram([]);
+  const state = { running: 'a task', childKill: () => {} };
+  const exits = [];
+  const stop = installShutdown({ bridge: { values: {}, state }, telegram, exit: (code) => exits.push(code), log: () => {} });
+  await stop('SIGTERM');
+  assert.match(telegram.sent.at(-1), /Going down \(SIGTERM\)/);
+  assert.equal(state.running, '');
+  assert.equal(state.childKill, null);
+  assert.deepEqual(exits, [0]);
 });

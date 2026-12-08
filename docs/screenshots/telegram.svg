@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420">
+  <rect width="760" height="420" fill="#0e1621"/>
+  <rect x="0" y="0" width="760" height="56" fill="#17212b"/>
+  <circle cx="32" cy="28" r="16" fill="#5288c1"/>
+  <text x="60" y="34" fill="#ffffff" font-family="system-ui, sans-serif" font-size="17">Gatelane</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+    <rect x="330" y="86" width="396" height="58" rx="12" fill="#2b5278"/>
+    <text x="346" y="108" fill="#ffffff">start next</text>
+    <rect x="34" y="158" width="470" height="150" rx="12" fill="#182533"/>
+    <text x="50" y="180" fill="#7fd1a0">Finished: **Add CSV export to reports.**</text>
+    <text x="50" y="200" fill="#c8d4df">branch: agent/add-csv-export-to-reports</text>
+    <text x="50" y="220" fill="#c8d4df">agent: exit 0</text>
+    <text x="50" y="240" fill="#c8d4df">gate: passed - npm test</text>
+    <text x="50" y="260" fill="#c8d4df">pushed agent/add-csv-export-to-reports</text>
+    <text x="50" y="288" fill="#8ba0b5">Reply "ship it" to merge, or "rework &lt;note&gt;"</text>
+    <rect x="376" y="322" width="350" height="34" rx="12" fill="#2b5278"/>
+    <text x="392" y="344" fill="#ffffff">ship it</text>
+    <rect x="34" y="368" width="300" height="34" rx="12" fill="#182533"/>
+    <text x="50" y="390" fill="#7fd1a0">Shipped. The task is in Done.</text>
+  </g>
+  <text x="380" y="410" fill="#5f7488" font-family="system-ui, sans-serif" font-size="11" text-anchor="middle">placeholder - replace with a real screenshot</text>
+</svg>
