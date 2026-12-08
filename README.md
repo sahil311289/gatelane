@@ -1,6 +1,6 @@
 # Gatelane
 
-> "Just a rather very intelligent system." A coding agent you run from Telegram.
+> The gate between a coding agent and your main branch. Driven from Telegram.
 
 Gatelane is the stack behind the way I ship: I text a bot from my phone, Cline
 does the work in a git repo on my machine, and the branch, the tests and the
@@ -243,8 +243,7 @@ What a local model can and cannot do on this stack, and the hardware it needs:
 - Not a hosted service. It runs on your machine, from your repo.
 - Not a sandbox. Cline runs with your permissions; read `docs/security.md`
   before you point it at something you care about.
-- Not affiliated with Cline, Telegram, OpenRouter, Ollama, or Anthropic. The name
-  is a nod to a fictional assistant, nothing more.
+- Not affiliated with Cline, Telegram, OpenRouter, Ollama, or Anthropic.
 
 ## Licence
 
