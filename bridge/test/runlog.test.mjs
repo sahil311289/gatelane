@@ -14,8 +14,8 @@ test('logs live under the queue repo, not the work repo', () => {
 
 test('the file name carries the time and a slug of the task', () => {
   const name = runLogName({ at: new Date('2026-12-07T06:01:02Z'), task: '**Add CSV export.** do it' });
-  assert.match(name, /^2026-12-07_06-01-02-add-csv-export-do-it\.log$/);
-  assert.equal(runLogName({ at: new Date('2026-12-07T06:01:02Z'), task: '' }), '2026-12-07_06-01-02-task.log');
+  assert.match(name, /^2026-12-07_06-01-02-000-add-csv-export-do-it\.log$/);
+  assert.equal(runLogName({ at: new Date('2026-12-07T06:01:02Z'), task: '' }), '2026-12-07_06-01-02-000-task.log');
 });
 
 test('a run log is written, listed newest first and read back', async () => {
@@ -61,3 +61,20 @@ test('the tail keeps the end and says how much it cut', () => {
   assert.equal(tailLines('one', 3), 'one');
 });
 
+
+
+test('two logs written in the same millisecond still order by name', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-log-'));
+  const values = { QUEUE_REPO: dir };
+  // write both, then force identical mtimes as a coarse filesystem would
+  const older = await writeRunLog(values, { task: 'older run', at: new Date('2026-12-07T01:00:00Z') });
+  const newer = await writeRunLog(values, { task: 'newer run', at: new Date('2026-12-07T02:00:00Z') });
+  const { utimes, stat } = await import('node:fs/promises');
+  const when = (await stat(newer.path)).atime;
+  await utimes(older.path, when, when);
+  await utimes(newer.path, when, when);
+
+  const logs = await listRunLogs(values);
+  assert.match(logs[0].name, /newer-run/, 'the newer name wins the tie');
+  assert.equal(logs.length, 2);
+});

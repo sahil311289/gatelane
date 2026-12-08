@@ -14,9 +14,12 @@ export function runLogDir(values = {}) {
   return join(base, '.gatelane', 'logs');
 }
 
+// Milliseconds are in the name on purpose: two logs written in the same second
+// (or with the same filesystem mtime) still sort in the order they happened.
 export function runLogName({ at = new Date(), task = '' } = {}) {
-  const stamp = new Date(at).toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
-  return `${stamp}-${slugify(task, 40) || 'task'}.log`;
+  const iso = new Date(at).toISOString();
+  const stamp = `${iso.slice(0, 10)}_${iso.slice(11, 19)}-${iso.slice(20, 23)}`;
+  return `${stamp.replace(/:/g, '-')}-${slugify(task, 40) || 'task'}.log`;
 }
 
 export async function writeRunLog(values, { task, agent = '', gate = '', git = '', reply = '', at = new Date() } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
@@ -65,7 +68,9 @@ export async function listRunLogs(values, { readdirImpl = readdir, statImpl = st
       // vanished between readdir and stat
     }
   }
-  return logs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // mtime first, then the timestamped name, so filesystem mtime granularity
+  // cannot decide which run looks newest.
+  return logs.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
 }
 
 export async function readRunLog(path, { read = readFile, maxBytes = 64 * 1024 } = {}) {
