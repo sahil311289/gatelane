@@ -63,7 +63,13 @@ the gate, the commit and the merge.
 `make dev` is fine for the first day. Then install it as a service:
 `docs/ops.md`. Restarting is always safe.
 
-## 5. Make it yours
+## 5. Rather not run it yourself
+
+Everything above is free and stays free. If you would rather someone else kept it
+healthy - bot, updates, gates, the 11pm wedge - there is a managed option:
+`docs/managed.md`.
+
+## 6. Make it yours
 
 - `make wizard` again for any value; every answer comes back filled in.
 - `rules` in the chat prints the live configuration.

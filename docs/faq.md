@@ -59,6 +59,12 @@ It is the supported way, and everything is in `.env` if you prefer editing by ha
 `make doctor` checks whatever you wrote, and `rules` in the chat shows how it is
 currently set.
 
+**Can someone just run this for me?**
+Yes - there is a managed option: I run the bridge on your bot, wire your repo and
+tracker, keep it updated and answer when something breaks. Your repo and model
+account stay yours, and nothing is locked if you stop. Details and pricing:
+`docs/managed.md`.
+
 **What is not included?**
 No hosted service, no web UI, no database, no sandbox. See "What this is not" in the
 README.
