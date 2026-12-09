@@ -71,7 +71,7 @@ Yes. Gatelane is owned by Zelo LLC.
 **[$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)**
 and Zelo LLC runs it, or **[$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)**
 and you run it after Zelo LLC sets it up. Your repo and model account stay yours, and
-nothing is locked if you stop. What a bridge includes: `docs/managed.md`. You can
+nothing is locked if you stop. What a bridge includes is on [gatelane.net](https://gatelane.net). You can
 [book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) if you want
 to talk it through first.
 
@@ -79,7 +79,7 @@ to talk it through first.
 The first one is free. Another bot, on another repo, is [$50 a month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04).
 The quantity is how many extra bridges. `make wizard` asks before it creates one,
 and it writes nothing until Stripe confirms the payment. A bridge you already have
-keeps running if you cancel. Details: `docs/license.md`.
+keeps running if you cancel. Details are on [gatelane.net](https://gatelane.net).
 
 **What is not included?**
 No hosted service, no web UI, no database, no sandbox. See "What this is not" in the

@@ -35,9 +35,9 @@ Two shapes. The quantity on either link is the number of bridges (one bot, one r
 - **[Managed](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)** - $200 per bridge per month. Setup is included.
 - **[Setup only](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)** - $600 once per bridge. You keep running it.
 
-A second bridge on your own machine is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04). The quantity is how many extra bridges. `make wizard` asks before it creates one, and the first bridge stays free. See `docs/license.md`.
+A second bridge on your own machine is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04). The quantity is how many extra bridges. `make wizard` asks before it creates one, and the first bridge stays free. The site is [gatelane.net](https://gatelane.net).
 
-**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first - or read [what managed includes and what it costs](docs/managed.md).
+**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first. What managed includes is on [gatelane.net](https://gatelane.net).
 
 ## Start here: the wizard
 
@@ -102,7 +102,7 @@ you want to change.
 | `stack/` | `docker compose` for a local model (Ollama) and the env it needs. |
 | `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git` and repo access, with a fix for each failure. |
 | `scripts/smoke.mjs` | `make smoke`: the whole loop end to end with a fake Telegram, a throwaway repo and a fake agent. No network. |
-| `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`, `managed`, `terms`, `privacy`, `msa`, `sow`, `invoice`. |
+| `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`. |
 | `CHANGELOG.md`, `LICENSING.md`, `TRADEMARK.md`, `SECURITY.md` | what changed, what the licence covers, what the name covers, how to report a problem. |
 
 ## Why the queue lives in its own repo

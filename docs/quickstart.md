@@ -72,11 +72,11 @@ there is a managed option:
 [$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02), or
 [$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03) if you want
 setup and will run it yourself.
-[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) or read `docs/managed.md` first.
+[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) or read [gatelane.net](https://gatelane.net) first.
 
 ## 6. Make it yours
 
-- `make wizard` again for any value; every answer comes back filled in. If this checkout already has a bridge, it asks whether to change it or add another. Another bridge is [$50 a month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04) (`docs/license.md`).
+- `make wizard` again for any value; every answer comes back filled in. If this checkout already has a bridge, it asks whether to change it or add another. Another bridge is [$50 a month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04) ([gatelane.net](https://gatelane.net)).
 - `rules` in the chat prints the live configuration.
 - `.clinerules` in your repo is part of every prompt; copy
   `examples/.clinerules` to start.
