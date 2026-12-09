@@ -64,11 +64,12 @@ not want to be asked).
 The queue is the thing you edit most and it is not code. In its own repo it
 commits separately, your work repo's history stays about the work, and one queue
 can drive several repos if you want that. Set `QUEUE_REPO`; leave it empty and the
-queue sits in the work repo. When the queue is its own repo, the bridge pulls its
-base branch (usually `main`) before it listens, so a restart starts from the
-remote queue. The same start fetches every selected work repo and fast-forwards
-its base branch when the checkout is clean, so a restart is not sitting on a stale
-`main`.
+queue sits in the work repo. When the queue is its own repo and `QUEUE_PUSH=true`,
+the bridge pulls its base branch (usually `main`) before it listens, so a restart
+starts from the remote queue. `QUEUE_PUSH=false` keeps those commits on this
+machine, and a restart reads the folder as it is. The same start fetches every
+selected work repo and fast-forwards its base branch when the checkout is clean,
+so a restart is not sitting on a stale `main`.
 
 ## Where state lives
 

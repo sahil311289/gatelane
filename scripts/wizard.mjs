@@ -34,6 +34,7 @@ import {
   recommendedQueuePath,
   workRepos as savedWorkRepos,
 } from '../bridge/src/repo.mjs';
+import { ensureQueueRemote, githubCliReady, readRemoteUrl } from '../bridge/src/git.mjs';
 import { readRules as readWorkflowRules } from '../bridge/src/rules.mjs';
 import {
   checkGithubRepo,
@@ -342,8 +343,48 @@ export async function runWizard({
     }
     values.QUEUE_REPO = queueDir;
     queueRoot = queueDir;
+    const remoteName = values.GIT_REMOTE || 'origin';
+    const originUrl = readRemoteUrl(queueDir, remoteName, { runCommand });
+    const savedPush = String(values.QUEUE_PUSH ?? '').trim().toLowerCase();
+    const pushOff = savedPush === 'false' || savedPush === '0' || savedPush === 'no' || savedPush === 'off';
+    const pushOn = savedPush === 'true' || savedPush === '1' || savedPush === 'yes' || savedPush === 'on';
+    prompter.info('On this machine, queue commits never leave the folder. Origin lets another checkout pull the same list.');
+    const destination = await prompter.choice(
+      'Where should queue commits go?',
+      [
+        { value: 'local', label: 'On this machine', hint: 'nothing is pushed' },
+        { value: 'origin', label: 'Push them to origin', hint: 'creates a private GitHub repo when origin is missing' },
+      ],
+      { defaultValue: pushOff ? 'local' : (pushOn || originUrl || githubCliReady({ runCommand }) ? 'origin' : 'local') },
+    );
+    if (destination === 'origin') {
+      values.QUEUE_PUSH = 'true';
+      if (originUrl) {
+        prompter.ok(`${remoteName} is ${originUrl}`);
+      } else {
+        prompter.info('Creating a private GitHub repo for this queue...');
+        const linked = ensureQueueRemote(queueDir, { remote: remoteName, runCommand });
+        if (linked.ok) {
+          prompter.ok(
+            linked.created
+              ? `Created a private repo. ${remoteName} is ${linked.url}`
+              : `${remoteName} is ${linked.url}`,
+          );
+        } else {
+          prompter.fail(linked.error);
+          const stay = await prompter.yesNo('Keep the queue on this machine instead?', { defaultValue: true });
+          if (!stay) return { written: false, reason: 'no-queue-remote' };
+          values.QUEUE_PUSH = 'false';
+          prompter.ok('Queue commits stay on this machine.');
+        }
+      }
+    } else {
+      values.QUEUE_PUSH = 'false';
+      prompter.ok('Queue commits stay on this machine.');
+    }
   } else {
     delete values.QUEUE_REPO;
+    delete values.QUEUE_PUSH;
   }
 
   prompter.info('Four sections: Approved for Execution, In Progress, Done, Backlog.');

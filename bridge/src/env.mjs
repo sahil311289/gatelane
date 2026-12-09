@@ -12,6 +12,7 @@ export const ENV_KEYS = [
   'AGENT_WORKSPACE',
   'QUEUE_REPO',
   'QUEUE_FILE',
+  'QUEUE_PUSH',
   'GATE_COMMAND',
   'GATE_BY_REPO',
   'BRANCH_PREFIX',
@@ -130,7 +131,7 @@ const RAW_RULES = [
 
 function groupOf(key) {
   if (key.startsWith('TELEGRAM_')) return 'Telegram';
-  if (['AGENT_REPO', 'AGENT_REPOS', 'AGENT_WORKSPACE', 'QUEUE_REPO', 'QUEUE_FILE', 'GATE_COMMAND', 'GATE_BY_REPO', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
+  if (['AGENT_REPO', 'AGENT_REPOS', 'AGENT_WORKSPACE', 'QUEUE_REPO', 'QUEUE_FILE', 'QUEUE_PUSH', 'GATE_COMMAND', 'GATE_BY_REPO', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
     return 'The repo the agent works in';
   }
   if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER') return 'Models';
@@ -176,6 +177,7 @@ export function envSummary(values) {
     ['Repo', repoSummary(values)],
     ['Queue repo', values.QUEUE_REPO || '(same as the work repo)'],
     ['Queue file', values.QUEUE_FILE || 'README.md'],
+    ['Queue commits', values.QUEUE_REPO ? (values.QUEUE_PUSH === 'false' ? 'on this machine' : 'pushed to origin') : '(with the work repo)'],
     ['Gate command', values.GATE_COMMAND || '(not set)'],
     ['Model order', values.MODEL_ORDER || 'openrouter'],
     ['Coding model', values.OPENROUTER_CODING_MODEL || '(not set)'],

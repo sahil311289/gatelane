@@ -4,8 +4,14 @@ Newest first. Dates are the day the change landed on `main`.
 
 ## Unreleased
 
+### Fixed
+
+- A task with blank lines stays one backlog entry. The next queue edit no longer drops every paragraph after the first blank line. "add this to approved …" approves the task, and a wrapping quote is not part of the brief.
+- Every task is stored as one title line and a brief, in every section. Adding, approving, starting, shipping, and sorting all write that shape, so a paste cannot land as a raw block and a later edit cannot drop the brief.
+
 ### Changed
 
+- The wizard asks whether a separate queue stays on this machine or is pushed to origin. `QUEUE_PUSH=false` commits the queue locally. `QUEUE_PUSH=true` pushes it, and creates a private GitHub repo when origin is missing. A missing remote is reported in one line.
 - A finished task replies with what was done, the gate, and the queue counts. The agent log, including token counts, stays in the run log and comes back only when you ask for `logs`.
 - The extra-bridge price is published: $50 per extra bridge per month. The quantity on the link is how many extra bridges.
 - The docs state that Gatelane is owned by Zelo LLC. Copyright, the trademark, and the warranty disclaimer sit with Zelo LLC. Terms, privacy, the client agreement, the statement of work, and invoices name Zelo LLC, and payment goes to Zelo LLC.

@@ -1,6 +1,8 @@
 // Commands the bot answers. Everything else is passed to the agent as a one-off
 // instruction, so the chat is useful before you have any queue at all.
 
+import { formatTask } from './queue.mjs';
+
 const APPROVE = /^approve\s+(.+)$/i;
 const ADD_APPROVE = /^add\+approve\s+([\s\S]+)$/i;
 const ADD = /^add\s+([\s\S]+)$/i;
@@ -76,10 +78,10 @@ export function parseCommand(raw) {
   }
 
   const addApprove = ADD_APPROVE.exec(text);
-  if (addApprove) return { kind: 'add', task: addApprove[1].trim(), approve: true };
+  if (addApprove) return added('add', addApprove[1], true);
 
   const add = ADD.exec(text);
-  if (add) return { kind: 'add', task: add[1].trim(), approve: false };
+  if (add) return added('add', add[1], false);
 
   const rework = REWORK.exec(text);
   if (rework) return { kind: 'rework', note: rework[1].trim() };
@@ -96,6 +98,20 @@ function stripKnownSlash(text) {
   if (!match || !SLASH_NAMES.has(match[1].toLowerCase())) return text;
   const rest = String(match[2] ?? '').trim();
   return rest ? `${match[1].toLowerCase()} ${rest}` : match[1].toLowerCase();
+}
+
+// "add this to approved task: …" is add+approve. The lead-in is not part of the brief.
+function added(kind, raw, approve) {
+  const normalized = String(raw ?? '').replace(/\u00a0/g, ' ').replace(/\r\n/g, '\n').trim();
+  const lead = /^(?:this\s+)?to\s+(?:the\s+)?approved(?:\s+(?:task|list))?\s*:?\s*/i.exec(normalized);
+  let task = normalized;
+  if (lead) {
+    approve = true;
+    task = normalized.slice(lead[0].length).trim();
+  }
+  task = formatTask(task);
+  if (!task) return { kind: 'unknown', text: `${kind} ${raw}`.trim(), hint: 'add needs the task text, e.g. "add fix the login"' };
+  return { kind, task, approve };
 }
 
 function numbersIn(raw) {
@@ -119,7 +135,7 @@ export const HELP = [
   'approved short one-line titles (saved by the model when a task is added)',
   'approved long  the full task text from the queue',
   'approve 1,4    move backlog items into the approved list, in that order',
-  'add TEXT       add to the backlog ("add+approve TEXT" also approves it)',
+  'add TEXT       add to the backlog ("add+approve TEXT" or "add this to approved TEXT" also approves it)',
   'ship it        merge the finished branch and mark the task done',
   'rework NOTE    run the current task again with your note',
   'sort now       re-sort the approved queue',

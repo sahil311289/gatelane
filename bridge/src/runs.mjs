@@ -15,7 +15,7 @@ import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, taskParts } from './queue.mjs';
+import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, readQueue, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { readQueueFile, writeQueueFile } from './handlers.mjs';
@@ -287,6 +287,7 @@ export async function runOneOff({ ctx, text }) {
   const prompt = buildPrompt({
     task: text,
     rules: await readRules(values, ctx),
+    queueFile: values.QUEUE_FILE || 'README.md',
     gateCommand: gateSummary(values),
     repos: workRepos(values),
     extra: 'This is a one-off instruction. Do not change the task queue, and do not commit unless asked.',
@@ -309,10 +310,10 @@ export async function runShip({ ctx }) {
   }
   const queue = await readQueueFile(values, ctx);
   if (!queue.ok) return queue.error;
-  const block = /^###\s+In Progress\s*$([\s\S]*?)(?=^###\s)/m.exec(queue.text)?.[1] ?? '';
-  const entryLine = block.split('\n').find((l) => /^\d+\.\s+/.test(l));
-  if (!entryLine) return 'Nothing is in progress to ship.';
-  const entry = { text: entryLine.replace(/^\d+\.\s+/, '') };
+  const parsed = readQueue(queue.text);
+  if (!parsed.ok) return `queue is missing: ${parsed.missing.join(', ')}`;
+  const entry = parsed.blocks.inProgress.entries[0];
+  if (!entry) return 'Nothing is in progress to ship.';
   const branch = state.lastBranch;
 
   const rules = readWorkflowRules(values);

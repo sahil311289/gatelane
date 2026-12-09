@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -78,6 +79,41 @@ test('doctor checks every selected work repo', async () => {
   const list = await doctor({ envPath, fetchImpl });
   const rows = list.filter((item) => item.label.startsWith('work repo '));
   assert.deepEqual(rows.map((item) => item.ok), [true, true]);
+});
+
+test('doctor reports where queue commits go', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-doctor-queue-'));
+  const work = join(root, 'work');
+  const queue = join(root, 'queue');
+  execFileSync('git', ['init', '-q', '-b', 'main', work]);
+  execFileSync('git', ['init', '-q', '-b', 'main', queue]);
+  await writeFile(join(queue, 'QUEUE.md'), '### Approved for Execution\n### In Progress\n### Done\n### Backlog\n');
+  const localPath = await envWith([
+    `AGENT_REPO=${work}`,
+    `QUEUE_REPO=${queue}`,
+    'QUEUE_FILE=QUEUE.md',
+    'QUEUE_PUSH=false',
+    'OPENROUTER_CODING_MODEL=deepseek/deepseek-v4.1-flash-1017',
+  ]);
+  const local = (await doctor({ envPath: localPath, fetchImpl })).find((item) => item.label === 'queue commits');
+  assert.equal(local.ok, true);
+  assert.match(local.detail, /this machine/);
+
+  const missingPath = await envWith([
+    `AGENT_REPO=${work}`,
+    `QUEUE_REPO=${queue}`,
+    'QUEUE_FILE=QUEUE.md',
+    'QUEUE_PUSH=true',
+    'OPENROUTER_CODING_MODEL=deepseek/deepseek-v4.1-flash-1017',
+  ]);
+  const missing = (await doctor({ envPath: missingPath, fetchImpl })).find((item) => item.label === 'queue remote origin');
+  assert.equal(missing.ok, false);
+  assert.match(missing.fix, /QUEUE_PUSH=false/);
+
+  execFileSync('git', ['-C', queue, 'remote', 'add', 'origin', 'https://github.com/ada/queue.git']);
+  const present = (await doctor({ envPath: missingPath, fetchImpl })).find((item) => item.label === 'queue remote origin');
+  assert.equal(present.ok, true);
+  assert.match(present.detail, /ada\/queue/);
 });
 
 test('doctor fails when no OpenRouter model is set', async () => {

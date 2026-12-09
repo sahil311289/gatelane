@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { HELP, parseCommand } from './commands.mjs';
 import { publishQueueFile, queueNote } from './git.mjs';
-import { addBacklog, approveBacklog, cleanShort, needsSummary, queueCounts, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
+import { addBacklog, approveBacklog, cleanShort, formatTask, needsSummary, queueCounts, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
 import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
 import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
@@ -39,9 +39,10 @@ export async function summarizeTask(llm, full) {
 }
 
 async function storedTask(llm, full) {
-  const summary = await summarizeTask(llm, full);
-  if (!summary.ok) return { text: String(full ?? '').trim(), short: '' };
-  return { text: storeTask(summary.short, full), short: summary.short };
+  const body = formatTask(full);
+  const summary = await summarizeTask(llm, body);
+  const text = storeTask(summary.ok ? summary.short : '', body);
+  return { text, short: summary.ok ? summary.short : taskParts(text).short };
 }
 
 // Tasks already in the queue with no saved title get one the next time the
@@ -295,7 +296,13 @@ async function addReply({ ctx, command }) {
   if (sourceKind(ctx) !== 'file') {
     const missing = needsTrackerSupport(ctx, 'add', ctx.source?.create);
     if (missing) return { reply: missing };
-    const created = await ctx.source.create({ title: command.task, approve: command.approve });
+    const stored = await storedTask(ctx.llm, command.task);
+    const parts = taskParts(stored.text);
+    const created = await ctx.source.create({
+      title: parts.short,
+      body: parts.summarized || parts.full !== parts.short ? parts.full : '',
+      approve: command.approve,
+    });
     if (!created.ok) return { reply: `Could not create it: ${created.error}` };
     const where = created.task?.id || created.key || 'the tracker';
     return {

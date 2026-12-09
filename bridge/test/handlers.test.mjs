@@ -216,6 +216,24 @@ test('an unknown command explains itself, and free text runs the agent', async (
   assert.match(await say('tidy up the tests'), /Done\./);
 });
 
+// The one-off prompt used to name README.md whatever QUEUE_FILE said, so the
+// agent was pointed at the project's own README instead of the queue.
+test('a one-off instruction names the queue file that is actually configured', async () => {
+  const prompts = [];
+  const { say } = await harness({
+    runCline: async ({ args }) => {
+      prompts.push(args.at(-1));
+      return { ok: true, exitCode: 0, output: 'nothing to do', timedOut: false };
+    },
+  });
+  assert.match(await say('clear the backlog'), /Done\./);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /The queue file is `QUEUE\.md`/);
+  assert.doesNotMatch(prompts[0], /README\.md/);
+  assert.match(prompts[0], /# The task\nclear the backlog/);
+  assert.match(prompts[0], /Do not change the task queue/);
+});
+
 // A fake tracker: enough for the bridge to pull, claim and complete.
 function fakeSource({ tasks = [{ id: 'gh#12', number: 12, title: 'Add export', url: 'u' }], backlog = [] } = {}) {
   const backlogTasks = backlog;

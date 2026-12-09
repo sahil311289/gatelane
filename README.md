@@ -122,6 +122,12 @@ code/
   app-queue/         ← QUEUE_REPO (QUEUE.md, task edits)
 ```
 
+The wizard then asks whether that repo stays on this machine or is pushed to
+origin. `QUEUE_PUSH=false` keeps every queue commit in the folder.
+`QUEUE_PUSH=true` pushes to `GIT_REMOTE` and pulls that branch when the bridge
+starts, so another checkout of the queue sees the same list. Choosing push when
+`origin` is missing creates a private GitHub repo.
+
 ## Why DeepSeek
 
 Both models default to `deepseek/deepseek-v4.1-flash-1017`. That is not a guess at

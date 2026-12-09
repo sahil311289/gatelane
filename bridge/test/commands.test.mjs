@@ -36,6 +36,13 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.deepEqual(parseCommand('/approve 1,4'), { kind: 'approve', numbers: [1, 4] });
   assert.equal(parseCommand('/approve').kind, 'unknown');
   assert.equal(parseCommand('/add fix the login').kind, 'add');
+  assert.deepEqual(parseCommand('add this to approved task:\n“Set the Stripe env on the VPS”'), {
+    kind: 'add',
+    task: 'Set the Stripe env on the VPS',
+    approve: true,
+  });
+  assert.equal(parseCommand('add to approved: fix the login').approve, true);
+  assert.equal(parseCommand('add to approved: fix the login').task, 'fix the login');
   assert.equal(parseCommand('/rework check the empty case').kind, 'rework');
   assert.equal(parseCommand('/logs file').asFile, true);
   assert.equal(parseCommand('/Users/me/repo').kind, 'message');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -265,6 +266,7 @@ test('the queue can live in its own repo, away from the code', async () => {
   assert.equal(values.AGENT_REPO, workRepo);
   assert.equal(values.QUEUE_REPO, queueRepo, 'the queue repo is saved on its own');
   assert.equal(values.QUEUE_FILE, 'QUEUE.md');
+  assert.equal(values.QUEUE_PUSH, 'true', 'a queue that already has origin is pushed');
 
   const queue = await readFile(join(queueRepo, 'QUEUE.md'), 'utf8');
   assert.ok(queue.includes('Approved for Execution'));
@@ -295,9 +297,91 @@ test('the queue repo defaults to a folder next to the work repo', async () => {
   const recommended = `${workRepo}-queue`;
   assert.equal(values.QUEUE_REPO, recommended, 'the default is the sibling folder');
   assert.equal(values.QUEUE_FILE, 'QUEUE.md');
+  assert.equal(values.QUEUE_PUSH, 'true');
   assert.equal((await stat(recommended)).isDirectory(), true, 'the folder was created');
   const queue = await readFile(join(recommended, 'QUEUE.md'), 'utf8');
   assert.ok(queue.includes('Approved for Execution'));
+});
+
+test('a separate queue can stay on this machine', async () => {
+  const workRepo = await gitRepo();
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-queue-local-'));
+  const queueRepo = join(parent, 'app-queue');
+  const envPath = join(parent, '.env');
+  const gh = [];
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', workRepo],
+    ['Where should the queue file live?', 'separate'],
+    ['Queue repo (path or owner/repo)', queueRepo],
+    ['Where should queue commits go?', 'local'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: (cmd, args, opts) => {
+      if (cmd === 'gh') {
+        gh.push(args);
+        return { status: 1, stdout: '', stderr: 'not signed in' };
+      }
+      return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+    },
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.QUEUE_PUSH, 'false');
+  assert.equal(values.QUEUE_REPO, queueRepo);
+  assert.deepEqual(gh.map((args) => args[0]), ['auth']);
+  assert.throws(() => execFileSync('git', ['-C', queueRepo, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }));
+});
+
+test('pushing a new queue creates a private GitHub repo and sets origin', async () => {
+  const workRepo = await gitRepo();
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-queue-remote-'));
+  const queueRepo = join(parent, 'app-queue');
+  const bare = join(parent, 'origin.git');
+  const envPath = join(parent, '.env');
+  const gh = [];
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', workRepo],
+    ['Where should the queue file live?', 'separate'],
+    ['Queue repo (path or owner/repo)', queueRepo],
+    ['Where should queue commits go?', 'origin'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: (cmd, args, opts) => {
+      if (cmd === 'gh') {
+        gh.push(args);
+        if (args[0] === 'auth') return { status: 1, stdout: '', stderr: 'not signed in' };
+        if (args[0] === 'repo' && args[1] === 'create') {
+          execFileSync('git', ['init', '--bare', '-q', '-b', 'main', bare]);
+          const source = args[args.indexOf('--source') + 1];
+          const remote = args[args.indexOf('--remote') + 1];
+          execFileSync('git', ['-C', source, 'remote', 'add', remote, bare]);
+          return { status: 0, stdout: '', stderr: '' };
+        }
+        return { status: 1, stdout: '', stderr: 'unexpected gh' };
+      }
+      return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+    },
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.QUEUE_PUSH, 'true');
+  assert.equal(values.QUEUE_REPO, queueRepo);
+  const create = gh.find((args) => args[1] === 'create');
+  assert.ok(create.includes('--private'));
+  assert.ok(create.includes(queueRepo));
+  assert.equal(execFileSync('git', ['-C', queueRepo, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(), bare);
 });
 
 test('a GitHub slug is refused for the work repo, and a local path is taken', async () => {

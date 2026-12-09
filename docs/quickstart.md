@@ -32,7 +32,7 @@ Ten questions, each checked before it is saved:
 | 2 | bot token | `getMe`, and it shows the bot's username |
 | 3 | your chat id | reads your next message from `getUpdates`, or you type it |
 | 4 | the repo to work in | a local path only; must already be a git repo (Gatelane never clones the work repo, so no git auth is involved) |
-| 5 | where the queue lives | its own repo (recommended, next to the work repo) or the work repo |
+| 5 | where the queue lives | its own repo (recommended, next to the work repo) or the work repo. A separate repo then asks whether commits stay on this machine or are pushed to origin |
 | 6 | where tasks come from | file, GitHub issues, or Jira; credentials checked live |
 | 7 | the models | DeepSeek by default, for coding and for sorting |
 | 8 | the rules | concurrency, auto-start, auto-update cadence, merge gate, commits |

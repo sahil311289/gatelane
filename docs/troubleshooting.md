@@ -67,6 +67,13 @@ Fix it yourself and `ship it`, or ask for `rework <what to change>`.
 The reply from `runStart` includes both providers' errors when neither answers, so
 you can see which one is broken.
 
+## The queue
+
+| Reply | Fix |
+|---|---|
+| `Queue committed on this machine.` | `QUEUE_PUSH=false`. Re-run `make wizard`, step 5, and choose origin to push |
+| `queue repo has no origin remote` | push is on, and the queue folder has no origin. Re-run `make wizard`, step 5. Choosing origin creates a private GitHub repo. Choosing this machine sets `QUEUE_PUSH=false` |
+
 ## GitHub or Jira
 
 | Symptom | Fix |

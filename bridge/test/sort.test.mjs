@@ -111,6 +111,31 @@ test('a model answer becomes an order', () => {
   assert.deepEqual(parseOrderAnswer('', 3), []);
 });
 
+test('sorting keeps a brief indented under its title', () => {
+  const queue = [
+    '### Approved for Execution',
+    '',
+    '1. Set the license values',
+    '   <!-- gatelane:full -->',
+    '   Add the three keys.',
+    '',
+    '   Then restart the service.',
+    '2. **Second.** leave this',
+    '### In Progress',
+    'Nothing in progress.',
+  ].join('\n');
+  const same = reorderApproved(queue, [0, 1], { stamp: new Date('2026-12-08T06:00:00') });
+  assert.equal(same.changed, false, 'an already stored brief is not rewritten when the order is unchanged');
+
+  const result = reorderApproved(queue, [1, 0], { stamp: new Date('2026-12-08T06:00:00') });
+  assert.equal(result.changed, true);
+  const entries = readApproved(result.text).entries;
+  assert.match(entries[0].text, /Second/);
+  assert.match(entries[1].text, /Then restart the service/);
+  assert.match(result.text, /\n   <!-- gatelane:full -->/);
+  assert.equal(result.text.includes('\n<!-- gatelane:full -->'), false);
+});
+
 test('a queue without the approved heading is refused', () => {
   const result = reorderApproved('# just a readme\n', [0]);
   assert.equal(result.ok, false);

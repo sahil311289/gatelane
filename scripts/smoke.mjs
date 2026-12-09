@@ -236,6 +236,7 @@ async function runMulti() {
       ['Token', '123:abc'],
       ['Path to the work repo', 'work'],
       ['GitHub repos in this folder', [alpha, beta]],
+      ['Where should queue commits go?', 'local'],
       ['Where should the thinking happen', 'openrouter'],
       ['OpenRouter API key', 'sk-or-testkey'],
     ]),

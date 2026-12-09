@@ -11,6 +11,7 @@ import process from 'node:process';
 
 import { readEnvFile } from '../bridge/src/env.mjs';
 import { isGitRepo, queueSections, looksLikeQueue } from '../bridge/src/detect.mjs';
+import { queuePushEnabled } from '../bridge/src/git.mjs';
 import { workRepos } from '../bridge/src/repo.mjs';
 import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../bridge/src/probe.mjs';
 
@@ -77,6 +78,21 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
   if (queueRepo) {
     const queueOk = isGitRepo(queueRepo);
     record(queueOk, 'QUEUE_REPO is a git repo', queueRepo, queueOk ? '' : 'Run make wizard, step 5, or point it at a real clone');
+    if (queueOk) {
+      const remote = values.GIT_REMOTE || 'origin';
+      if (!queuePushEnabled(values)) {
+        record(true, 'queue commits', 'stay on this machine');
+      } else {
+        const probe = spawnSync('git', ['-C', queueRepo, 'remote', 'get-url', remote], { encoding: 'utf8' });
+        const url = probe.status === 0 ? String(probe.stdout ?? '').trim() : '';
+        record(
+          Boolean(url),
+          `queue remote ${remote}`,
+          url || 'missing',
+          url ? '' : 'Re-run make wizard, step 5, and push to origin, or set QUEUE_PUSH=false to keep commits on this machine',
+        );
+      }
+    }
   }
   const queueRoot = queueRepo || repo;
 

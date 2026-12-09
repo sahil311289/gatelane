@@ -39,31 +39,52 @@ function entriesIn(blockLines) {
   let current = null;
   for (const line of blockLines) {
     // Approved, In Progress and Backlog are numbered; Done is a bullet list.
+    // A blank line stays inside the task. Telegram briefs are paragraphs, and
+    // closing the entry there drops the rest the next time the file is written.
     const marked = /^(\d+\.|[-*])\s+(.*)$/.exec(line);
+    if (/^<!--\s*gatelane:sorted\b/.test(line.trim())) continue;
     if (marked) {
-      if (current) entries.push(current);
+      if (current) entries.push(finishEntry(current));
       current = { text: marked[2], marker: marked[1] };
       continue;
     }
-    if (current && line.trim()) current.text += `\n${line}`;
-    else if (current) {
-      entries.push(current);
-      current = null;
-    }
+    if (!current) continue;
+    current.text += `\n${unindent(line)}`;
   }
-  if (current) entries.push(current);
+  if (current) entries.push(finishEntry(current));
   return entries;
+}
+
+// Continuation lines are indented so the file stays a list. The indent is not
+// part of the task.
+function unindent(line) {
+  return line.startsWith('   ') ? line.slice(3) : line;
+}
+
+function finishEntry(entry) {
+  return { ...entry, text: entry.text.replace(/\s+$/u, '') };
+}
+
+function renderEntry(head, text) {
+  const [first, ...rest] = String(text ?? '').split('\n');
+  const lines = [`${head}${first ?? ''}`];
+  for (const line of rest) lines.push(line ? `   ${line}` : '');
+  return lines.join('\n');
 }
 
 function blockBody(entries, { empty = '', numbered = true } = {}) {
   if (!entries.length) return empty ? ['', empty, ''] : [''];
   return [
     '',
-    ...entries.flatMap((entry, i) => [
-      numbered ? `${i + 1}. ${entry.text}` : `${entry.marker && entry.marker !== '-' ? entry.marker : '-'} ${entry.text}`,
-      '',
-    ]),
+    ...entries.flatMap((entry, i) => {
+      const head = numbered ? `${i + 1}. ` : `${entry.marker && entry.marker !== '-' ? entry.marker : '-'} `;
+      return [renderStoredEntry(head, entry.text), ''];
+    }),
   ];
+}
+
+function sortedStamps(lines) {
+  return lines.filter((line) => /^<!--\s*gatelane:sorted\b/.test(line.trim()));
 }
 
 function replaceBlock(text, key, entries, options) {
@@ -72,12 +93,14 @@ function replaceBlock(text, key, entries, options) {
   const block = parsed.blocks[key];
   const before = parsed.lines.slice(0, block.start + 1);
   const after = parsed.lines.slice(block.end);
+  const stamps = sortedStamps(parsed.lines.slice(block.start + 1, block.end));
   const body = blockBody(entries, {
     numbered: key !== 'done',
     empty: key === 'inProgress' ? 'Nothing in progress.' : '',
     ...(options ?? {}),
   });
-  return { ok: true, text: [...before, ...body, ...after].join('\n') };
+  const content = stamps.length ? ['', ...stamps, '', ...body.slice(1)] : body;
+  return { ok: true, text: [...before, ...content, ...after].join('\n') };
 }
 
 export function nextApproved(text) {
@@ -103,17 +126,19 @@ export function beginTask(text, entry, note) {
   const running = runningEntries(parsed.blocks.inProgress.entries);
   const started = replaceBlock(text, 'approved', approved);
   if (!started.ok) return started;
-  return replaceBlock(started.text, 'inProgress', [...running, { text: `${entry.text} ${note}`.trim() }]);
+  return replaceBlock(started.text, 'inProgress', [...running, { text: withNote(entry.text, note) }]);
 }
 
 export function finishTask(text, entry, record) {
   const parsed = readQueue(text);
   if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
-  const head = entry.text.slice(0, 40);
-  const running = runningEntries(parsed.blocks.inProgress.entries).filter((e) => !e.text.startsWith(head));
-  const cleared = replaceBlock(text, 'inProgress', running);
+  const head = String(entry.text ?? '').split('\n')[0].slice(0, 80);
+  const running = runningEntries(parsed.blocks.inProgress.entries);
+  const match = running.find((e) => e.text.startsWith(head));
+  const kept = running.filter((e) => !e.text.startsWith(head));
+  const cleared = replaceBlock(text, 'inProgress', kept);
   if (!cleared.ok) return cleared;
-  const done = [{ text: `${entry.text} ${record}`.trim(), marker: '-' }, ...parsed.blocks.done.entries];
+  const done = [{ text: withNote(match?.text || entry.text, record), marker: '-' }, ...parsed.blocks.done.entries];
   return replaceBlock(cleared.text, 'done', done, { empty: '' });
 }
 
@@ -190,12 +215,94 @@ export function taskParts(text) {
   return { short: short || cleanShort(full), full: full || short, summarized: true };
 }
 
+// What gets written into the queue. A paste becomes one title line plus the
+// brief, with ordinary spaces and straight quotes, so the file stays a list.
+export function formatTask(raw) {
+  let text = String(raw ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000\ufeff]/g, ' ')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+  text = text
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  text = unwrapQuotes(text);
+  const lead = /^(?:this\s+)?to\s+(?:the\s+)?approved(?:\s+(?:task|list))?\s*:?\s*/i.exec(text);
+  if (lead) text = unwrapQuotes(text.slice(lead[0].length).trim());
+  return text;
+}
+
+function unwrapQuotes(text) {
+  const pairs = [
+    ['"', '"'],
+    ["'", "'"],
+  ];
+  for (const [open, close] of pairs) {
+    if (text.startsWith(open) && text.endsWith(close) && text.length > open.length + close.length) {
+      return text.slice(open.length, -close.length).trim();
+    }
+  }
+  return text;
+}
+
+function titleFrom(body) {
+  const first = body.split('\n').find((line) => line.trim()) ?? '';
+  const words = first.trim().split(/\s+/).slice(0, 12).join(' ');
+  return cleanShort(words).replace(/[,:;]+$/g, '').trim();
+}
+
+function titleLine(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[-*]\s+/, '')
+    .replace(/^\d+[.)]\s+/, '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/["'`]+$/g, '')
+    .trim();
+}
+
 export function storeTask(short, full) {
-  const one = cleanShort(short);
-  const body = String(full ?? '').trim();
-  if (!one) return body;
-  if (!body || one === body) return one || body;
+  const body = formatTask(full);
+  if (!body) return '';
+  const flat = body.replace(/\s+/g, ' ').trim();
+  const explicit = titleLine(short);
+  // A single list line stays one line. A paragraph gets a title, then the brief.
+  if (!explicit && !body.includes('\n')) return body;
+  const one = explicit || titleFrom(body);
+  if (!one || flat === one) return one || flat;
   return `${one}\n${FULL_MARK}\n${body}`;
+}
+
+// The form written under every section. A task that is already stored comes back
+// the same, including a note that was added to its title line.
+export function tidyTask(text) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return '';
+  const lines = raw.split('\n');
+  const mark = lines.findIndex((line) => line.trim() === FULL_MARK);
+  if (mark === -1) return storeTask('', raw);
+  const title = lines.slice(0, mark).join(' ').replace(/\s+/g, ' ').trim();
+  const body = lines.slice(mark + 1).join('\n').trim();
+  if (!body) return title;
+  return storeTask(title, body);
+}
+
+// Status notes sit on the title line. The brief stays the brief.
+function withNote(text, note) {
+  const extra = String(note ?? '').replace(/\s+/g, ' ').trim();
+  const stored = tidyTask(text);
+  if (!extra) return stored;
+  const lines = stored.split('\n');
+  lines[0] = `${lines[0]} ${extra}`.trim();
+  return lines.join('\n');
+}
+
+export function renderStoredEntry(head, text) {
+  return renderEntry(head, tidyTask(text));
 }
 
 // One line that is already a title does not need a model. A paragraph does.

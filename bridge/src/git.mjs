@@ -4,6 +4,66 @@
 import { spawnSync } from 'node:child_process';
 import { basename, resolve } from 'node:path';
 
+function commandText(result) {
+  return String(result?.stderr || result?.stdout || result?.error?.message || '').trim();
+}
+
+function firstLine(text) {
+  return String(text ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean) || '';
+}
+
+// Unset means push, so a .env written before this question still publishes.
+export function queuePushEnabled(values) {
+  const raw = String(values?.QUEUE_PUSH ?? '').trim().toLowerCase();
+  if (!raw) return true;
+  return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'on';
+}
+
+export function readRemoteUrl(cwd, remote = 'origin', { runCommand = spawnSync } = {}) {
+  const found = createGit({ cwd, runCommand }).run(['remote', 'get-url', remote]);
+  return found.ok ? found.stdout : '';
+}
+
+export function githubCliReady({ runCommand = spawnSync } = {}) {
+  return runCommand('gh', ['auth', 'status'], { encoding: 'utf8' })?.status === 0;
+}
+
+// A private GitHub repo for a queue that should be pushed and has no remote yet.
+// An existing repo of the same name on the logged-in account is attached instead.
+export function ensureQueueRemote(cwd, { remote = 'origin', runCommand = spawnSync } = {}) {
+  const existing = readRemoteUrl(cwd, remote, { runCommand });
+  if (existing) return { ok: true, url: existing, created: false };
+  const name = basename(cwd);
+  const created = runCommand(
+    'gh',
+    ['repo', 'create', name, '--private', '--source', cwd, '--remote', remote, '--description', 'Gatelane task queue'],
+    { cwd, encoding: 'utf8' },
+  );
+  if (created?.status === 0) {
+    const url = readRemoteUrl(cwd, remote, { runCommand });
+    if (url) return { ok: true, url, created: true };
+    return { ok: false, error: `the GitHub repo was created but ${remote} was not set` };
+  }
+  const detail = commandText(created);
+  if (/already exists/i.test(detail)) {
+    const login = runCommand('gh', ['api', 'user', '--jq', '.login'], { cwd, encoding: 'utf8' });
+    const owner = String(login?.stdout ?? '').trim();
+    if (login?.status === 0 && owner) {
+      const url = `https://github.com/${owner}/${name}.git`;
+      const added = createGit({ cwd, runCommand }).run(['remote', 'add', remote, url]);
+      if (!added.ok) return { ok: false, error: firstLine(added.stderr || added.stdout) || `could not add ${remote}` };
+      return { ok: true, url, created: false };
+    }
+  }
+  if (created?.error?.code === 'ENOENT') {
+    return { ok: false, error: 'gh is not installed, so a private GitHub repo could not be created' };
+  }
+  return { ok: false, error: firstLine(detail) || `could not create a GitHub repo named ${name}` };
+}
+
 export function createGit({ runCommand = spawnSync, cwd } = {}) {
   function run(args, { in: workdir = cwd } = {}) {
     const result = runCommand('git', args, { cwd: workdir, encoding: 'utf8' });
@@ -212,6 +272,7 @@ export function pullQueueRepo(values, { runCommand = spawnSync } = {}) {
   const opened = openQueueRepo(values, runCommand);
   if (opened.skipped) return { ok: true, skipped: true };
   if (!opened.git) return { ok: false, error: opened.error };
+  if (!queuePushEnabled(values)) return { ok: true, skipped: true };
   const remoteUrl = opened.git.run(['remote', 'get-url', opened.remote]);
   if (!remoteUrl.ok) return { ok: false, error: `queue repo has no ${opened.remote} remote` };
   const before = opened.git.run(['rev-parse', 'HEAD']);
@@ -230,8 +291,9 @@ export function pullQueueRepo(values, { runCommand = spawnSync } = {}) {
 }
 
 // The queue repo is not a task branch. Each move of the queue file is committed
-// on its base branch and pushed there. A queue that lives inside a work repo is
-// left alone, so that repo still only commits on agent branches.
+// on its base branch. QUEUE_PUSH=false leaves that commit on this machine.
+// Otherwise it is pushed to the remote. A queue inside a work repo is left
+// alone, so that repo still only commits on agent branches.
 export function publishQueueFile(values, message, { runCommand = spawnSync } = {}) {
   const opened = openQueueRepo(values, runCommand);
   if (opened.skipped) return { ok: true, skipped: true };
@@ -244,13 +306,17 @@ export function publishQueueFile(values, message, { runCommand = spawnSync } = {
   if (!staged.stdout) return { ok: true, skipped: true };
   const commit = git.run(['commit', '-m', message || 'queue: update']);
   if (!commit.ok) return { ok: false, error: commit.stderr || commit.stdout || 'queue commit failed' };
+  if (!queuePushEnabled(values)) return { ok: true, committed: true, local: true, branch: opened.base };
+  const remoteUrl = git.run(['remote', 'get-url', opened.remote]);
+  if (!remoteUrl.ok) return { ok: false, committed: true, error: `queue repo has no ${opened.remote} remote` };
   const push = git.run(['push', opened.remote, `HEAD:${opened.base}`]);
-  if (!push.ok) return { ok: false, committed: true, error: (push.stderr || push.stdout || 'queue push failed').trim() };
+  if (!push.ok) return { ok: false, committed: true, error: firstLine(push.stderr || push.stdout) || 'queue push failed' };
   return { ok: true, pushed: true, branch: opened.base };
 }
 
 export function queueNote(published) {
   if (!published || published.skipped) return '';
+  if (published.local) return '\nQueue committed on this machine.';
   if (published.pushed) return `\nQueue pushed to ${published.branch}.`;
   if (published.committed) return `\nQueue committed, but not pushed: ${published.error}`;
   if (!published.ok) return `\nQueue was not pushed: ${published.error}`;

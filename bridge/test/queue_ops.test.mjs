@@ -7,6 +7,7 @@ import {
   approvedAt,
   beginTask,
   finishTask,
+  formatTask,
   FULL_MARK,
   needsSummary,
   nextApproved,
@@ -14,6 +15,7 @@ import {
   readQueue,
   storeTask,
   taskParts,
+  tidyTask,
 } from '../src/queue.mjs';
 
 const QUEUE = [
@@ -91,6 +93,69 @@ test('a stored title stays one line and the full text stays under it', () => {
   assert.equal(needsSummary(stored), false);
   assert.equal(needsSummary('**Add export.** csv please'), false);
   assert.equal(needsSummary(full), true);
+});
+
+test('a pasted task is stored as a title and a brief', () => {
+  const raw = 'this to approved task:\n“Add these three to\u00a0/etc/gatelane/license.env on the VPS.\n\nThen restart the service.”';
+  const stored = storeTask('', raw);
+  const parts = taskParts(stored);
+  assert.equal(parts.summarized, true);
+  assert.equal(parts.short.includes('\n'), false);
+  assert.doesNotMatch(parts.short, /approved/i);
+  assert.doesNotMatch(stored, /\u00a0/);
+  assert.doesNotMatch(stored, /[“”]/);
+  assert.match(parts.full, /Then restart the service/);
+  assert.equal(formatTask(raw), parts.full);
+  const written = addBacklog(QUEUE, stored).text;
+  assert.match(written, /\n   <!-- gatelane:full -->/);
+  assert.equal(readQueue(written).blocks.backlog.entries.at(-1).text, stored);
+});
+
+test('a blank line inside a task stays part of that task', () => {
+  const task = 'Set the three Stripe values.\n\nThen restart the service.\n\nDo not commit the secrets.';
+  const written = addBacklog(QUEUE, task);
+  const stored = readQueue(written.text).blocks.backlog.entries.at(-1).text;
+  const parts = taskParts(stored);
+  assert.equal(parts.summarized, true);
+  assert.match(parts.full, /Then restart the service/);
+  assert.match(parts.full, /Do not commit the secrets/);
+  assert.match(written.text, /\n   <!-- gatelane:full -->/);
+  const again = addBacklog(written.text, 'a later task');
+  const entries = readQueue(again.text).blocks.backlog.entries;
+  assert.equal(entries.at(-2).text, stored);
+  assert.equal(entries.at(-1).text, 'a later task');
+});
+
+test('approve, start, and ship keep the brief under every section', () => {
+  const raw = '“Add these three to\u00a0/etc/gatelane/license.env.\n\nThen restart the service.”';
+  const added = addBacklog(QUEUE, raw);
+  const backlog = readQueue(added.text).blocks.backlog.entries.at(-1).text;
+  assert.equal(backlog, tidyTask(raw));
+  assert.match(taskParts(backlog).full, /Then restart the service/);
+  assert.doesNotMatch(backlog, /\u00a0|[“”]/);
+  assert.match(added.text, /### Backlog\n\n1\. later one\n\n2\. later two\n\n3\. .+\n   <!-- gatelane:full -->/);
+
+  const approved = approveBacklog(added.text, [3]);
+  const approvedEntry = readQueue(approved.text).blocks.approved.entries[0];
+  assert.equal(approvedEntry.text, backlog);
+  assert.match(approved.text, /### Approved for Execution\n\n1\. .+\n   <!-- gatelane:full -->/);
+
+  const started = beginTask(approved.text, approvedEntry, 'Started 2026-12-08 on `agent/license`.');
+  const running = readQueue(started.text).blocks.inProgress.entries[0].text;
+  assert.match(running.split('\n')[0], /Started 2026-12-08 on `agent\/license`/);
+  assert.match(taskParts(running).full, /Then restart the service/);
+  assert.doesNotMatch(taskParts(running).full, /Started 2026-12-08/);
+  assert.match(started.text, /### In Progress\n\n1\. .+\n   <!-- gatelane:full -->/);
+  assert.equal(readQueue(started.text).blocks.approved.entries.some((entry) => entry.text === backlog), false);
+
+  const finished = finishTask(started.text, { text: running }, 'Done: merged `agent/license`.');
+  const done = readQueue(finished.text).blocks.done.entries[0].text;
+  assert.match(done.split('\n')[0], /Done: merged `agent\/license`/);
+  assert.match(taskParts(done).full, /Then restart the service/);
+  assert.doesNotMatch(taskParts(done).full, /merged `agent\/license`/);
+  assert.match(finished.text, /### Done\n\n- .+\n   <!-- gatelane:full -->/);
+  assert.equal(readQueue(finished.text).blocks.inProgress.entries.length, 0);
+  assert.ok(readQueue(finished.text).blocks.done.entries.some((entry) => /old thing/.test(entry.text)));
 });
 
 test('adding to the backlog appends without disturbing the order', () => {
