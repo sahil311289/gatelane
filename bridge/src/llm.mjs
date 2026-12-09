@@ -22,7 +22,14 @@ export function createLlm({
     const result = await requestJson('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${apiKey}`, 'http-referer': 'https://github.com/sahil311289/gatelane' },
-      body: { model, messages, max_tokens: maxTokens, temperature },
+      body: {
+        model,
+        messages,
+        max_tokens: maxTokens,
+        temperature,
+        service_tier: 'default',
+        provider: { sort: 'price' },
+      },
       fetchImpl,
       timeoutMs,
     });

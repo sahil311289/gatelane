@@ -116,6 +116,34 @@ test('doctor reports where queue commits go', async () => {
   assert.match(present.detail, /ada\/queue/);
 });
 
+test('doctor checks an optional OpenRouter budget against the key limit', async () => {
+  const listed = async (limit) => {
+    const envPath = await envWith([
+      'OPENROUTER_CODING_MODEL=deepseek/deepseek-v4.1-flash-1017',
+      'OPENROUTER_KEY_LIMIT=20',
+    ]);
+    return doctor({
+      envPath,
+      fetchImpl: (url) => {
+        if (String(url).includes('/key')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ data: { label: 'test-key', limit } }),
+          };
+        }
+        return fetchImpl(url);
+      },
+    });
+  };
+  const match = (await listed(20)).find((item) => item.label === 'OpenRouter key budget');
+  assert.equal(match.ok, true);
+  assert.equal(match.detail, '$20');
+  const miss = (await listed(null)).find((item) => item.label === 'OpenRouter key budget');
+  assert.equal(miss.ok, false);
+  assert.match(miss.fix, /\$20/);
+});
+
 test('doctor fails when no OpenRouter model is set', async () => {
   const envPath = await envWith([]);
   const row = modelRow(await doctor({ envPath, fetchImpl }));

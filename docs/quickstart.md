@@ -34,7 +34,7 @@ Ten questions, each checked before it is saved:
 | 4 | the repo to work in | a local path only; must already be a git repo (Gatelane never clones the work repo, so no git auth is involved) |
 | 5 | where the queue lives | its own repo (recommended, next to the work repo) or the work repo. A separate repo then asks whether commits stay on this machine or are pushed to origin |
 | 6 | where tasks come from | file, GitHub issues, or Jira; credentials checked live |
-| 7 | the models | DeepSeek by default, for coding and for sorting |
+| 7 | the models | DeepSeek by default. The key step names the routing: cost tier Medium, cheapest provider, service tier default, allowed tiers default flex priority, and an optional USD budget |
 | 8 | the rules | concurrency, auto-start, auto-update cadence, merge gate, commits |
 | 9 | behaviour | timeout, notifications, log level |
 | 10 | summary | type `write`; then it runs `doctor` and offers to start |

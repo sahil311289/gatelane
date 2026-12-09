@@ -20,6 +20,7 @@ Newest first. Dates are the day the change landed on `main`.
 ### Added
 
 - A picked task is estimated before any edit. One that is too big for the run is split into chunks named A., B., C., and the agent does those chunks in order.
+- The wizard names the OpenRouter routing when it asks for the key: cost tier Medium, cheapest provider, service tier default, allowed tiers default flex priority, and the DeepSeek default model. An optional USD budget is saved and checked against the key's credit limit.
 - **gatelane.net.** The public site states the free software and the three paid services. Search engines get HTML, a sitemap, and robots.txt. Answer engines also get `/llms.txt` and `/index.md`.
 - **Another bridge.** The first bridge stays free and never calls out. `make wizard` asks before it creates a second one, and writes it only after a $50/month seat is confirmed. Cancelling stops new bridges. Bridges already running keep running. The check is the license service at gatelane.net, not a second copy of the bridge.
 

@@ -26,7 +26,9 @@ function scripted(answers) {
     step(n, total, title) {
       asked.push(`step:${title}`);
     },
-    info() {},
+    info(message) {
+      if (message) asked.push(`info:${message}`);
+    },
     ok() {},
     warn() {},
     fail(message) {
@@ -132,6 +134,7 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
     ['What should I do?', 'create'],
     ['Where should the thinking happen', 'openrouter'],
     ['OpenRouter API key', 'sk-or-testkey'],
+    ['Optional budget in USD for this key', '20'],
   ]);
 
   const result = await runWizard({
@@ -151,6 +154,12 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
   assert.equal(values.MODEL_ORDER, 'openrouter');
   assert.equal(values.OPENROUTER_CODING_MODEL, DEFAULT_MODEL, 'DeepSeek writes the code by default');
   assert.equal(values.OPENROUTER_SORT_MODEL, DEFAULT_MODEL, 'DeepSeek sorts the queue by default');
+  assert.equal(values.OPENROUTER_KEY_LIMIT, '20');
+  const told = prompter.asked.filter((line) => line.startsWith('info:')).join('\n');
+  assert.match(told, /Cost tier: Medium/);
+  assert.match(told, /Price \(cheapest\)/);
+  assert.match(told, /Allowed service tiers: default, flex, priority/);
+  assert.match(told, new RegExp(DEFAULT_MODEL.replace(/[.]/g, '\\.')));
   assert.equal(values.TASK_TIMEOUT_MINUTES, '45');
   assert.equal((await stat(envPath)).mode & 0o777, 0o600);
 

@@ -136,6 +136,18 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
       }
       const check = await checkOpenRouter(key, { fetchImpl });
       record(check.ok, `OpenRouter key ${check.ok ? 'accepted' : 'rejected'}`, check.ok ? check.label || '' : check.error, check.ok ? '' : 'Replace the key at openrouter.ai/keys');
+      const cap = String(values.OPENROUTER_KEY_LIMIT ?? '').trim();
+      if (check.ok && cap) {
+        const live = check.limit == null || check.limit === '' ? null : Number(check.limit);
+        const wanted = Number(cap);
+        const matches = live != null && !Number.isNaN(live) && live === wanted;
+        record(
+          matches,
+          'OpenRouter key budget',
+          matches ? `$${cap}` : live == null ? 'no limit on the key' : `key limit $${live}, .env $${cap}`,
+          matches ? '' : `Set the key credit limit to $${cap} at openrouter.ai/keys`,
+        );
+      }
       // The wizard writes OPENROUTER_CODING_MODEL. OPENROUTER_MODEL is only read
       // so an older .env still passes.
       const codingModel = String(values.OPENROUTER_CODING_MODEL || values.OPENROUTER_MODEL || '').trim();

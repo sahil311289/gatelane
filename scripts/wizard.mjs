@@ -547,14 +547,24 @@ export async function runWizard({
   );
 
   if (mode === 'openrouter' || mode === 'both') {
+    prompter.info('Routing for this key. Set it at openrouter.ai before you paste the key:');
+    prompter.info('Cost tier: Medium.');
+    prompter.info('Default provider sort: Price (cheapest).');
+    prompter.info('Default service tier: default. Allowed service tiers: default, flex, priority.');
+    prompter.info(`Default model: ${DEFAULT_MODEL}.`);
     let key = values.OPENROUTER_API_KEY ?? '';
+    let keyLimit = null;
     if (key) {
       const keep = await prompter.yesNo('Keep the OpenRouter key already saved?', { defaultValue: true });
       if (!keep) key = '';
+      else {
+        const saved = await checkOpenRouter(key, { fetchImpl });
+        if (saved.ok) keyLimit = saved.limit;
+      }
     }
     while (!key) {
       const candidate = await prompter.secret('OpenRouter API key', {
-        help: 'openrouter.ai/keys',
+        help: 'openrouter.ai/keys. Set the routing above on that key, then paste it.',
         validate: (v) => (v.startsWith('sk-or-') ? null : 'OpenRouter keys start with sk-or-'),
       });
       prompter.info('Checking the key...');
@@ -565,8 +575,35 @@ export async function runWizard({
       }
       prompter.ok(`Key accepted${check.freeTier ? ' (free tier)' : ''}.`);
       key = candidate;
+      keyLimit = check.limit;
     }
     values.OPENROUTER_API_KEY = key;
+
+    const budgetDefault =
+      values.OPENROUTER_KEY_LIMIT || (keyLimit == null || keyLimit === '' ? '' : String(keyLimit));
+    const budget = await prompter.ask('Optional budget in USD for this key', {
+      defaultValue: budgetDefault,
+      help: 'Blank means no cap. A number is the most this key may spend. Set that same number as the key credit limit at openrouter.ai/keys. OpenRouter is what stops the key.',
+      validate: (v) => {
+        const text = String(v ?? '').trim();
+        if (!text) return null;
+        return /^\d+(\.\d{1,2})?$/.test(text) ? null : 'A dollar amount, or blank for no cap';
+      },
+    });
+    const cap = String(budget ?? '').trim();
+    if (cap) {
+      values.OPENROUTER_KEY_LIMIT = cap;
+      if (keyLimit == null || keyLimit === '') {
+        prompter.info(`Set this key's credit limit to $${cap} at openrouter.ai/keys. That is the cap that stops spending.`);
+      } else if (Number(keyLimit) !== Number(cap)) {
+        prompter.warn(`OpenRouter caps this key at $${keyLimit}. Change that limit to $${cap}, or the number on the key is the one that stops spending.`);
+      } else {
+        prompter.ok(`OpenRouter already caps this key at $${cap}.`);
+      }
+    } else {
+      delete values.OPENROUTER_KEY_LIMIT;
+      prompter.info('No budget. The key spends until its OpenRouter credits run out.');
+    }
 
     const live = await listOpenRouterModels({ fetchImpl });
     const pick = async (label, current) => {

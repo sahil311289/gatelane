@@ -30,6 +30,24 @@ Any OpenRouter id works (`anthropic/claude-sonnet-4.5`, `openai/gpt-5`,
 `google/gemini-2.5-pro`, `qwen/qwen3-coder`, …). The wizard lists a shortlist and
 also accepts a typed id, warning if it is not in the live model list that day.
 
+## Routing on the key
+
+The wizard prints this when it asks for the key. Set it on the key at
+[openrouter.ai/keys](https://openrouter.ai/keys), under Routing, before you paste:
+
+| Setting | Value |
+|---|---|
+| Cost tier | Medium |
+| Default provider sort | Price (cheapest) |
+| Default service tier | default |
+| Allowed service tiers | default, flex, priority |
+| Default model | `deepseek/deepseek-v4.1-flash-1017` |
+
+It then asks for an optional budget in USD. Blank means no cap. A number is the
+most that key may spend. Set the same number as the key's credit limit.
+OpenRouter is what stops the key; `OPENROUTER_KEY_LIMIT` is the number the
+wizard and doctor check against that limit.
+
 ## Why two
 
 Sorting is a small, high-volume job: it reads a list of titles and writes an order.
