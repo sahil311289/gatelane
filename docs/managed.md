@@ -29,29 +29,33 @@ the bridge, keep it updated, and answer.
 
 ## What it costs
 
-Priced per seat, quoted after a short call, agreed before anything starts. There
-are two shapes:
+A bridge is one bot, one repo, and one queue. A second repo that needs its own bot
+is another bridge. The quantity on either link is the number of bridges.
 
-- **Managed** - monthly per seat, includes setup, updates, monitoring and support.
-- **Self-hosted with setup** - a one-off engagement: I install it, wire your
-  tracker, write your rules and hand over a runbook. You keep running it.
+| Shape | What you pay | What you get |
+|---|---|---|
+| Managed bridge | [$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02) | I run it. Setup, updates, nightly doctor, and an answer when a task wedges are included. Billed monthly until you cancel. |
+| Setup only | [$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03) | I install it, wire your tracker, write your rules, and hand over a runbook. You keep running it. |
 
-Honest note: this is a small, new product. If your repo has compliance
-requirements I cannot meet yet (SSO, audit retention, a signed DPA from a company
-that has one), say so on the call and I will tell you rather than pretend.
+Take one or the other. A managed bridge already includes setup. Your model account
+stays yours, and there is no markup on tokens.
+
+Honest note: this is a small, new product. A guaranteed response time, SSO, audit
+retention, or a signed DPA is not on the link. Say so on the call and I will tell
+you whether I can do it.
 
 ## How to start
 
-**Book a 20-minute call:** [calendar.app.google/6YbMgQQ2rw7WRaS39](https://calendar.app.google/6YbMgQQ2rw7WRaS39)
+Pay for the shape you want, then open an issue titled "managed" on
+[this repository](https://github.com/sahil311289/gatelane/issues/new) with three
+things: the repo, the command that proves a change is good (your gate), and where
+your tasks live today (nothing, GitHub, Jira). The payment page collects an email
+and nothing else, so the issue is how the work starts.
 
-Pick a slot and come with three things: the repo you want it to work in, the
-command that proves a change is good (your gate), and where your tasks live today
-(nothing, GitHub, Jira). You will leave the call knowing whether this fits and
-what it costs; no pitch deck.
-
-Prefer writing? Open an issue titled "managed" on
-[this repository](https://github.com/sahil311289/gatelane/issues/new) with the same
-three answers.
+Not sure it fits? **Book a 20-minute call:**
+[calendar.app.google/6YbMgQQ2rw7WRaS39](https://calendar.app.google/6YbMgQQ2rw7WRaS39).
+Come with the same three things. You will leave knowing whether this fits. The
+price is the table above.
 
 ## Common questions
 

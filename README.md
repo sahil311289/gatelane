@@ -32,10 +32,12 @@ at 11pm.
 You keep your repository, your model account (no markup on tokens) and your git
 history; there is no proprietary runtime and nothing locks if you stop.
 
-Two shapes: **managed** (per seat, monthly) or **self-hosted with setup** (a
-one-off engagement, you keep running it).
+Two shapes. The quantity on either link is the number of bridges (one bot, one repo):
 
-**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** - or read [what managed includes and what it costs](docs/managed.md) first.
+- **[Managed](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)** - $200 per bridge per month. Setup is included.
+- **[Setup only](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)** - $600 once per bridge. You keep running it.
+
+**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first - or read [what managed includes and what it costs](docs/managed.md).
 
 ## Start here: the wizard
 

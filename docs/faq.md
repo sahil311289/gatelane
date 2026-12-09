@@ -65,10 +65,12 @@ It is the supported way, and everything is in `.env` if you prefer editing by ha
 currently set.
 
 **Can someone just run this for me?**
-Yes - there is a managed option: I run the bridge on your bot, wire your repo and
-tracker, keep it updated and answer when something breaks. Your repo and model
-account stay yours, and nothing is locked if you stop. Details and pricing: `docs/managed.md`, and you can
-[book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) straight away.
+Yes. **[$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)**
+and I run it, or **[$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)**
+and you run it after I set it up. Your repo and model account stay yours, and
+nothing is locked if you stop. What a bridge includes: `docs/managed.md`. You can
+[book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) if you want
+to talk it through first.
 
 **What is not included?**
 No hosted service, no web UI, no database, no sandbox. See "What this is not" in the

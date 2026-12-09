@@ -67,7 +67,10 @@ Saying yes at the end of `make wizard` installs the bridge as a user service and
 ## 5. Rather not run it yourself
 
 Everything above is free and stays free. If you would rather someone else kept it
-healthy - bot, updates, gates, the 11pm wedge - there is a managed option.
+healthy - bot, updates, gates, the 11pm wedge - there is a managed option:
+[$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02), or
+[$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03) if you want
+setup and will run it yourself.
 [Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) or read `docs/managed.md` first.
 
 ## 6. Make it yours
