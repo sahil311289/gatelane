@@ -54,8 +54,8 @@ not want to be asked).
 6. **Gate.** `GATE_COMMAND` runs in the repo. A red gate stops the task from
    committing when `REQUIRE_GATE=true` (the default).
 7. **Commit and push** on the task branch only — never on the base branch.
-8. **Report.** Exit code, gate result, the last 20 lines of agent output, and the
-   branch name come back to the chat.
+8. **Report.** The chat gets what was done, whether the gate passed, and the
+   queue counts. The agent log, including token counts, stays in the run log.
 9. **Ship.** `ship it` merges into the base branch and writes the Done record with
    the merge commit's branch name.
 

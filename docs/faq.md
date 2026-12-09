@@ -72,6 +72,11 @@ nothing is locked if you stop. What a bridge includes: `docs/managed.md`. You ca
 [book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) if you want
 to talk it through first.
 
+**Can I run a second bridge myself?**
+The first one is free. Another bot, on another repo, is $50 a month. `make wizard`
+asks before it creates one, and it writes nothing until Stripe confirms the
+payment. A bridge you already have keeps running if you cancel. Details: `docs/license.md`.
+
 **What is not included?**
 No hosted service, no web UI, no database, no sandbox. See "What this is not" in the
 README.

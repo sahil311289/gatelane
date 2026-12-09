@@ -37,6 +37,8 @@ Two shapes. The quantity on either link is the number of bridges (one bot, one r
 - **[Managed](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)** - $200 per bridge per month. Setup is included.
 - **[Setup only](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)** - $600 once per bridge. You keep running it.
 
+A second bridge on your own machine is $50 a month. `make wizard` asks before it creates one. The first bridge stays free. See `docs/license.md`.
+
 **[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first - or read [what managed includes and what it costs](docs/managed.md).
 
 ## Start here: the wizard
@@ -206,7 +208,7 @@ For every task the bridge:
 3. Runs `cline` in the selected repo, or in the folder that holds every selected repo, with `.clinerules` plus the task.
 4. Runs `GATE_COMMAND` for that repo.
 5. Commits and pushes only when the gates are green.
-6. Posts the result, the gate output, and any screenshots it produced.
+6. Posts what was done, whether the gate passed, the queue counts, and any screenshots it produced.
 
 Then it stops and waits for you.
 

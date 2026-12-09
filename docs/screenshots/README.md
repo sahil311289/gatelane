@@ -12,12 +12,12 @@ What to capture: a real exchange, top to bottom, in the Telegram app on any devi
 you:  start next
 bot:  On it: start next
 bot:  Finished: **<your task title>**
-      branch: `agent/<slug>`
-      agent: exit 0
-      gate: passed - <your gate command>
-      pushed `agent/<slug>`
-
+      Branch `agent/<slug>`.
+      Pushed `agent/<slug>`.
+      Gate passed.
       Reply "ship it" to merge, or "rework <note>" to try again.
+
+      approved 0 · in progress 1 · done 0 · backlog 0
 you:  ship it
 bot:  Shipped. `agent/<slug>` is merged and the task is in Done.
 ```

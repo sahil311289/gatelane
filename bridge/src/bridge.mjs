@@ -33,7 +33,7 @@ export function loadValues(text) {
   return parseEnv(text).values;
 }
 
-export async function loadEnvFile(path = join(ROOT, '.env')) {
+export async function loadEnvFile(path = process.env.GATELANE_ENV || join(ROOT, '.env')) {
   if (!existsSync(path)) return { ok: false, error: `${path} is missing; run make wizard` };
   return { ok: true, values: loadValues(await readFile(path, 'utf8')) };
 }

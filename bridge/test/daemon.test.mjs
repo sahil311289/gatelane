@@ -178,3 +178,35 @@ test('Linux installs a user service and leaves a running one alone', async () =>
   assert.equal(again.already, true);
   assert.equal(calls.filter((line) => line.includes('enable --now')).length, 1);
 });
+
+test('a paid bridge gets its own label, log, and env file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envFile = join(home, 'bridges', 'ab12cd34', '.env');
+  const runCommand = (cmd, args) => {
+    if (args[0] === 'list') return { status: 0, stdout: `{"Label" = "dev.gatelane.bridge.ab12cd34"; "PID" = 42;}\n`, stderr: '' };
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const started = startBridge({
+    root,
+    home,
+    uid: 501,
+    platform: 'darwin',
+    id: 'ab12cd34',
+    envFile,
+    execPath: '/usr/bin/node',
+    alive: (pid) => pid === 42,
+    runCommand,
+    spawnImpl: () => {
+      throw new Error('must use launchd');
+    },
+  });
+  assert.equal(started.ok, true);
+  assert.match(started.stop, /dev\.gatelane\.bridge\.ab12cd34/);
+  const plist = await readFile(join(home, 'Library', 'LaunchAgents', 'dev.gatelane.bridge.ab12cd34.plist'), 'utf8');
+  assert.match(plist, /GATELANE_ENV/);
+  assert.match(plist, /ab12cd34/);
+  assert.match(plist, /bridge-ab12cd34\.log/);
+  const free = await readFile(join(home, 'Library', 'LaunchAgents', 'dev.gatelane.bridge.plist'), 'utf8').then(() => true, () => false);
+  assert.equal(free, false);
+});

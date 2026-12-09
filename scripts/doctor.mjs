@@ -178,6 +178,6 @@ function print(list) {
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
   console.log('\n  Gatelane doctor\n');
-  const list = await doctor();
+  const list = await doctor({ envPath: process.env.GATELANE_ENV || join(ROOT, '.env') });
   process.exitCode = print(list) === 0 ? 0 : 1;
 }

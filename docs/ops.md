@@ -95,7 +95,7 @@ last instruction. A long run sends a heartbeat every five minutes
 ## Logs
 
 - bridge: wherever you send stdout (the files above, or `make dev`).
-- agent: `--json` lines are in the same stream; the last 20 also go to the chat.
+- agent: `--json` lines stay in the run log. The chat does not get them; `logs` does.
 - git: `git log --oneline --graph --all` in the work repo is the real history.
 - state: `~/.cline` holds Cline's session store; delete it only if you want Cline
   to forget everything (it does not affect the queue).

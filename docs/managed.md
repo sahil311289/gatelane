@@ -40,6 +40,13 @@ is another bridge. The quantity on either link is the number of bridges.
 Take one or the other. A managed bridge already includes setup. Your model account
 stays yours, and there is no markup on tokens.
 
+## A second bridge you run yourself
+
+That is a different offer. The first bridge in this repo is free. Another one,
+with its own bot, is $50 per month, and `make wizard` opens payment before it
+writes it. You still run it. Stopping payment stops new bridges and leaves the
+ones you have alone. See `docs/license.md`.
+
 Honest note: this is a small, new product. A guaranteed response time, SSO, audit
 retention, or a signed DPA is not on the link. Say so on the call and I will tell
 you whether I can do it.

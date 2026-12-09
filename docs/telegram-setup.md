@@ -62,12 +62,12 @@ gatelane: Gatelane commands
 you: start next
 gatelane: On it: start next
 gatelane: Finished: **Add CSV export to reports.**
-        branch: `agent/add-csv-export-to-reports`
-        agent: exit 0
-        gate: passed — npm test
-        pushed `agent/add-csv-export-to-reports`
-
+        Branch `agent/add-csv-export-to-reports`.
+        Pushed `agent/add-csv-export-to-reports`.
+        Gate passed.
         Reply "ship it" to merge, or "rework <note>" to try again.
+
+        approved 0 · in progress 1 · done 0 · backlog 0
 ```
 
 Photos the agent produces in `EVIDENCE_DIR` are posted back with `sendPhoto`, so a

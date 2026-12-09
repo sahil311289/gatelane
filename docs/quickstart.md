@@ -75,7 +75,7 @@ setup and will run it yourself.
 
 ## 6. Make it yours
 
-- `make wizard` again for any value; every answer comes back filled in.
+- `make wizard` again for any value; every answer comes back filled in. If this checkout already has a bridge, it asks whether to change it or add another. Another bridge is $50 a month (`docs/license.md`).
 - `rules` in the chat prints the live configuration.
 - `.clinerules` in your repo is part of every prompt; copy
   `examples/.clinerules` to start.

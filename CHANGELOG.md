@@ -2,6 +2,16 @@
 
 Newest first. Dates are the day the change landed on `main`.
 
+## Unreleased
+
+### Changed
+
+- A finished task replies with what was done, the gate, and the queue counts. The agent log, including token counts, stays in the run log and comes back only when you ask for `logs`.
+
+### Added
+
+- **Another bridge.** The first bridge stays free and never calls out. `make wizard` asks before it creates a second one, and writes it only after a $50/month seat is confirmed. Cancelling stops new bridges. Bridges already running keep running. The check is `seats/` on the VPS, not a second copy of the bridge.
+
 ## 0.1.0 - 2026-12-08
 
 First public release. A coding agent you drive from Telegram, with a queue and a

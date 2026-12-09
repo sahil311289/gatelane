@@ -38,8 +38,8 @@ everything else.
 
 ## The gate fails
 
-That is the gate doing its job. The reply includes the tail of the agent output and
-the gate result; the branch is kept, so nothing is lost:
+That is the gate doing its job. The reply says the gate failed and keeps the
+branch, so nothing is lost. `logs` has the agent output:
 
 ```sh
 git -C /path/to/repo switch agent/your-task

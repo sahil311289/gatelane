@@ -5,12 +5,15 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
+import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
+import { getAllowance, licenseBase, startCheckout } from '../bridge/src/license.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
 import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import {
@@ -71,12 +74,35 @@ export async function runWizard({
   runCommand = spawnSync,
   sleep,
   log = console.log,
+  skipBridgeChoice = false,
+  takenTokens = new Set(),
+  home = homedir(),
+  configEnv = process.env,
+  licenseUrl,
+  maxPolls = 200,
 } = {}) {
   if (!prompter) throw new Error('runWizard needs a prompter');
 
   const existing = await readEnvFile(envPath);
   const values = { ...existing.values };
   const order = [...existing.order];
+
+  if (!skipBridgeChoice && values.TELEGRAM_BOT_TOKEN) {
+    const choice = await prompter.choice(
+      'This machine already has a bridge',
+      [
+        { value: 'edit', label: 'Change this bridge' },
+        { value: 'add', label: 'Add another bridge' },
+      ],
+      { defaultValue: 'edit' },
+    );
+    if (choice === 'add') {
+      return addAnotherBridge({
+        prompter, fetchImpl, cwd, runCommand, sleep, log, home, configEnv, licenseUrl, maxPolls,
+        freeEnvPath: envPath,
+      });
+    }
+  }
 
   prompter.line(bold('\n  Gatelane setup'));
   prompter.line(dim('  Eight questions. Every answer is checked before it is saved.'));
@@ -121,6 +147,10 @@ export async function runWizard({
     const me = await getMe(candidate, { fetchImpl });
     if (!me.ok) {
       prompter.fail(`Telegram says: ${me.error}`);
+      continue;
+    }
+    if (takenTokens.has(candidate)) {
+      prompter.fail('That bot is already used by another bridge on this machine. Create a new one with BotFather.');
       continue;
     }
     prompter.ok(`This is @${me.username || me.name}.`);
@@ -658,6 +688,101 @@ export async function runWizard({
   return { written: true, envPath, values };
 }
 
+export async function addAnotherBridge({
+  prompter,
+  fetchImpl = fetch,
+  cwd = process.cwd(),
+  runCommand = spawnSync,
+  sleep,
+  log = console.log,
+  home = homedir(),
+  configEnv = process.env,
+  licenseUrl,
+  maxPolls = 200,
+  freeEnvPath = join(ROOT, '.env'),
+} = {}) {
+  const dir = gatelaneHome(home, configEnv);
+  const installId = await ensureInstallId(dir);
+  const paid = (await listPaidBridges(dir)).filter((bridge) => bridge.token);
+  const free = await readEnvFile(freeEnvPath);
+  const taken = new Set(paid.map((bridge) => bridge.token));
+  if (free.values.TELEGRAM_BOT_TOKEN) taken.add(free.values.TELEGRAM_BOT_TOKEN);
+  const base = String(licenseUrl ?? licenseBase(configEnv)).replace(/\/$/, '');
+  if (!base) {
+    prompter.fail('A second bridge is $50 a month. The license service URL is not set, so nothing was created.');
+    return { written: false, reason: 'license-url' };
+  }
+  const needed = paid.length + 1;
+  let allowance;
+  try {
+    allowance = await getAllowance(base, installId, fetchImpl);
+  } catch (error) {
+    prompter.fail(`Could not reach the license service (${error?.message || error}). Nothing was created.`);
+    return { written: false, reason: 'license-down' };
+  }
+  if (!allowance.ok) {
+    prompter.fail(allowance.error || 'The license service refused this machine. Nothing was created.');
+    return { written: false, reason: 'license-refused' };
+  }
+  if (allowance.blocked || allowance.allowedExtra < needed) {
+    const opened = await openSeatCheckout({ prompter, fetchImpl, base, installId, needed, sleep, maxPolls });
+    if (!opened) return { written: false, reason: 'unpaid' };
+  }
+  const id = newBridgeId();
+  const envPath = bridgeEnvPath(dir, id);
+  await mkdir(dirname(envPath), { recursive: true });
+  const result = await runWizard({
+    prompter,
+    fetchImpl,
+    cwd,
+    envPath,
+    runCommand,
+    sleep,
+    log,
+    skipBridgeChoice: true,
+    takenTokens: taken,
+    home,
+    configEnv,
+    licenseUrl,
+    maxPolls,
+  });
+  return result.written ? { ...result, instanceId: id } : result;
+}
+
+async function openSeatCheckout({ prompter, fetchImpl, base, installId, needed, sleep, maxPolls }) {
+  let checkout;
+  try {
+    checkout = await startCheckout(base, installId, needed, fetchImpl);
+  } catch (error) {
+    prompter.fail(`Could not start payment (${error?.message || error}). Nothing was created.`);
+    return false;
+  }
+  if (!checkout.ok) {
+    prompter.fail(checkout.error || 'Payment could not be started. Nothing was created.');
+    return false;
+  }
+  if (checkout.alreadyAllowed) return true;
+  prompter.line('');
+  prompter.line('  Another bridge is $50 per month. Pay here, then this wizard continues:');
+  prompter.line(`  ${checkout.url}`);
+  if (checkout.portalUrl) prompter.line(`  Manage the subscription: ${checkout.portalUrl}`);
+  const wait = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+    let allowance;
+    try {
+      allowance = await getAllowance(base, installId, fetchImpl);
+    } catch {
+      allowance = { ok: false };
+    }
+    if (allowance.ok && !allowance.blocked && allowance.allowedExtra >= needed) return true;
+    if (attempt === maxPolls - 1) break;
+    prompter.info('Waiting for Stripe to confirm the payment...');
+    await wait(3000);
+  }
+  prompter.fail('Payment was not confirmed. Nothing was written. Run make wizard again after it shows as paid.');
+  return false;
+}
+
 async function main() {
   const prompter = makePrompter();
   try {
@@ -669,7 +794,10 @@ async function main() {
     }
     prompter.blank();
     prompter.line(bold('  Checking the whole setup...'));
-    const doctor = spawnSync(process.execPath, [join(ROOT, 'scripts/doctor.mjs')], { stdio: 'inherit' });
+    const doctor = spawnSync(process.execPath, [join(ROOT, 'scripts/doctor.mjs')], {
+      stdio: 'inherit',
+      env: { ...process.env, GATELANE_ENV: result.envPath },
+    });
     if (doctor.status !== 0) {
       prompter.warn('Doctor found problems above. Fix them, then run make doctor.');
       process.exitCode = 1;
@@ -677,7 +805,7 @@ async function main() {
     }
     const start = await prompter.yesNo('Start Gatelane now?', { defaultValue: true });
     if (start) {
-      const started = startBridge();
+      const started = startBridge(result.instanceId ? { id: result.instanceId, envFile: result.envPath } : {});
       if (!started.ok) {
         prompter.fail(started.error);
         process.exitCode = 1;

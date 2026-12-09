@@ -1,4 +1,4 @@
-.PHONY: help wizard doctor dev lint test smoke local stop logs clean
+.PHONY: help wizard doctor dev lint test smoke local stop logs clean license
 
 NODE ?= node
 
@@ -11,6 +11,7 @@ help:
 	@echo "  make lint     parse every file (what CI runs first)"
 	@echo "  make test     run the bridge tests"
 	@echo "  make smoke    the whole loop end to end, with fakes and no network"
+	@echo "  make license  run the seat service on localhost"
 	@echo "  make stop     stop the local model"
 	@echo "  make clean    remove logs and the local model volume"
 
@@ -24,10 +25,14 @@ dev:
 	@$(NODE) bridge/src/bridge.mjs
 
 lint:
-	@for f in $$(find bridge scripts -name '*.mjs'); do $(NODE) --check $$f || exit 1; done
+	@for f in $$(find bridge scripts seats -name '*.mjs'); do $(NODE) --check $$f || exit 1; done
 
 test:
 	@cd bridge && $(NODE) --test test/*.test.mjs
+	@$(NODE) --test seats/test/*.test.mjs
+
+license:
+	@$(NODE) seats/src/server.mjs
 
 smoke:
 	@$(NODE) scripts/smoke.mjs

@@ -12,11 +12,14 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const SERVICE_LABEL = 'dev.gatelane.bridge';
 
-export function bridgePaths(root = ROOT) {
+export function bridgePaths(root = ROOT, { id = '' } = {}) {
+  const suffix = id ? `-${id}` : '';
   return {
     script: join(root, 'bridge', 'src', 'bridge.mjs'),
-    logPath: join(root, 'logs', 'bridge.log'),
-    pidPath: join(root, 'logs', 'bridge.pid'),
+    logPath: join(root, 'logs', `bridge${suffix}.log`),
+    pidPath: join(root, 'logs', `bridge${suffix}.pid`),
+    label: id ? `${SERVICE_LABEL}.${id}` : SERVICE_LABEL,
+    unit: id ? `gatelane-${id}.service` : 'gatelane.service',
   };
 }
 
@@ -43,7 +46,8 @@ function xml(value) {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-export function launchdPlist({ label = SERVICE_LABEL, nodePath, script, cwd, logPath, pathEnv }) {
+export function launchdPlist({ label = SERVICE_LABEL, nodePath, script, cwd, logPath, pathEnv, envFile = '' }) {
+  const envLine = envFile ? `\n    <key>GATELANE_ENV</key><string>${xml(envFile)}</string>` : '';
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -63,14 +67,15 @@ export function launchdPlist({ label = SERVICE_LABEL, nodePath, script, cwd, log
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>${xml(pathEnv)}</string>
-    <key>GATELANE_SERVICE</key><string>1</string>
+    <key>GATELANE_SERVICE</key><string>1</string>${envLine}
   </dict>
 </dict>
 </plist>
 `;
 }
 
-export function systemdUnit({ nodePath, script, cwd, logPath, pathEnv }) {
+export function systemdUnit({ nodePath, script, cwd, logPath, pathEnv, envFile = '' }) {
+  const envLine = envFile ? `\nEnvironment=GATELANE_ENV=${envFile}` : '';
   return `[Unit]
 Description=Gatelane Telegram bridge
 After=network-online.target
@@ -83,7 +88,7 @@ ExecStart="${nodePath}" "${script}"
 Restart=always
 RestartSec=10
 Environment=PATH=${pathEnv}
-Environment=GATELANE_SERVICE=1
+Environment=GATELANE_SERVICE=1${envLine}
 StandardOutput=append:${logPath}
 StandardError=append:${logPath}
 
@@ -92,7 +97,7 @@ WantedBy=default.target
 `;
 }
 
-function pidFromLaunchctlList(stdout) {
+function pidFromLaunchctlList(stdout, label = SERVICE_LABEL) {
   const text = String(stdout ?? '');
   // macOS prints a dictionary: "PID" = 123;
   const modern = text.match(/"PID"\s*=\s*(\d+)\s*;/);
@@ -101,7 +106,7 @@ function pidFromLaunchctlList(stdout) {
     return Number.isInteger(pid) && pid > 0 ? pid : 0;
   }
   // Older launchctl list prints: PID Status Label
-  const line = text.split('\n').find((row) => row.includes(SERVICE_LABEL));
+  const line = text.split('\n').find((row) => row.includes(label));
   if (!line) return 0;
   const pid = Number(line.trim().split(/\s+/)[0]);
   return Number.isInteger(pid) && pid > 0 ? pid : 0;
@@ -111,26 +116,28 @@ function run(runCommand, cmd, args) {
   return runCommand(cmd, args, { encoding: 'utf8' }) ?? { status: 1, stdout: '', stderr: '' };
 }
 
-function installLaunchd({ root, home, uid, execPath, runCommand, alive, signal }) {
-  const { script, logPath, pidPath } = bridgePaths(root);
-  const plistPath = join(home, 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`);
+function installLaunchd({ root, home, uid, execPath, runCommand, alive, signal, id = '', envFile = '' }) {
+  const { script, logPath, pidPath, label } = bridgePaths(root, { id });
+  const plistPath = join(home, 'Library', 'LaunchAgents', `${label}.plist`);
   mkdirSync(dirname(plistPath), { recursive: true });
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(
     plistPath,
     launchdPlist({
+      label,
       nodePath: execPath,
       script,
       cwd: root,
       logPath,
       pathEnv: process.env.PATH || '/opt/homebrew/bin:/usr/bin:/bin',
+      envFile,
     }),
   );
 
   const domain = `gui/${uid}`;
-  const target = `${domain}/${SERVICE_LABEL}`;
-  const listed = run(runCommand, 'launchctl', ['list', SERVICE_LABEL]);
-  const current = pidFromLaunchctlList(listed.stdout);
+  const target = `${domain}/${label}`;
+  const listed = run(runCommand, 'launchctl', ['list', label]);
+  const current = pidFromLaunchctlList(listed.stdout, label);
   if (listed.status === 0 && current && alive(current)) {
     writeFileSync(pidPath, `${current}\n`);
     return { ok: true, already: true, pid: current, logPath, stop: `launchctl bootout ${target}`, persistent: true };
@@ -143,16 +150,16 @@ function installLaunchd({ root, home, uid, execPath, runCommand, alive, signal }
     const detail = String(boot.stderr || boot.stdout || '').trim();
     return { ok: false, error: detail || 'launchctl bootstrap failed' };
   }
-  const started = run(runCommand, 'launchctl', ['list', SERVICE_LABEL]);
-  const pid = pidFromLaunchctlList(started.stdout);
+  const started = run(runCommand, 'launchctl', ['list', label]);
+  const pid = pidFromLaunchctlList(started.stdout, label);
   retireOther(pidPath, pid, alive, signal);
   if (pid) writeFileSync(pidPath, `${pid}\n`);
   return { ok: true, already: false, pid, logPath, stop: `launchctl bootout ${target}`, persistent: true };
 }
 
-function installSystemd({ root, home, execPath, runCommand, alive, signal }) {
-  const { script, logPath, pidPath } = bridgePaths(root);
-  const unitPath = join(home, '.config', 'systemd', 'user', 'gatelane.service');
+function installSystemd({ root, home, execPath, runCommand, alive, signal, id = '', envFile = '' }) {
+  const { script, logPath, pidPath, unit } = bridgePaths(root, { id });
+  const unitPath = join(home, '.config', 'systemd', 'user', unit);
   mkdirSync(dirname(unitPath), { recursive: true });
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(
@@ -163,12 +170,13 @@ function installSystemd({ root, home, execPath, runCommand, alive, signal }) {
       cwd: root,
       logPath,
       pathEnv: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+      envFile,
     }),
   );
-  const stop = 'systemctl --user disable --now gatelane.service';
-  const active = run(runCommand, 'systemctl', ['--user', 'is-active', 'gatelane.service']);
+  const stop = `systemctl --user disable --now ${unit}`;
+  const active = run(runCommand, 'systemctl', ['--user', 'is-active', unit]);
   if (String(active.stdout ?? '').trim() === 'active') {
-    const shown = run(runCommand, 'systemctl', ['--user', 'show', '-p', 'MainPID', '--value', 'gatelane.service']);
+    const shown = run(runCommand, 'systemctl', ['--user', 'show', '-p', 'MainPID', '--value', unit]);
     const pid = Number(String(shown.stdout ?? '').trim());
     if (Number.isInteger(pid) && pid > 0 && alive(pid)) {
       writeFileSync(pidPath, `${pid}\n`);
@@ -176,12 +184,12 @@ function installSystemd({ root, home, execPath, runCommand, alive, signal }) {
     }
   }
   run(runCommand, 'systemctl', ['--user', 'daemon-reload']);
-  const enabled = run(runCommand, 'systemctl', ['--user', 'enable', '--now', 'gatelane.service']);
+  const enabled = run(runCommand, 'systemctl', ['--user', 'enable', '--now', unit]);
   if (enabled.status !== 0) {
     const detail = String(enabled.stderr || enabled.stdout || '').trim();
     return { ok: false, error: detail || 'systemctl --user enable failed' };
   }
-  const shown = run(runCommand, 'systemctl', ['--user', 'show', '-p', 'MainPID', '--value', 'gatelane.service']);
+  const shown = run(runCommand, 'systemctl', ['--user', 'show', '-p', 'MainPID', '--value', unit]);
   const pid = Number(String(shown.stdout ?? '').trim());
   const live = Number.isInteger(pid) && pid > 0 ? pid : 0;
   retireOther(pidPath, live, alive, signal);
@@ -199,17 +207,18 @@ function retireOther(pidPath, servicePid, alive, signal) {
   }
 }
 
-function spawnDetached({ root, spawnImpl, execPath }) {
-  const { script, logPath, pidPath } = bridgePaths(root);
+function spawnDetached({ root, spawnImpl, execPath, id = '', envFile = '' }) {
+  const { script, logPath, pidPath } = bridgePaths(root, { id });
   mkdirSync(dirname(logPath), { recursive: true });
   const logFd = openSync(logPath, 'a');
+  const env = envFile ? { ...process.env, GATELANE_ENV: envFile } : process.env;
   let child;
   try {
     child = spawnImpl(execPath, [script], {
       cwd: root,
       detached: true,
       stdio: ['ignore', logFd, logFd],
-      env: process.env,
+      env,
     });
   } catch (error) {
     closeSync(logFd);
@@ -241,14 +250,17 @@ export function startBridge({
   alive = isAlive,
   signal = (pid, sig) => process.kill(pid, sig),
   execPath = process.execPath,
+  id = '',
+  envFile = '',
 } = {}) {
-  const { logPath, pidPath } = bridgePaths(root);
+  if (id && !/^[a-z0-9]{4,32}$/.test(id)) return { ok: false, error: 'bridge id must be short and lowercase' };
+  const { logPath, pidPath } = bridgePaths(root, { id });
   if (platform === 'darwin' || platform === 'linux') {
     const installed = platform === 'darwin'
-      ? installLaunchd({ root, home, uid, execPath, runCommand, alive, signal })
-      : installSystemd({ root, home, execPath, runCommand, alive, signal });
+      ? installLaunchd({ root, home, uid, execPath, runCommand, alive, signal, id, envFile })
+      : installSystemd({ root, home, execPath, runCommand, alive, signal, id, envFile });
     if (installed.ok) return installed;
-    const detached = spawnDetached({ root, spawnImpl, execPath });
+    const detached = spawnDetached({ root, spawnImpl, execPath, id, envFile });
     if (!detached.ok) return detached;
     return { ...detached, warning: installed.error };
   }
@@ -257,5 +269,5 @@ export function startBridge({
   if (existing && alive(existing)) {
     return { ok: true, already: true, pid: existing, logPath, stop: `kill ${existing}`, persistent: false };
   }
-  return spawnDetached({ root, spawnImpl, execPath });
+  return spawnDetached({ root, spawnImpl, execPath, id, envFile });
 }

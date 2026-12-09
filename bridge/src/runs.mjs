@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import { buildClineArgs, buildPrompt, runCline, tailOutput } from './cline.mjs';
+import { buildClineArgs, buildPrompt, runCline } from './cline.mjs';
 import { evidenceDirFor, postEvidence } from './evidence.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
@@ -15,10 +15,10 @@ import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { approvedAt, beginTask, finishTask, nextApproved, taskParts } from './queue.mjs';
+import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
-import { approvedListText, readQueueFile, writeQueueFile } from './handlers.mjs';
+import { readQueueFile, writeQueueFile } from './handlers.mjs';
 
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
@@ -215,19 +215,20 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     }
   }
 
-  const lines = [
-    `${run.ok ? 'Finished' : 'Stopped'}: ${entry.text.split('\n')[0].slice(0, 90)}`,
-    `branch: \`${branch}\``,
-    `agent: exit ${run.exitCode ?? 'n/a'}${run.timedOut ? ' (timed out)' : ''}`,
-    `gate: ${gate.ok ? 'passed' : 'failed'} — ${gate.detail || values.GATE_COMMAND || '(none)'}`,
-  ];
-  if (updated.length) lines.push(`updated ${updated.join(', ')} from ${values.GIT_BASE_BRANCH || 'main'}`);
-  if (commitNote) lines.push(commitNote);
-  lines.push('', 'Reply "ship it" to merge, or "rework <note>" to try again.');
+  const title = entry.text.split('\n')[0].slice(0, 90);
+  const lines = [`${run.ok ? 'Finished' : 'Stopped'}: ${title}`, `Branch \`${branch}\`.`];
+  if (commitNote) lines.push(commitNote.endsWith('.') ? commitNote : `${commitNote}.`);
+  const perRepo = gate.detail && /: (passed|failed)/.test(gate.detail);
+  lines.push(perRepo
+    ? `Gate ${gate.ok ? 'passed' : 'failed'}: ${gate.detail}.`
+    : `Gate ${gate.ok ? 'passed' : 'failed'}.`);
+  if (!run.ok) lines.push(run.timedOut ? 'The agent timed out.' : `The agent stopped (exit ${run.exitCode ?? 'n/a'}).`);
+  if (updated.length) lines.push(`Updated ${updated.join(', ')} from ${values.GIT_BASE_BRANCH || 'main'}.`);
+  lines.push(run.ok && gate.ok
+    ? 'Reply "ship it" to merge, or "rework <note>" to try again.'
+    : 'Reply "rework <note>" to try again.');
 
-  const tail = tailOutput(run.output, 20);
   let reply = lines.join('\n');
-  if (tail) reply += `\n\`\`\`\n${tail}\n\`\`\``;
 
   const minutes = (Date.now() - (startedAtRef.value || Date.now())) / 60_000;
   await recordRun(values, { minutes }, ctx);
@@ -239,7 +240,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     git: commitNote,
     reply: lines.join('\n'),
   });
-  if (logged.ok) reply += `\nlog: \`${logged.path}\``;
+  // The full agent log, including token counts, stays in the run log. `logs` sends it.
 
   // Screenshots the agent left in EVIDENCE_DIR go back to the chat.
   const evidence = evidenceDirFor(values);
@@ -263,9 +264,22 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     });
     if (!done.ok) reply += `\n\nCould not update the task: ${done.error}`;
   }
-  reply += `\n\n${await approvedListText(ctx)}`;
+  reply += `\n\n${await queueSummary(ctx)}`;
   if (queuePushed) reply += queuePushed;
   return reply;
+}
+
+async function queueSummary(ctx) {
+  if (ctx.source?.list) {
+    const listed = await ctx.source.list({ status: 'approved' });
+    if (!listed.ok) return `Could not read the queue: ${listed.error}`;
+    return `approved there: ${listed.tasks?.length ?? 0}`;
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  const counts = queueCounts(queue.text);
+  if (!counts.ok) return counts.error;
+  return `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`;
 }
 
 export async function runOneOff({ ctx, text }) {
@@ -283,9 +297,8 @@ export async function runOneOff({ ctx, text }) {
     command: values.CLINE_COMMAND || 'cline',
     timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
   });
-  const tail = tailOutput(run.output, 20);
-  const head = run.ok ? 'Done.' : `Stopped (${run.error || 'see the log'}).`;
-  return tail ? `${head}\n\`\`\`\n${tail}\n\`\`\`` : head;
+  const head = run.ok ? 'Done.' : `Stopped (${run.error || 'the agent did not finish'}).`;
+  return `${head}\n\n${await queueSummary(ctx)}`;
 }
 
 export async function runShip({ ctx }) {

@@ -163,7 +163,7 @@ async function runSingle() {
   const checks = [
     ['the bot answered status', sent.some((m) => /approved 1/.test(m))],
     ['the task ran', sent.some((m) => /Finished: /.test(m))],
-    ['the gate passed', sent.some((m) => /gate: passed/.test(m))],
+    ['the gate passed', sent.some((m) => /Gate passed/.test(m))],
     ['the branch was pushed', /agent\/add-a-greeting-file/.test(branches)],
     ['the task is in Done', /Done \d{4}-\d{2}-\d{2}: merged `agent\/add-a-greeting-file/.test(queueAfter)],
     ['in progress is clear', /Nothing in progress\./.test(queueAfter)],

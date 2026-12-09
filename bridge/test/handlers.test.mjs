@@ -139,10 +139,10 @@ test('starting a task moves it, runs the agent and the gate, and reports', async
   const { say, queueText } = await harness();
   const reply = await say('start next');
   assert.match(reply, /Finished: \*\*Add export/);
-  assert.match(reply, /branch: `agent\/add-export-csv-please`/);
-  assert.match(reply, /agent says hi/);
-  assert.match(reply, /gate: passed/);
-  assert.match(reply, /Approved \(1\)\n1\. \*\*Fix login\.\*\* the form/);
+  assert.match(reply, /Branch `agent\/add-export-csv-please`/);
+  assert.doesNotMatch(reply, /agent says hi/);
+  assert.match(reply, /Gate passed/);
+  assert.match(reply, /approved 1 · in progress 1 · done 0 · backlog 2/);
 
   const after = readQueue(await queueText());
   assert.equal(after.blocks.approved.entries.length, 1);
@@ -167,7 +167,7 @@ test('the concurrency rule can allow two', async () => {
 test('a failed gate is reported and the task is not shipped', async () => {
   const { say } = await harness({ runGate: async () => ({ ok: false, output: '1 failing' }) });
   const reply = await say('start next');
-  assert.match(reply, /gate: failed/);
+  assert.match(reply, /Gate failed/);
   assert.match(reply, /ship it|rework/);
 });
 
