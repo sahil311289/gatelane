@@ -47,7 +47,11 @@ negative (`-100…` is normal for supergroups).
 - **Rate limits.** Telegram allows about 30 messages a second to one chat; the
   bridge sends a handful per task, so this only matters if you script it.
 
-## 5. What the chat looks like
+## 5. The command menu
+
+When the bridge starts it registers the command list with Telegram. In the chat, tap `/` and the menu lists them, with a short description of each. `/help` and `help` print the same list. `/start` on its own does too, because that is what Telegram sends when the chat is opened. Running a task is still `start next` or `start 2` (a slash in front is fine: `/start next`).
+
+## 6. What the chat looks like
 
 ```
 you: help

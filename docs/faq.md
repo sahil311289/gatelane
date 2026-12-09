@@ -51,8 +51,9 @@ Files it writes to `EVIDENCE_DIR` are posted back with `sendPhoto`. Ask for a UI
 walkthrough in the task and the images arrive in the chat.
 
 **Can it work across several repos?**
-One `AGENT_REPO` per bridge instance. The queue can be shared (one queue repo, one
-bridge per repo), or run two bridges with two `.env` files and two bots.
+Yes. Point the wizard at one checkout, or at a folder of GitHub checkouts and pick
+one or more by name. Cline and the bot then work in every repo you picked. The
+queue can still live in its own repo.
 
 **Is the wizard the only way to configure it?**
 It is the supported way, and everything is in `.env` if you prefer editing by hand.

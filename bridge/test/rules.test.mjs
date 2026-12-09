@@ -77,7 +77,7 @@ test('automatic updates respect the interval, and off means off', () => {
 test('the rules can be read out in chat', () => {
   const text = describeRules(readRules({ MAX_CONCURRENT_TASKS: '2', AUTO_UPDATE_MINUTES: '15' }));
   assert.match(text, /tasks at a time: 2/);
-  assert.match(text, /automatic updates: every 15 min/);
+  assert.match(text, /tasks start when you message, not on a timer/);
   assert.match(text, /merge without asking: no/);
 });
 

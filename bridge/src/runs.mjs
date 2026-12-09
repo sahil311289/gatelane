@@ -4,7 +4,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { buildClineArgs, buildPrompt, runCline, tailOutput } from './cline.mjs';
 import { evidenceDirFor, postEvidence } from './evidence.mjs';
@@ -12,19 +12,27 @@ import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
 import { branchNameFor } from './git.mjs';
+import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { approvedAt, beginTask, finishTask, nextApproved } from './queue.mjs';
+import { approvedAt, beginTask, finishTask, nextApproved, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
-import { readQueueFile, writeQueueFile } from './handlers.mjs';
+import { approvedListText, readQueueFile, writeQueueFile } from './handlers.mjs';
 
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
-  try {
-    return await readFile(join(values.AGENT_REPO, '.clinerules'), 'utf8');
-  } catch {
-    return '';
+  const repos = workRepos(values);
+  const chunks = [];
+  for (const repo of repos) {
+    try {
+      const text = await readFile(join(repo, '.clinerules'), 'utf8');
+      if (!text.trim()) continue;
+      chunks.push(repos.length > 1 ? `# ${basename(repo)}\n${text.trim()}` : text);
+    } catch {
+      // a repo with no rules file is normal
+    }
   }
+  return chunks.join('\n\n');
 }
 
 export async function runGateCommand(spec, cwd) {
@@ -40,7 +48,7 @@ export async function runGateCommand(spec, cwd) {
 function clineOptions(values, prompt) {
   return {
     prompt,
-    cwd: values.AGENT_REPO,
+    cwd: workspaceCwd(values),
     model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
     provider: values.CLINE_PROVIDER || '',
     apiKey: values.OPENROUTER_API_KEY || '',
@@ -92,7 +100,8 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     entry = pick.entry;
   }
 
-  const branch = branchNameFor(values.BRANCH_PREFIX, entry.text);
+  const parts = taskParts(entry.text);
+  const branch = branchNameFor(values.BRANCH_PREFIX, parts.short || entry.text);
   if (!source) {
     const moved = beginTask(queue.text, entry, `Started ${stampOf(new Date())} on \`${branch}\`.`);
     if (!moved.ok) return moved.error;
@@ -103,19 +112,21 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
   }
   if (state) {
     state.openTasks = (state.openTasks ?? 0) + 1;
-    state.running = entry.text.split('\n')[0].slice(0, 80);
+    state.running = (parts.short || entry.text).split('\n')[0].slice(0, 80);
     state.lastRunAt = Date.now();
     state.lastRunAutomatic = automatic;
     state.lastBranch = branch;
   }
 
+  const repos = workRepos(values);
   const ruleText = await readRules(values, ctx);
   const prompt = buildPrompt({
-    task: entry.text,
+    task: parts.summarized ? `${parts.short}\n\n${parts.full}` : entry.text,
     rules: ruleText,
     queueFile: values.QUEUE_FILE || 'README.md',
     branch,
-    gateCommand: values.GATE_COMMAND,
+    gateCommand: gateSummary(values),
+    repos,
     extra: note || (rework ? 'The user asked for a rework of this task.' : ''),
   });
 
@@ -129,7 +140,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
 
   const run = await (ctx.runCline ?? runCline)({
     args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt)),
-    cwd: values.AGENT_REPO,
+    cwd: workspaceCwd(values),
     command: values.CLINE_COMMAND || 'cline',
     timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
     onChild: (child) => {
@@ -138,7 +149,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
   });
   if (state) state.childKill = null;
 
-  const gate = await (ctx.runGate ?? runGateCommand)(values.GATE_COMMAND, values.AGENT_REPO);
+  const gate = await runGates(values, ctx);
   if (state) {
     state.openTasks = Math.max(0, (state.openTasks ?? 1) - 1);
     state.lastGate = gate.ok ? 'passed' : 'failed';
@@ -148,10 +159,14 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
   const gatePassed = gate.ok || !rules.requireGate;
   let commitNote = '';
   if (run.ok && gatePassed && ctx.git) {
-    const changed = ctx.git.changedFiles();
+    const groups = ctx.git.changesByRepo?.() ?? null;
+    const changed = groups ? groups.flatMap((group) => group.lines) : ctx.git.changedFiles();
+    const scanFiles = groups
+      ? groups.flatMap((group) => group.lines.map((line) => ({ path: join(group.cwd, changedPath(line)) })))
+      : changed.map((line) => ({ path: changedPath(line) }));
     let secretProblem = '';
     if (changed.length && values.BLOCK_SECRET_COMMITS !== 'false') {
-      const scan = await scanForSecrets(changed.map((line) => ({ path: changedPath(line) })));
+      const scan = await scanForSecrets(scanFiles);
       if (!scan.ok) secretProblem = `${scan.path} ${scan.reason}`;
     }
     if (secretProblem) {
@@ -176,7 +191,8 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
             ? `pushed \`${branch}\` and ${pr.reused ? 'reused' : 'opened'} the pull request ${pr.url || `#${pr.number}`}`
             : `pushed \`${branch}\`, but the pull request failed: ${pr.error}`;
         } else {
-          commitNote = `pushed \`${branch}\``;
+          const where = committed.repos?.length ? ` in ${committed.repos.join(', ')}` : '';
+          commitNote = `pushed \`${branch}\`${where}`;
         }
       } else {
         commitNote = `commit failed: ${committed.error}`;
@@ -190,7 +206,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     `${run.ok ? 'Finished' : 'Stopped'}: ${entry.text.split('\n')[0].slice(0, 90)}`,
     `branch: \`${branch}\``,
     `agent: exit ${run.exitCode ?? 'n/a'}${run.timedOut ? ' (timed out)' : ''}`,
-    `gate: ${gate.ok ? 'passed' : 'failed'} — ${values.GATE_COMMAND || '(none)'}`,
+    `gate: ${gate.ok ? 'passed' : 'failed'} — ${gate.detail || values.GATE_COMMAND || '(none)'}`,
   ];
   if (commitNote) lines.push(commitNote);
   lines.push('', 'Reply "ship it" to merge, or "rework <note>" to try again.');
@@ -233,6 +249,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     });
     if (!done.ok) reply += `\n\nCould not update the task: ${done.error}`;
   }
+  reply += `\n\n${await approvedListText(ctx)}`;
   return reply;
 }
 
@@ -241,12 +258,13 @@ export async function runOneOff({ ctx, text }) {
   const prompt = buildPrompt({
     task: text,
     rules: await readRules(values, ctx),
-    gateCommand: values.GATE_COMMAND,
+    gateCommand: gateSummary(values),
+    repos: workRepos(values),
     extra: 'This is a one-off instruction. Do not change the task queue, and do not commit unless asked.',
   });
   const run = await (ctx.runCline ?? runCline)({
     args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt)),
-    cwd: values.AGENT_REPO,
+    cwd: workspaceCwd(values),
     command: values.CLINE_COMMAND || 'cline',
     timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
   });
@@ -312,11 +330,42 @@ export function changedPath(line) {
 // Files the bridge itself writes (the queue note, its .gatelane folder) do not count
 // as "your uncommitted work".
 function dirtyPaths(ctx, values) {
-  const lines = ctx.git?.changedFiles?.() ?? [];
   const queueRel = (values.QUEUE_REPO || '').trim() ? '' : String(values.QUEUE_FILE || 'README.md');
+  if (ctx.git?.changesByRepo) {
+    const found = [];
+    for (const repo of ctx.git.changesByRepo()) {
+      for (const line of repo.lines) {
+        const path = changedPath(line);
+        if (!path || isBridgeOwned(path, repo.cwd === values.AGENT_REPO ? queueRel : '')) continue;
+        found.push(repo.name ? `${repo.name}/${path}` : path);
+      }
+    }
+    return found;
+  }
+  const lines = ctx.git?.changedFiles?.() ?? [];
   return lines
     .map((line) => changedPath(line))
     .filter((path) => path && !isBridgeOwned(path, queueRel));
+}
+
+async function runGates(values, ctx) {
+  const run = ctx.runGate ?? runGateCommand;
+  const repos = workRepos(values);
+  if (repos.length <= 1 || !ctx.git?.changesByRepo) {
+    const result = await run(values.GATE_COMMAND, repos[0] || values.AGENT_REPO);
+    return { ...result, detail: values.GATE_COMMAND || '(none)' };
+  }
+  const dirty = ctx.git.changesByRepo().filter((repo) => repo.lines.length);
+  if (!dirty.length) return { ok: true, output: 'no changes', detail: 'no repo changes' };
+  const parts = [];
+  let ok = true;
+  for (const repo of dirty) {
+    const command = gateFor(values, repo.cwd);
+    const result = await run(command, repo.cwd);
+    parts.push(`${repo.name}: ${result.ok ? 'passed' : 'failed'} (${command})`);
+    if (!result.ok) ok = false;
+  }
+  return { ok, output: parts.join('\n'), detail: parts.join('; ') };
 }
 
 function isBridgeOwned(path, queueRel) {

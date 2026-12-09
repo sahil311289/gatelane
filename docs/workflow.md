@@ -59,8 +59,7 @@ path was taken. `make doctor` checks `gh` is installed when this is on.
 `MAX_TASKS_PER_DAY` and `MAX_RUN_MINUTES_PER_DAY` count today's runs in
 `.gatelane/usage.json` in the queue repo, so a restart does not reset them. `start`
 refuses once either cap is reached, and `status` prints today's usage next to the
-cap. Zero means no cap, which is the default: caps are for an unattended
-`AUTO_UPDATE_MINUTES` loop, not for a person at a keyboard.
+cap. Zero means no cap, which is the default.
 
 ## The review gate
 
@@ -77,18 +76,16 @@ because two agents in one working tree overwrite each other's edits. If you rais
 it, each task gets its own branch and the bridge runs them in parallel, telling you
 `Ran in parallel (n still open)`.
 
-## Automatic updates
+## When work starts
 
-`AUTO_UPDATE_MINUTES=0` means tasks only run when you ask. Set it to `30` and the
-bridge starts the next approved task on its own every half hour when nothing is
-running — the "keep going while I am away" mode. `AUTO_START_NEXT=true` is the same
-idea without a clock: as soon as one finishes, the next begins.
+A task starts when you send `start` (or any other message the bot understands).
+The bridge is waiting on that chat the whole time, and the reply comes back in
+Telegram. It does not check in on a timer to start the next task.
 
-## The daily sort
+## Sorting
 
-See the README section. In short: once a day at `SORT_TIME`, the sorting model
-re-orders the approved list, the queue is stamped `<!-- gatelane:sorted … -->`, and
-it will not sort again until tomorrow. Missing or nonsense answers from the model
+Reply `sort now`. The sorting model re-orders the approved list and the queue is
+stamped `<!-- gatelane:sorted … -->`. Missing or nonsense answers from the model
 cannot lose a task: unknown indexes are ignored and unreferenced tasks keep their
 place at the end.
 

@@ -14,6 +14,7 @@ const QUEUE = [
   '',
   '1. **Add export.** csv please',
   '2. **Fix login.** the form',
+  '   check the empty email',
   '',
   '### In Progress',
   '',
@@ -64,6 +65,48 @@ test('help and rules explain the bot', async () => {
   assert.match(rules, /make wizard/);
 });
 
+test('adding a long task stores a one-line title from the model', async () => {
+  const calls = [];
+  const { say, queueText } = await harness({
+    llm: {
+      chat: async ({ messages, forSort }) => {
+        calls.push({ forSort, words: messages.at(-1).content.split(/\s+/).length });
+        return { ok: true, text: 'Add a greeting', model: 'test' };
+      },
+    },
+  });
+  const full = 'add a line to README.md saying hello and then explain the export flow in enough words that this is not a title';
+  assert.match(await say(`add+approve ${full}`), /Added and approved\.[^\n]*\nAdd a greeting/);
+  const saved = await queueText();
+  assert.match(saved, /Add a greeting/);
+  assert.match(saved, /gatelane:full/);
+  assert.match(saved, /explain the export flow/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].forSort, true);
+
+  const short = await say('approved short');
+  assert.match(short, /Add a greeting/);
+  assert.doesNotMatch(short, /explain the export flow/);
+  const long = await say('approved long');
+  assert.match(long, /explain the export flow/);
+  assert.doesNotMatch(long, /gatelane:full/);
+});
+
+test('approved short is one line, approved long is the full queue text', async () => {
+  const { say } = await harness();
+  const short = await say('approved short');
+  assert.match(short, /Approved \(2\)/);
+  assert.match(short, /1\. \*\*Add export\.\*\* csv please/);
+  assert.match(short, /2\. \*\*Fix login\.\*\* the form/);
+  assert.doesNotMatch(short, /check the empty email/);
+  assert.equal(await say('/approved_short'), short);
+  assert.equal(await say('approved'), short);
+
+  const long = await say('approved long');
+  assert.match(long, /2\. \*\*Fix login\.\*\* the form\n   check the empty email/);
+  assert.equal(await say('/approved_long'), long);
+});
+
 test('status reports the queue and the last gate', async () => {
   const { say } = await harness({ state: { lastGate: 'passed' } });
   const reply = await say('status');
@@ -99,6 +142,7 @@ test('starting a task moves it, runs the agent and the gate, and reports', async
   assert.match(reply, /branch: `agent\/add-export-csv-please`/);
   assert.match(reply, /agent says hi/);
   assert.match(reply, /gate: passed/);
+  assert.match(reply, /Approved \(1\)\n1\. \*\*Fix login\.\*\* the form/);
 
   const after = readQueue(await queueText());
   assert.equal(after.blocks.approved.entries.length, 1);
@@ -223,6 +267,7 @@ test('with GitHub as the source, start pulls the tracker and writes it back', as
     ['list', 'approved'],
     ['claim', 'gh#12'],
     ['complete', 'gh#12', 'npm test passed'],
+    ['list', 'approved'],
   ]);
   assert.equal(ctx.state.openTasks, 0, 'the run closed cleanly');
   assert.match(await queueText(), /1\. \*\*Add export\.\*\* csv please/, 'the local queue file is not rewritten');
@@ -298,6 +343,37 @@ test('a dirty work tree stops a start before the agent touches anything', async 
   const reply = await say('start next');
   assert.match(reply, /uncommitted changes \(src\/app\.js, notes\.txt\)/);
   assert.match(reply, /ALLOW_DIRTY_TREE=true/);
+});
+
+test('a task gates only the selected repos that changed', async () => {
+  const gates = [];
+  const git = {
+    changesByRepo: () => [
+      { cwd: '/repos/alpha', name: 'alpha', lines: [' M a.go'] },
+      { cwd: '/repos/beta', name: 'beta', lines: [] },
+    ],
+    changedFiles: () => ['alpha:  M a.go'],
+    ensureBranch: () => ({ ok: true }),
+    commit: () => ({ ok: true, repos: ['alpha'] }),
+    push: () => ({ ok: true }),
+  };
+  const { say } = await harness({
+    git,
+    values: {
+      ALLOW_DIRTY_TREE: 'true',
+      AGENT_REPOS: '/repos/alpha|/repos/beta',
+      AGENT_WORKSPACE: '/repos',
+      GATE_BY_REPO: JSON.stringify({ '/repos/alpha': 'go test ./...', '/repos/beta': 'npm test' }),
+    },
+    runGate: async (command, cwd) => {
+      gates.push([command, cwd]);
+      return { ok: true, output: 'ok' };
+    },
+  });
+  const reply = await say('start next');
+  assert.match(reply, /Finished/);
+  assert.deepEqual(gates, [['go test ./...', '/repos/alpha']]);
+  assert.match(reply, /pushed `agent\/add-export-csv-please` in alpha/);
 });
 
 test('a clean tree starts normally', async () => {

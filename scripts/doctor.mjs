@@ -5,20 +5,16 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 import { readEnvFile } from '../bridge/src/env.mjs';
 import { isGitRepo, queueSections, looksLikeQueue } from '../bridge/src/detect.mjs';
+import { workRepos } from '../bridge/src/repo.mjs';
 import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../bridge/src/probe.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const results = [];
-
-function record(ok, label, detail = '', fix = '') {
-  results.push({ ok, label, detail, fix });
-}
 
 function which(name) {
   const probe = process.platform === 'win32' ? 'where' : 'which';
@@ -27,7 +23,10 @@ function which(name) {
 }
 
 export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch } = {}) {
-  results.length = 0;
+  const results = [];
+  const record = (ok, label, detail = '', fix = '') => {
+    results.push({ ok, label, detail, fix });
+  };
 
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   record(nodeMajor >= 20, `node ${process.version}`, '', nodeMajor >= 20 ? '' : 'Install Node 20+ from nodejs.org');
@@ -59,9 +58,20 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
   const chatId = values.TELEGRAM_CHAT_ID ?? '';
   record(/^-?\d+$/.test(chatId), 'TELEGRAM_CHAT_ID is a number', chatId || 'empty', chatId ? '' : 'Run make wizard, step 3');
 
-  const repo = values.AGENT_REPO ?? '';
-  const repoOk = Boolean(repo) && isGitRepo(repo);
-  record(repoOk, 'AGENT_REPO is a git repo', repo || 'empty', repoOk ? '' : 'Run make wizard, step 4, and point it at the repo the agent should work in');
+  const repos = workRepos(values);
+  const repo = repos[0] || '';
+  let repoOk = false;
+  if (repos.length <= 1) {
+    repoOk = Boolean(repo) && isGitRepo(repo);
+    record(repoOk, 'AGENT_REPO is a git repo', repo || 'empty', repoOk ? '' : 'Run make wizard, step 4, and point it at the repo the agent should work in');
+  } else {
+    repoOk = true;
+    for (const path of repos) {
+      const ok = isGitRepo(path);
+      if (!ok) repoOk = false;
+      record(ok, `work repo ${basename(path)}`, path, ok ? '' : 'Each selected folder has to be a git checkout');
+    }
+  }
 
   const queueRepo = values.QUEUE_REPO ?? '';
   if (queueRepo) {
@@ -110,7 +120,15 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
       }
       const check = await checkOpenRouter(key, { fetchImpl });
       record(check.ok, `OpenRouter key ${check.ok ? 'accepted' : 'rejected'}`, check.ok ? check.label || '' : check.error, check.ok ? '' : 'Replace the key at openrouter.ai/keys');
-      record(Boolean(values.OPENROUTER_MODEL), 'OpenRouter model', values.OPENROUTER_MODEL || 'empty', values.OPENROUTER_MODEL ? '' : 'Set OPENROUTER_MODEL in .env');
+      // The wizard writes OPENROUTER_CODING_MODEL. OPENROUTER_MODEL is only read
+      // so an older .env still passes.
+      const codingModel = String(values.OPENROUTER_CODING_MODEL || values.OPENROUTER_MODEL || '').trim();
+      record(
+        Boolean(codingModel),
+        'OpenRouter coding model',
+        codingModel || 'empty',
+        codingModel ? '' : 'Set OPENROUTER_CODING_MODEL in .env (make wizard, the models step)',
+      );
     }
     if (provider === 'local') {
       const base = values.LOCAL_LLM_BASE_URL ?? '';

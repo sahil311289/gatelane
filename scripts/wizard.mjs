@@ -6,10 +6,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
+import { startBridge } from '../bridge/src/daemon.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
 import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import {
@@ -20,8 +21,16 @@ import {
   queueSections,
   QUEUE_TEMPLATE,
 } from '../bridge/src/detect.mjs';
-import { ensureRepo, parseRepoInput, recommendedQueuePath } from '../bridge/src/repo.mjs';
-import { parseSortTime } from '../bridge/src/sort.mjs';
+import {
+  ensureRepo,
+  githubRemote,
+  inspectWorkPath,
+  joinRepoList,
+  parseGateMap,
+  parseRepoInput,
+  recommendedQueuePath,
+  workRepos as savedWorkRepos,
+} from '../bridge/src/repo.mjs';
 import { readRules as readWorkflowRules } from '../bridge/src/rules.mjs';
 import {
   checkGithubRepo,
@@ -158,14 +167,15 @@ export async function runWizard({
   values.TELEGRAM_CHAT_ID = chatId;
 
   // 4. repo ----------------------------------------------------------------
-  prompter.step(4, STEPS, 'The repo the agent works in');
-  prompter.info('A local folder. Gatelane never clones the work repo, so there is no git auth to get wrong.');
-  let workRepo = '';
+  prompter.step(4, STEPS, 'The repos the agent works in');
+  prompter.info('A checkout, or a folder of GitHub repos. Absolute or relative. Gatelane does not clone them.');
+  let chosen = [];
+  let workspace = '';
   let cloneParent = '';
-  while (!workRepo) {
+  while (!chosen.length) {
     const typed = await prompter.ask('Path to the work repo', {
-      defaultValue: values.AGENT_REPO || '',
-      help: 'Absolute or ~/... If it lives on GitHub, clone it yourself first and point Gatelane at the folder.',
+      defaultValue: values.AGENT_WORKSPACE || values.AGENT_REPO || '',
+      help: 'A checkout (absolute or relative), or a folder. A folder lists the GitHub repos inside it so you can pick one or more.',
       validate: (v) =>
         parseRepoInput(v, cwd).kind === 'github'
           ? 'Use a local path: git clone it yourself, then give me the folder'
@@ -177,25 +187,77 @@ export async function runWizard({
       prompter.fail('The work repo must already be on this machine. Clone it yourself, then enter its path.');
       continue;
     }
-    const resolved = ensureRepo(typed, { cwd, runCommand });
-    if (!resolved.ok) {
-      prompter.fail(resolved.error);
+    const inspected = inspectWorkPath(typed, cwd);
+    if (!inspected.ok) {
+      prompter.fail(inspected.error);
       const retry = await prompter.yesNo('Try another path?', { defaultValue: true });
       if (!retry) return { written: false, reason: 'no-repo' };
       continue;
     }
-    workRepo = resolved.path;
+    if (inspected.kind === 'directory') {
+      const previous = savedWorkRepos(values).filter((path) => inspected.repos.some((repo) => repo.path === path));
+      const selected = await prompter.chooseMany(
+        'GitHub repos in this folder',
+        inspected.repos.map((repo) => ({ value: repo.path, label: repo.label, hint: repo.slug })),
+        { defaultValues: previous },
+      );
+      if (!selected.length) {
+        prompter.fail('Pick at least one repo.');
+        continue;
+      }
+      chosen = selected;
+      workspace = inspected.path;
+    } else {
+      chosen = [inspected.path];
+      workspace = '';
+    }
   }
+  const workRepo = chosen[0];
   values.AGENT_REPO = workRepo;
-  const languages = detectLanguages(workRepo);
-  prompter.ok(`${workRepo}${languages.length ? ` (${languages.join(', ')})` : ''}`);
+  if (chosen.length > 1) {
+    values.AGENT_REPOS = joinRepoList(chosen);
+    values.AGENT_WORKSPACE = workspace;
+  } else {
+    delete values.AGENT_REPOS;
+    delete values.AGENT_WORKSPACE;
+  }
+  const languages = [...new Set(chosen.flatMap((repo) => detectLanguages(repo)))];
+  if (chosen.length === 1) {
+    const slug = githubRemote(workRepo)?.slug;
+    prompter.ok(`${workRepo}${slug ? ` — ${slug}` : ''}${languages.length ? ` (${languages.join(', ')})` : ''}`);
+  } else {
+    prompter.ok(chosen.map((repo) => basename(repo)).join(', '));
+    if (languages.length) prompter.info(languages.join(', '));
+  }
 
-  const suggestedGate = detectGateCommand(workRepo) || values.GATE_COMMAND || 'npm test';
-  prompter.info('This command must pass before anything is committed.');
-  values.GATE_COMMAND = await prompter.ask('Gate command', {
-    defaultValue: suggestedGate,
-    validate: (v) => (v.trim() ? null : 'A gate command is required; use "true" to skip gates'),
-  });
+  if (chosen.length > 1) {
+    const saved = parseGateMap(values.GATE_BY_REPO);
+    const gates = {};
+    prompter.info('Each repo has its own gate. A red gate blocks the commit.');
+    for (const repo of chosen) {
+      gates[repo] = saved[repo] || detectGateCommand(repo) || 'true';
+      prompter.info(`${basename(repo)}: ${gates[repo]}`);
+    }
+    const keep = await prompter.yesNo('Use these gate commands?', { defaultValue: true });
+    if (!keep) {
+      for (const repo of chosen) {
+        gates[repo] = await prompter.ask(`Gate for ${basename(repo)}`, {
+          defaultValue: gates[repo],
+          validate: (v) => (v.trim() ? null : 'A gate command is required; use "true" to skip gates'),
+        });
+      }
+    }
+    values.GATE_BY_REPO = JSON.stringify(gates);
+    values.GATE_COMMAND = gates[workRepo];
+  } else {
+    delete values.GATE_BY_REPO;
+    const suggestedGate = detectGateCommand(workRepo) || values.GATE_COMMAND || 'npm test';
+    prompter.info('This command must pass before anything is committed.');
+    values.GATE_COMMAND = await prompter.ask('Gate command', {
+      defaultValue: suggestedGate,
+      validate: (v) => (v.trim() ? null : 'A gate command is required; use "true" to skip gates'),
+    });
+  }
 
   // 5. queue ---------------------------------------------------------------
   prompter.step(5, STEPS, 'Where the task queue lives');
@@ -212,7 +274,7 @@ export async function runWizard({
 
   let queueRoot = workRepo;
   if (queueHow === 'separate') {
-    const recommended = recommendedQueuePath(workRepo);
+    const recommended = recommendedQueuePath(workspace || workRepo);
     prompter.info(`Recommended: ${recommended} - next to your work repo, one cd .. away.`);
     let queueDir = '';
     while (!queueDir) {
@@ -456,7 +518,7 @@ export async function runWizard({
     };
 
     values.OPENROUTER_CODING_MODEL = await pick('Model that writes the code', values.OPENROUTER_CODING_MODEL || values.OPENROUTER_MODEL);
-    values.OPENROUTER_SORT_MODEL = await pick('Model that sorts the tasks once a day', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL);
+    values.OPENROUTER_SORT_MODEL = await pick('Model that sorts the tasks when you say sort now', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL);
   }
 
   if (mode === 'local' || mode === 'both') {
@@ -512,11 +574,8 @@ export async function runWizard({
       defaultValue: currentRules.autoStartNext,
     }),
   );
-  values.AUTO_UPDATE_MINUTES = await prompter.ask('Automatic updates: minutes between self-started tasks', {
-    defaultValue: String(currentRules.autoUpdateMinutes),
-    help: '0 means only when you ask. 30 means the next task may start on its own every half hour.',
-    validate: (v) => (/^\d+$/.test(v) ? null : 'Whole minutes; 0 turns it off'),
-  });
+  values.AUTO_UPDATE_MINUTES = '0';
+  prompter.info('Tasks run when you message the bot. Nothing starts itself on a timer.');
   values.MERGE_REQUIRES_APPROVAL = String(
     await prompter.yesNo('Require "ship it" before a finished branch is merged?', {
       defaultValue: currentRules.mergeRequiresApproval,
@@ -559,14 +618,7 @@ export async function runWizard({
     defaultValue: values.TASK_TIMEOUT_MINUTES || '45',
     validate: (v) => (/^\d+$/.test(v) && Number(v) > 0 ? null : 'Whole minutes'),
   });
-  values.SORT_TIME = await prompter.ask('Time each day to sort the queue (HH:MM)', {
-    defaultValue: values.SORT_TIME || '06:00',
-    help: 'Sorting runs once a day; nothing is re-ordered until the next day.',
-    validate: (v) => {
-      const parsed = parseSortTime(v);
-      return parsed.ok ? null : parsed.error;
-    },
-  });
+  prompter.info('Reply "sort now" in the chat when you want the queue reordered.');
   values.NOTIFY_GATES = String(
     await prompter.yesNo('Post the gate output in the chat?', {
       defaultValue: (values.NOTIFY_GATES ?? 'true') !== 'false',
@@ -625,8 +677,23 @@ async function main() {
     }
     const start = await prompter.yesNo('Start Gatelane now?', { defaultValue: true });
     if (start) {
-      prompter.line(dim('  Starting the bridge. Ctrl-C stops it.'));
-      spawnSync(process.execPath, [join(ROOT, 'bridge/src/bridge.mjs')], { stdio: 'inherit' });
+      const started = startBridge();
+      if (!started.ok) {
+        prompter.fail(started.error);
+        process.exitCode = 1;
+        return;
+      }
+      const pid = started.pid ? ` (pid ${started.pid})` : '';
+      prompter.ok(
+        started.already ? `Already running in the background${pid}.` : `Running in the background${pid}.`,
+      );
+      prompter.info(
+        started.persistent
+          ? 'It starts again at login, and reconnects if the network drops.'
+          : `It reconnects if the network drops. It will not come back after a restart${started.warning ? `: ${started.warning}` : '.'}`,
+      );
+      prompter.info(`Log: ${started.logPath}`);
+      prompter.info(`Stop it with: ${started.stop}`);
       return;
     }
     prompter.line(`\n  ${green('Ready.')} Run ${bold('make dev')} when you want it up.`);

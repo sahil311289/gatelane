@@ -61,6 +61,27 @@ export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API
   return {
     chatId: chat,
 
+    // A private chat looks up commands in this order: this chat, all private
+    // chats, then the default list. Registering only the default leaves a chat
+    // that already has an older list stuck on that older list.
+    async setCommands(commands) {
+      const scopes = [{ type: 'default' }, { type: 'all_private_chats' }];
+      if (chat) scopes.push({ type: 'chat', chat_id: chat });
+      let last = { ok: true };
+      for (const scope of scopes) {
+        last = await call('setMyCommands', { commands, scope });
+        if (!last.ok) return last;
+      }
+      if (chat) {
+        const button = await call('setChatMenuButton', {
+          chat_id: chat,
+          menu_button: { type: 'commands' },
+        });
+        if (!button.ok) return button;
+      }
+      return last;
+    },
+
     async send(text) {
       const chunks = chunkText(text);
       if (!chunks.length) return { ok: true };
@@ -96,6 +117,12 @@ export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API
     // timeout expires, so this costs one request per new message, not a spin.
     async updates({ offset = 0, timeoutSeconds = 50, signal } = {}) {
       if (!cleanToken) return { ok: false, error: 'no token', updates: [], offset };
+      // A dead connection after a network drop must not sit forever. Telegram's
+      // own timeout plus a little slack, then the poll loop tries again.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), (Number(timeoutSeconds) + 15) * 1000);
+      const onAbort = () => controller.abort();
+      signal?.addEventListener?.('abort', onAbort);
       try {
         const response = await fetchImpl(`${apiBase}/bot${cleanToken}/getUpdates`, {
           method: 'POST',
@@ -105,7 +132,7 @@ export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API
             timeout: timeoutSeconds,
             allowed_updates: ['message', 'edited_message'],
           }),
-          signal,
+          signal: controller.signal,
         });
         const text = await response.text();
         const parsed = text ? safeJson(text) : null;
@@ -118,7 +145,11 @@ export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API
         }
         return { ok: true, updates: parsed.result ?? [], offset: next };
       } catch (error) {
-        return { ok: false, error: error?.message ?? String(error), updates: [], offset };
+        const dropped = error?.name === 'AbortError' ? 'timed out waiting for Telegram' : error?.message ?? String(error);
+        return { ok: false, error: dropped, updates: [], offset };
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
       }
     },
   };

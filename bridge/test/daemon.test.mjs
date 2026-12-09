@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { SERVICE_LABEL, startBridge } from '../src/daemon.mjs';
+
+test('the bridge is detached and the shell is not held', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
+  let unrefed = false;
+  const calls = [];
+  const started = startBridge({
+    root,
+    platform: 'none',
+    alive: () => false,
+    spawnImpl: (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      return { pid: 4321, unref() { unrefed = true; } };
+    },
+  });
+
+  assert.equal(started.ok, true);
+  assert.equal(started.already, false);
+  assert.equal(started.pid, 4321);
+  assert.equal(unrefed, true);
+  assert.equal(calls[0].opts.detached, true);
+  assert.equal(calls[0].opts.stdio[0], 'ignore');
+  assert.equal(typeof calls[0].opts.stdio[1], 'number');
+  assert.equal(calls[0].opts.stdio[1], calls[0].opts.stdio[2]);
+  assert.equal(calls[0].args[0], join(root, 'bridge', 'src', 'bridge.mjs'));
+  assert.equal(await readFile(join(root, 'logs', 'bridge.pid'), 'utf8'), '4321\n');
+});
+
+test('a live pid is left alone', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
+  let spawns = 0;
+  const spawnImpl = () => {
+    spawns += 1;
+    return { pid: 99, unref() {} };
+  };
+  const first = startBridge({ root, platform: 'none', alive: () => false, spawnImpl });
+  const second = startBridge({ root, platform: 'none', alive: (pid) => pid === first.pid, spawnImpl });
+  assert.equal(second.already, true);
+  assert.equal(second.pid, 99);
+  assert.equal(spawns, 1);
+});
+
+test('macOS installs a launch agent that starts at login and stays up', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const calls = [];
+  let loaded = false;
+  const runCommand = (cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    if (args[0] === 'list') {
+      if (!loaded) return { status: 1, stdout: '', stderr: 'not found' };
+      return { status: 0, stdout: `555\t0\t${SERVICE_LABEL}\n`, stderr: '' };
+    }
+    if (args[0] === 'bootstrap') loaded = true;
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const started = startBridge({
+    root,
+    home,
+    uid: 501,
+    platform: 'darwin',
+    execPath: '/usr/bin/node',
+    alive: (pid) => pid === 555,
+    runCommand,
+    spawnImpl: () => {
+      throw new Error('must use launchd, not a loose process');
+    },
+  });
+  assert.equal(started.ok, true);
+  assert.equal(started.persistent, true);
+  assert.equal(started.pid, 555);
+  assert.match(started.stop, /launchctl bootout gui\/501\/dev\.gatelane\.bridge/);
+  assert.ok(calls.some((line) => line.startsWith('launchctl bootstrap')));
+  assert.ok(calls.some((line) => line.includes('launchctl enable')));
+  const plist = await readFile(join(home, 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`), 'utf8');
+  assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
+  assert.match(plist, /<key>KeepAlive<\/key><true\/>/);
+  assert.match(plist, /bridge\/src\/bridge\.mjs/);
+
+  const again = startBridge({
+    root,
+    home,
+    uid: 501,
+    platform: 'darwin',
+    alive: (pid) => pid === 555,
+    runCommand,
+    spawnImpl: () => {
+      throw new Error('must not start a second process');
+    },
+  });
+  assert.equal(again.already, true);
+  assert.equal(calls.filter((line) => line.startsWith('launchctl bootstrap')).length, 1);
+});
+
+test('Linux installs a user service and leaves a running one alone', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const calls = [];
+  let active = false;
+  const runCommand = (cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    if (args.includes('is-active')) {
+      return { status: active ? 0 : 3, stdout: active ? 'active\n' : 'inactive\n', stderr: '' };
+    }
+    if (args.includes('enable')) {
+      active = true;
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    if (args.includes('MainPID')) return { status: 0, stdout: '777\n', stderr: '' };
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const started = startBridge({
+    root,
+    home,
+    platform: 'linux',
+    execPath: '/usr/bin/node',
+    alive: (pid) => pid === 777,
+    runCommand,
+    spawnImpl: () => {
+      throw new Error('must use systemd');
+    },
+  });
+  assert.equal(started.persistent, true);
+  assert.equal(started.pid, 777);
+  assert.equal(started.stop, 'systemctl --user disable --now gatelane.service');
+  const unit = await readFile(join(home, '.config', 'systemd', 'user', 'gatelane.service'), 'utf8');
+  assert.match(unit, /Restart=always/);
+  assert.match(unit, /WantedBy=default.target/);
+
+  const again = startBridge({
+    root,
+    home,
+    platform: 'linux',
+    alive: (pid) => pid === 777,
+    runCommand,
+    spawnImpl: () => {
+      throw new Error('must not start a second process');
+    },
+  });
+  assert.equal(again.already, true);
+  assert.equal(calls.filter((line) => line.includes('enable --now')).length, 1);
+});

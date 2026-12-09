@@ -3,10 +3,16 @@
 
 import { spawn } from 'node:child_process';
 
-export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '' }) {
+export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [] }) {
+  const many = Array.isArray(repos) && repos.length > 1;
   const parts = [
-    'You are working in this repository. Follow the project rules exactly.',
+    many
+      ? 'You are working across the repositories listed below. Stay inside those folders.'
+      : 'You are working in this repository. Follow the project rules exactly.',
   ];
+  if (many) {
+    parts.push('', '# Repositories', ...repos.map((repo) => `- \`${repo}\``));
+  }
   if (rules.trim()) parts.push('', '# Rules', rules.trim());
   if (queueFile) {
     parts.push(
@@ -17,7 +23,11 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
   }
   if (branch) parts.push('', `Work on the branch \`${branch}\`. Never commit to the base branch.`);
   if (gateCommand) {
-    parts.push('', `Before you finish, run \`${gateCommand}\` and make it pass. A red gate means the task is not done.`);
+    if (String(gateCommand).includes('\n')) {
+      parts.push('', 'Before you finish, run the gate in each repository you change and make it pass. A red gate means the task is not done.', gateCommand);
+    } else {
+      parts.push('', `Before you finish, run \`${gateCommand}\` and make it pass. A red gate means the task is not done.`);
+    }
   }
   if (extra.trim()) parts.push('', '# Note from the user', extra.trim());
   parts.push('', '# The task', task.trim());

@@ -157,3 +157,55 @@ export function queueCounts(text) {
 function runningEntries(entries) {
   return entries.filter((e) => e.text.trim() && e.text.trim() !== 'Nothing in progress.');
 }
+
+// A task can carry a one-line title and, under this marker, the full description.
+// The short list reads the title. The long list and the agent read the rest.
+export const FULL_MARK = '<!-- gatelane:full -->';
+
+export function cleanShort(value) {
+  const line = String(value ?? '')
+    .split('\n')
+    .map((part) => part.trim())
+    .find((part) => part && part !== FULL_MARK) ?? '';
+  return line
+    .replace(/^[-*]\s+/, '')
+    .replace(/^\d+[.)]\s+/, '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
+    .replace(/["'`]+$/g, '')
+    .trim();
+}
+
+export function taskParts(text) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  const lines = raw.split('\n');
+  const mark = lines.findIndex((line) => line.trim() === FULL_MARK);
+  if (mark === -1) {
+    return { short: cleanShort(lines[0] ?? ''), full: raw, summarized: false };
+  }
+  const short = cleanShort(lines.slice(0, mark).join(' '));
+  const full = lines.slice(mark + 1).join('\n').trim();
+  return { short: short || cleanShort(full), full: full || short, summarized: true };
+}
+
+export function storeTask(short, full) {
+  const one = cleanShort(short);
+  const body = String(full ?? '').trim();
+  if (!one) return body;
+  if (!body || one === body) return one || body;
+  return `${one}\n${FULL_MARK}\n${body}`;
+}
+
+// One line that is already a title does not need a model. A paragraph does.
+export function needsSummary(text) {
+  const parts = taskParts(text);
+  if (parts.summarized) return false;
+  const words = parts.full.split(/\s+/).filter(Boolean);
+  return words.length > 12 || parts.full.includes('\n');
+}
+
+export function writeApproved(text, entries) {
+  return replaceBlock(text, 'approved', entries);
+}

@@ -82,7 +82,7 @@ With `TASK_SOURCE=github` or `jira`, every queue command has a tracker form:
 | `approve 1,4` | backlog = open issues **without** the approved label; approving adds `gatelane:approved` | backlog = `JIRA_JQL_BACKLOG` (default: status "Backlog"); approving transitions to `JIRA_STATUS_APPROVED` |
 | `add <text>` | creates an issue, labelled approved when you say `add+approve` | creates an issue in `JIRA_PROJECT_KEY`, transitioned when you say `add+approve` |
 | `status` | `tasks from: github`, how many are approved, the first three titles | same, for Jira |
-| `sort now` / daily sort | ranks the approved list and records today's order in `.gatelane/order.json`; `start next` follows it | same |
+| `sort now` | ranks the approved list and records today's order in `.gatelane/order.json`; `start next` follows it | same |
 
 **Why a recorded order instead of reordering the board.** GitHub has no issue order
 to write to, and Jira's priority field is too coarse to rank twenty tasks. So the

@@ -5,12 +5,14 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 
+import { workspaceCwd } from './repo.mjs';
+
 export const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
 
 export function evidenceDirFor(values) {
   const raw = String(values?.EVIDENCE_DIR ?? '').trim();
   if (!raw) return '';
-  return resolve(values.AGENT_REPO || process.cwd(), raw);
+  return resolve(workspaceCwd(values) || process.cwd(), raw);
 }
 
 export async function collectEvidence(dir, { sinceMs = 0, limit = 6 } = {}) {

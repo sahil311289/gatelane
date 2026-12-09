@@ -8,9 +8,12 @@ export const ENV_KEYS = [
   'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_CHAT_ID',
   'AGENT_REPO',
+  'AGENT_REPOS',
+  'AGENT_WORKSPACE',
   'QUEUE_REPO',
   'QUEUE_FILE',
   'GATE_COMMAND',
+  'GATE_BY_REPO',
   'BRANCH_PREFIX',
   'GIT_REMOTE',
   'GIT_BASE_BRANCH',
@@ -125,7 +128,7 @@ const RAW_RULES = [
 
 function groupOf(key) {
   if (key.startsWith('TELEGRAM_')) return 'Telegram';
-  if (['AGENT_REPO', 'QUEUE_REPO', 'QUEUE_FILE', 'GATE_COMMAND', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
+  if (['AGENT_REPO', 'AGENT_REPOS', 'AGENT_WORKSPACE', 'QUEUE_REPO', 'QUEUE_FILE', 'GATE_COMMAND', 'GATE_BY_REPO', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
     return 'The repo the agent works in';
   }
   if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER') return 'Models';
@@ -149,6 +152,15 @@ export async function writeEnvFile(path, values, order) {
   await chmod(path, 0o600);
 }
 
+function repoSummary(values) {
+  const listed = String(values.AGENT_REPOS ?? '')
+    .split('|')
+    .map((path) => path.trim())
+    .filter(Boolean);
+  if (listed.length > 1) return listed.map((path) => path.split('/').filter(Boolean).pop()).join(', ');
+  return values.AGENT_REPO || '(not set)';
+}
+
 export function envSummary(values) {
   const mask = (v) => {
     const s = String(v ?? '');
@@ -159,17 +171,17 @@ export function envSummary(values) {
   return [
     ['Bot token', mask(values.TELEGRAM_BOT_TOKEN)],
     ['Chat id', values.TELEGRAM_CHAT_ID || '(not set)'],
-    ['Repo', values.AGENT_REPO || '(not set)'],
+    ['Repo', repoSummary(values)],
     ['Queue repo', values.QUEUE_REPO || '(same as the work repo)'],
     ['Queue file', values.QUEUE_FILE || 'README.md'],
     ['Gate command', values.GATE_COMMAND || '(not set)'],
     ['Model order', values.MODEL_ORDER || 'openrouter'],
     ['Coding model', values.OPENROUTER_CODING_MODEL || '(not set)'],
     ['Sorting model', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL || '(not set)'],
-    ['Sort time', values.SORT_TIME || '06:00'],
+    ['Sort', 'when you send sort now'],
     ['Tasks from', values.TASK_SOURCE || 'file'],
     ['Tasks at a time', values.MAX_CONCURRENT_TASKS || '1'],
-    ['Auto updates', Number(values.AUTO_UPDATE_MINUTES || 0) > 0 ? `every ${values.AUTO_UPDATE_MINUTES} min` : 'off'],
+    ['Auto updates', 'off'],
     ['Merging', values.PR_MODE === 'true' ? 'pull request' : 'local merge'],
     ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
     ['Local model', values.LOCAL_LLM_MODEL || '(not set)'],

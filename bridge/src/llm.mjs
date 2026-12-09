@@ -1,4 +1,4 @@
-// One chat call, used for the daily sort and for short summaries. OpenRouter and
+// One chat call, used when you sort the queue and for short summaries. OpenRouter and
 // any OpenAI-compatible local server speak the same shape.
 
 import { errorText, requestJson } from './http.mjs';

@@ -2,7 +2,7 @@
 // the bridge both take a repo the same way, so there is one parser.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 import { isGitRepo, isDirectory } from './detect.mjs';
@@ -109,4 +109,144 @@ export function ensureRepo(
     return { ...cloned, kind: 'github', parsed };
   }
   return { ok: false, error: 'Enter a path, or owner/repo on GitHub', kind: '', parsed };
+}
+
+// origin URL from a checkout, including a linked worktree whose .git is a file.
+export function readOriginUrl(dir) {
+  const gitPath = join(dir, '.git');
+  if (!existsSync(gitPath)) return '';
+  let configPath = join(gitPath, 'config');
+  try {
+    if (statSync(gitPath).isFile()) {
+      const pointer = readFileSync(gitPath, 'utf8');
+      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
+      if (!match) return '';
+      configPath = join(resolve(dir, match[1].trim()), 'config');
+    }
+  } catch {
+    return '';
+  }
+  if (!existsSync(configPath)) return '';
+  return originUrlFromConfig(readFileSync(configPath, 'utf8'));
+}
+
+export function originUrlFromConfig(text) {
+  const remotes = [];
+  for (const block of String(text ?? '').split(/\n(?=\[)/)) {
+    const header = /^\[remote "([^"]+)"\]/.exec(block);
+    if (!header) continue;
+    const url = /^\s*url\s*=\s*(\S+)/m.exec(block);
+    if (url) remotes.push({ name: header[1], url: url[1] });
+  }
+  return (remotes.find((remote) => remote.name === 'origin') ?? remotes[0])?.url ?? '';
+}
+
+export function parseGithubRemote(url) {
+  const match = GITHUB_URL.exec(String(url ?? '').trim());
+  if (!match) return null;
+  return { owner: match[1], name: match[2], slug: `${match[1]}/${match[2]}` };
+}
+
+export function githubRemote(dir) {
+  return parseGithubRemote(readOriginUrl(dir));
+}
+
+// Immediate children that are checkouts of a GitHub repo. The folder itself is
+// not included; a path that is already a repo is handled on its own.
+export function listGithubRepos(dir) {
+  if (!isDirectory(dir)) return [];
+  let entries = [];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const path = join(dir, entry.name);
+    if (!isGitRepo(path)) continue;
+    const remote = githubRemote(path);
+    if (!remote) continue;
+    found.push({ ...remote, path });
+  }
+  found.sort((a, b) => a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug));
+  const counts = new Map();
+  for (const repo of found) counts.set(repo.name, (counts.get(repo.name) ?? 0) + 1);
+  return found.map((repo) => ({
+    ...repo,
+    label: counts.get(repo.name) > 1 ? repo.slug : repo.name,
+  }));
+}
+
+// A typed path is either one checkout (absolute or relative) or a directory of
+// GitHub checkouts the user can pick from.
+export function inspectWorkPath(raw, cwd = process.cwd()) {
+  const parsed = parseRepoInput(raw, cwd);
+  if (!parsed.kind) return { ok: false, error: 'Enter a path to a repo, or a folder of GitHub repos' };
+  if (parsed.kind === 'github') {
+    return { ok: false, kind: 'github', error: 'The work repo must already be on this machine. Clone it yourself, then enter its path.' };
+  }
+  if (isGitRepo(parsed.path)) {
+    const remote = githubRemote(parsed.path);
+    return {
+      ok: true,
+      kind: 'repo',
+      path: parsed.path,
+      remote,
+      repos: [{ name: remote?.name || basename(parsed.path), label: remote?.name || basename(parsed.path), path: parsed.path, slug: remote?.slug || '' }],
+    };
+  }
+  if (!isDirectory(parsed.path)) return { ok: false, error: `${parsed.path} does not exist` };
+  const repos = listGithubRepos(parsed.path);
+  if (!repos.length) {
+    return { ok: false, error: `${parsed.path} is not a git repo and has no GitHub repos inside it` };
+  }
+  return { ok: true, kind: 'directory', path: parsed.path, repos };
+}
+
+export function joinRepoList(paths) {
+  return (paths ?? []).map((path) => String(path).trim()).filter(Boolean).join('|');
+}
+
+export function workRepos(values) {
+  const listed = String(values?.AGENT_REPOS ?? '')
+    .split('|')
+    .map((path) => path.trim())
+    .filter(Boolean);
+  if (listed.length) return listed;
+  const one = String(values?.AGENT_REPO ?? '').trim();
+  return one ? [one] : [];
+}
+
+// Cline's working directory: the repo itself, or the folder that holds every
+// selected checkout so one run can edit all of them.
+export function workspaceCwd(values) {
+  const repos = workRepos(values);
+  const workspace = String(values?.AGENT_WORKSPACE ?? '').trim();
+  if (repos.length > 1 && workspace) return workspace;
+  return repos[0] || String(values?.AGENT_REPO ?? '').trim();
+}
+
+export function parseGateMap(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+export function gateFor(values, repo) {
+  const mapped = parseGateMap(values?.GATE_BY_REPO)[repo];
+  return String(mapped || values?.GATE_COMMAND || '').trim();
+}
+
+export function gateSummary(values) {
+  const repos = workRepos(values);
+  if (repos.length <= 1) return String(values?.GATE_COMMAND ?? '').trim();
+  return repos.map((repo) => `${basename(repo)}: ${gateFor(values, repo) || 'true'}`).join('\n');
 }

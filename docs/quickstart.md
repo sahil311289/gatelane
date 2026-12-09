@@ -36,7 +36,7 @@ Ten questions, each checked before it is saved:
 | 6 | where tasks come from | file, GitHub issues, or Jira; credentials checked live |
 | 7 | the models | DeepSeek by default, for coding and for sorting |
 | 8 | the rules | concurrency, auto-start, auto-update cadence, merge gate, commits |
-| 9 | behaviour | timeout, daily sort time, notifications, log level |
+| 9 | behaviour | timeout, notifications, log level |
 | 10 | summary | type `write`; then it runs `doctor` and offers to start |
 
 It writes `.env` (mode `0600`), creates `QUEUE.md` in your queue repo if there is
@@ -47,7 +47,9 @@ no queue yet, and never overwrites a file it did not make.
 In Telegram, message your bot:
 
 ```
-help            → the command list
+help            → the command list (or tap / in the chat)
+approved short  → one line per approved task
+approved long   → the full task text
 add try this    → appends to the backlog
 approve 1       → approves it
 start next      → the agent runs it on a new branch
@@ -60,8 +62,7 @@ the gate, the commit and the merge.
 
 ## 4. Keep it running
 
-`make dev` is fine for the first day. Then install it as a service:
-`docs/ops.md`. Restarting is always safe.
+Saying yes at the end of `make wizard` installs the bridge as a user service and returns the shell. It starts again at login, and if the network drops it waits and reconnects on its own. `make dev` stays in the foreground, which is useful the first day. The service files are in `docs/ops.md`. Restarting is always safe.
 
 ## 5. Rather not run it yourself
 

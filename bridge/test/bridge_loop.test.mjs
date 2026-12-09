@@ -50,7 +50,7 @@ test('a task start does not block the poll: stop is reachable while it runs', as
   };
 
   const handled = await bridge.poll({ timeoutSeconds: 0 });
-  assert.equal(handled, 2, 'both messages were handled in one poll');
+  assert.equal(handled.handled, 2, 'both messages were handled in one poll');
   assert.ok(telegram.sent.some((m) => /On it: start next/.test(m)));
   assert.ok(telegram.sent.some((m) => /On it: stop/.test(m)));
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -67,7 +67,7 @@ test('a message from another chat is ignored', async () => {
     source: null,
     log: () => {},
   });
-  assert.equal(await bridge.poll({ timeoutSeconds: 0 }), 0);
+  assert.equal((await bridge.poll({ timeoutSeconds: 0 })).handled, 0);
   assert.deepEqual(telegram.sent, []);
 });
 
@@ -106,7 +106,7 @@ test('a poll saves the offset, and a resend of the same message is skipped', asy
     state: { seen: saved.seen },
   });
   const before = again.ctx.telegram.sent.length;
-  assert.equal(await again.poll({ timeoutSeconds: 0 }), 0, 'nothing handled the second time');
+  assert.equal((await again.poll({ timeoutSeconds: 0 })).handled, 0, 'nothing handled the second time');
   assert.equal(again.ctx.telegram.sent.length, before, 'and nothing said');
 });
 
@@ -134,6 +134,45 @@ test('a long run sends a heartbeat while it works', async () => {
   assert.ok(sent.includes('Finished: slow task'), 'the result still arrives');
 });
 
+
+test('a dropped network is retried until Telegram answers again', async () => {
+  const { retryDelayMs } = await import('../src/bridge.mjs');
+  assert.equal(retryDelayMs(1), 1000);
+  assert.equal(retryDelayMs(3), 4000);
+  assert.equal(retryDelayMs(20), 60_000);
+
+  let polls = 0;
+  const logs = [];
+  const waits = [];
+  const telegram = {
+    sent: [],
+    async send(text) {
+      this.sent.push(text);
+      return { ok: true };
+    },
+    async updates() {
+      polls += 1;
+      if (polls < 3) return { ok: false, error: 'network down', updates: [], offset: 0 };
+      return { ok: true, updates: [], offset: 0 };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: '/tmp/none', QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: (line) => logs.push(line),
+  });
+  await bridge.run({
+    sleep: async (ms) => {
+      waits.push(ms);
+    },
+    shouldStop: () => polls >= 3 && waits.length >= 2,
+  });
+  assert.deepEqual(waits, [1000, 2000]);
+  assert.ok(logs.some((line) => /telegram reconnected/.test(line)));
+});
 
 test('a shutdown tells the chat and clears the running marker', async () => {
   const { installShutdown } = await import('../src/bridge.mjs');

@@ -107,6 +107,30 @@ export function makePrompter({ input = process.stdin, output = process.stdout } 
       }
     },
 
+    // Numbered list, more than one answer. "all" selects every option.
+    async chooseMany(label, options, { defaultValues = [] } = {}) {
+      write(`  ${bold(label)}`);
+      const selected = new Set(defaultValues);
+      const allDefault = options.length > 0 && options.every((option) => selected.has(option.value));
+      const fallbackNumbers = options
+        .map((option, index) => (selected.has(option.value) ? String(index + 1) : ''))
+        .filter(Boolean)
+        .join(',');
+      const enterMeans = allDefault || !fallbackNumbers ? 'all' : fallbackNumbers;
+      options.forEach((option, index) => {
+        const marker = selected.has(option.value) ? green('*') : ' ';
+        const hint = option.hint ? dim(` — ${option.hint}`) : '';
+        write(`   ${marker} ${index + 1}. ${option.label}${hint}`);
+      });
+      write(`      ${dim('Numbers separated by commas, or all.')}`);
+      for (;;) {
+        const answer = (await rl.question(`  Choose [${enterMeans}]: `)).trim();
+        const picked = parseSelection(answer === '' ? enterMeans : answer, options);
+        if (picked?.length) return picked;
+        prompter.fail(`Enter numbers from 1 to ${options.length}, separated by commas, or all.`);
+      }
+    },
+
     async yesNo(label, { defaultValue = true } = {}) {
       const hint = defaultValue ? 'Y/n' : 'y/N';
       for (;;) {
@@ -125,6 +149,18 @@ export function makePrompter({ input = process.stdin, output = process.stdout } 
   };
 
   return prompter;
+}
+
+function parseSelection(answer, options) {
+  const text = String(answer ?? '').trim();
+  if (!text || text.toLowerCase() === 'all' || text === '*') return options.map((option) => option.value);
+  const picked = [];
+  for (const token of text.split(/[\s,]+/).filter(Boolean)) {
+    const index = Number(token);
+    if (!Number.isInteger(index) || index < 1 || index > options.length) return null;
+    picked.push(options[index - 1].value);
+  }
+  return [...new Set(picked)];
 }
 
 // readline/promises has no hidden input, so the echo is muted around the read

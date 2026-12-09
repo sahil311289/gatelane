@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The process: load .env, build the pieces, long-poll Telegram, hand each message
-// to handleCommand, and run the daily sort when it is due. Cron, systemd or
-// launchd just run this file and restart it if it dies.
+// The process: load .env, build the pieces, and wait on Telegram. A message in
+// the chat is handled as soon as it arrives, and the reply is sent back to that
+// chat. Nothing runs on a clock.
 
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -10,14 +10,13 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
-import { createGit } from './git.mjs';
-import { handleCommand, readQueueFile, sortQueue } from './handlers.mjs';
+import { createWorkspaceGit } from './workspace.mjs';
+import { handleCommand } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
 import { runGateCommand } from './runs.mjs';
 import { createSource } from './sources/index.mjs';
 import { createTelegram, readMessage } from './telegram.mjs';
-import { dueForAutoUpdate, readRules } from './rules.mjs';
-import { parseCommand } from './commands.mjs';
+import { BOT_COMMANDS, parseCommand } from './commands.mjs';
 import { alreadyHandled, readState, remember, saveState } from './state.mjs';
 import { CHAT_ID_RE } from './validate.mjs';
 
@@ -64,13 +63,13 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     handle,
     state,
 
-    // One poll. Returns how many messages were handled, so the loop and the
-    // tests can both watch progress.
+    // One poll. `handled` is how many messages were acted on. `ok: false` means
+    // Telegram could not be reached; the run loop waits and tries again.
     async poll({ timeoutSeconds = 50, signal } = {}) {
       const fetched = await telegram.updates({ offset: state.offset ?? 0, timeoutSeconds, signal });
       if (!fetched.ok) {
         log(`telegram: ${fetched.error}`);
-        return 0;
+        return { ok: false, handled: 0, error: fetched.error || 'telegram unreachable' };
       }
       state.offset = fetched.offset;
       let handled = 0;
@@ -112,62 +111,60 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           continue;
         }
         await telegram.send(`On it: ${message.text.slice(0, 60)}`).catch(() => {});
-        const reply = await this.handle(message.text);
-        if (reply) await telegram.send(reply);
+        try {
+          const reply = await this.handle(message.text);
+          if (reply) await telegram.send(reply);
+        } catch (error) {
+          log(`command failed: ${error?.message ?? error}`);
+          await telegram.send(`That failed: ${error?.message ?? error}`).catch(() => {});
+        }
         handled += 1;
       }
       await saveState(values, { offset: state.offset ?? 0, seen: state.seen ?? [] }).catch((error) =>
         log(`could not save state: ${error?.message ?? error}`),
       );
-      return handled;
+      return { ok: true, handled };
     },
 
-    // The automatic update: start the next approved task when the interval has
-    // passed and the concurrency rule allows it. Off when AUTO_UPDATE_MINUTES=0.
-    async autoUpdateIfDue() {
-      const rules = readRules(values);
-      const due = dueForAutoUpdate({
-        lastRunAt: state.lastRunAt ?? 0,
-        everyMinutes: rules.autoUpdateMinutes,
-      });
-      if (!due.due) return { done: false, reply: due.reason };
-      if (state.running) return { done: false, reply: 'a task is already running' };
-      const reply = await handle('start next');
-      state.lastAutoReply = reply;
-      return { done: true, reply };
-    },
-
-    // The daily sort, run on a timer rather than on a message.
-    async sortIfDue() {
-      const queue = await readQueueFile(values);
-      if (!queue.ok) return { done: false, reply: queue.error };
-      const reply = await sortQueue({ ctx, force: false });
-      return { done: !reply.startsWith('Not sorting'), reply };
-    },
-
-    async run({ pollSeconds = 50, sortEveryMs = 5 * 60 * 1000 } = {}) {
+    // Wait on the chat. Telegram holds each request open until you send a
+    // message, then the reply goes back to the same chat. A dropped network
+    // waits and listens again; there is no timer that wakes up to do work.
+    async run({ pollSeconds = 50, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), shouldStop = () => false } = {}) {
       const saved = await readState(values);
       state.offset = saved.offset || state.offset || 0;
       state.seen = saved.seen ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
-      const timer = setInterval(() => {
-        this.autoUpdateIfDue()
-          .then((result) => {
-            if (result.done) return telegram.send(`Auto: ${result.reply}`);
-            return null;
-          })
-          .catch((error) => log(`auto: ${error?.message ?? error}`));
-        this.sortIfDue()
-          .then((result) => {
-            if (result.done) return telegram.send(result.reply);
-            return null;
-          })
-          .catch((error) => log(`sort: ${error?.message ?? error}`));
-      }, sortEveryMs);
-      timer.unref?.();
+      await this.publishCommands();
+      let failures = 0;
       for (;;) {
-        await this.poll({ timeoutSeconds: pollSeconds });
+        if (shouldStop()) return;
+        try {
+          const result = await this.poll({ timeoutSeconds: pollSeconds });
+          if (!result.ok) {
+            failures += 1;
+            const wait = retryDelayMs(failures);
+            log(`telegram unreachable (${result.error}); retrying in ${Math.round(wait / 1000)}s`);
+            await sleep(wait);
+            continue;
+          }
+          if (failures > 0) {
+            log('telegram reconnected');
+            failures = 0;
+            await this.publishCommands();
+          }
+        } catch (error) {
+          failures += 1;
+          const wait = retryDelayMs(failures);
+          log(`poll failed (${error?.message ?? error}); retrying in ${Math.round(wait / 1000)}s`);
+          await sleep(wait);
+        }
       }
+    },
+
+    async publishCommands() {
+      if (!telegram.setCommands) return;
+      const registered = await telegram.setCommands(BOT_COMMANDS);
+      if (!registered?.ok) log(`command menu: ${registered?.error ?? 'not published'}`);
     },
   };
 }
@@ -233,14 +230,22 @@ export async function main() {
       localBaseUrl: values.LOCAL_LLM_BASE_URL || '',
       localModel: values.LOCAL_LLM_MODEL || '',
     }),
-    git: createGit({ cwd: values.AGENT_REPO }),
+    git: createWorkspaceGit({ values }),
     source: built.source,
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
   });
 
-  installShutdown({ bridge, telegram: bridge.ctx.telegram, log: (line) => console.log(`${new Date().toISOString()} ${line}`) });
-  await bridge.ctx.telegram.send('Gatelane online. Reply "help" for the commands.');
+  const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
+  installShutdown({ bridge, telegram: bridge.ctx.telegram, log });
+  const hello = await bridge.ctx.telegram.send('Gatelane online. Tap / or send help to see the commands.');
+  if (!hello?.ok) log(`could not reach Telegram yet (${hello?.error ?? 'unknown'}); retrying`);
   await bridge.run();
+}
+
+// Back off after a dropped network, then try Telegram again. Caps at a minute.
+export function retryDelayMs(failures) {
+  const n = Math.max(1, Number(failures) || 1);
+  return Math.min(60_000, 1000 * 2 ** Math.min(n - 1, 6));
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));

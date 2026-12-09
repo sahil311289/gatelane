@@ -4,7 +4,7 @@ Read this before you point Gatelane at a repo you care about.
 
 ## The short version
 
-- Cline runs **as you**, with your shell's permissions, in **one repo**.
+- Cline runs **as you**, with your shell's permissions, in the repos you selected.
 - The bot answers **one chat id** and ignores every other message.
 - The token in `.env` is as sensitive as your SSH key. It is written `0600`.
 - Nothing here is a sandbox. If you need one, run the whole thing in a container or
@@ -18,7 +18,7 @@ also why the repo matters.
 
 Mitigations that actually help:
 
-1. **Point it at one repo.** `AGENT_REPO` is a single path; do not point it at `~`.
+1. **Point it at the repos you mean.** A checkout, or a folder of checkouts you then pick from. Do not point it at `~`.
 2. **Never `main`.** The pipeline creates `agent/<slug>` and commits there; the
    merge is a separate command you type.
 3. **Give it a gate.** `GATE_COMMAND` is the only automated judgement of the work.

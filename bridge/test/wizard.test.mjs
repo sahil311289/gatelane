@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import { runWizard, DEFAULT_MODEL } from '../../scripts/wizard.mjs';
 import { readEnvFile, writeEnvFile } from '../src/env.mjs';
@@ -39,6 +39,18 @@ function scripted(answers) {
       const value = answerFor(label);
       if (value === undefined) throw new Error(`unexpected secret prompt: ${label}`);
       return value;
+    },
+    async chooseMany(label, options, { defaultValues = [] } = {}) {
+      asked.push(`choose:${label}`);
+      const value = answerFor(label);
+      if (value === undefined) return defaultValues.length ? defaultValues : options.map((option) => option.value);
+      if (value === 'all' || value === '*') return options.map((option) => option.value);
+      const wanted = Array.isArray(value) ? value : String(value).split(',').map((part) => part.trim());
+      const picked = options
+        .filter((option) => wanted.includes(option.value) || wanted.includes(option.label))
+        .map((option) => option.value);
+      assert.ok(picked.length > 0, `${label} selection matched nothing`);
+      return picked;
     },
     async choice(label, options, { defaultValue } = {}) {
       const value = answerFor(label);
@@ -323,3 +335,73 @@ test('a GitHub slug is refused for the work repo, and a local path is taken', as
     'the GitHub answer was refused with a reason',
   );
 });
+
+test('a relative path to a checkout is saved as that checkout', async () => {
+  const repo = await gitRepo({ 'go.mod': 'module demo' });
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', `./${basename(repo)}`],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    cwd: dirname(repo),
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.AGENT_REPO, repo);
+  assert.equal(values.AGENT_REPOS, undefined);
+});
+
+test('a folder of GitHub repos can be picked by name, and every pick is saved', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-org-'));
+  const alpha = await githubCheckout(parent, 'alpha', 'acme/alpha');
+  const beta = await githubCheckout(parent, 'beta', 'acme/beta');
+  await githubCheckout(parent, 'not-github', 'gitlab.com/acme/other', 'https://gitlab.com/acme/other.git');
+  await mkdir(join(parent, 'notes'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', parent],
+    ['GitHub repos in this folder', [alpha, beta]],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+
+  assert.equal(result.written, true, prompter.asked.join('\n'));
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.AGENT_WORKSPACE, parent);
+  assert.equal(values.AGENT_REPO, alpha);
+  assert.equal(values.AGENT_REPOS, `${alpha}|${beta}`);
+  const gates = JSON.parse(values.GATE_BY_REPO);
+  assert.equal(gates[alpha], 'true');
+  assert.equal(gates[beta], 'true');
+  assert.ok(!values.AGENT_REPOS.includes('not-github'));
+});
+
+async function githubCheckout(parent, folder, slug, url = `https://github.com/${slug}.git`) {
+  const path = join(parent, folder);
+  await mkdir(join(path, '.git'), { recursive: true });
+  await writeFile(join(path, '.git', 'config'), `[remote "origin"]\n\turl = ${url}\n`);
+  return path;
+}

@@ -9,7 +9,7 @@ Four moving parts, one queue, one process.
  └────────────┘                │  commands.mjs  → what you said
                                │  queue.mjs     → the task list
                                │  runs.mjs      → the pipeline
-                               │  sort.mjs      → the daily order
+                               │  sort.mjs      → order when you ask
                                │  rules.mjs     → how it behaves
                                └───────┬───────────────┬──────┘
                                        │               │

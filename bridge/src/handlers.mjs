@@ -6,13 +6,121 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { HELP, parseCommand } from './commands.mjs';
-import { addBacklog, approveBacklog, queueCounts } from './queue.mjs';
+import { addBacklog, approveBacklog, cleanShort, needsSummary, queueCounts, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
 import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
 import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
 import { describeUsage, todayUsage } from './usage.mjs';
 import { runOneOff, runShip, runStart } from './runs.mjs';
+
+export async function summarizeTask(llm, full) {
+  const text = String(full ?? '').trim();
+  if (!text) return { ok: false, error: 'empty task' };
+  if (!llm?.chat) return { ok: false, error: 'no model' };
+  const answer = await llm.chat({
+    forSort: true,
+    maxTokens: 80,
+    temperature: 0,
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You write a one-line task title. Reply with a single line of at most 12 words. No quotes, no markdown, no explanation.',
+      },
+      { role: 'user', content: text },
+    ],
+  });
+  if (!answer.ok) return answer;
+  const short = cleanShort(answer.text);
+  if (!short) return { ok: false, error: 'empty summary' };
+  return { ok: true, short, model: answer.model };
+}
+
+async function storedTask(llm, full) {
+  const summary = await summarizeTask(llm, full);
+  if (!summary.ok) return { text: String(full ?? '').trim(), short: '' };
+  return { text: storeTask(summary.short, full), short: summary.short };
+}
+
+// Tasks already in the queue with no saved title get one the next time the
+// short list is shown, and the queue file keeps it.
+async function rememberShorts(ctx, queueText) {
+  const parsed = readQueue(queueText);
+  if (!parsed.ok || !ctx.llm?.chat) return { text: queueText, changed: false };
+  let changed = false;
+  const entries = [];
+  for (const entry of parsed.blocks.approved.entries) {
+    if (!needsSummary(entry.text)) {
+      entries.push(entry);
+      continue;
+    }
+    const parts = taskParts(entry.text);
+    const summary = await summarizeTask(ctx.llm, parts.full);
+    if (!summary.ok) {
+      entries.push(entry);
+      continue;
+    }
+    const stored = storeTask(summary.short, parts.full);
+    if (stored !== entry.text) changed = true;
+    entries.push({ ...entry, text: stored });
+  }
+  if (!changed) return { text: queueText, changed: false };
+  const written = writeApproved(queueText, entries);
+  if (!written.ok) return { text: queueText, changed: false };
+  return { text: written.text, changed: true };
+}
+
+export async function approvedListText(ctx, { long = false } = {}) {
+  if (sourceKind(ctx) !== 'file' && ctx.source?.list) {
+    const listed = await ctx.source.list({ status: 'approved' });
+    if (!listed.ok) return `Could not read the approved list: ${listed.error}`;
+    const ordered = applyOrder(listed.tasks ?? [], await readOrder(ctx.values, ctx));
+    return formatApproved(
+      ordered.map((task) => {
+        const title = task.title || task.id;
+        const body = String(task.body ?? '').trim();
+        return long && body ? `${title}\n${body}` : title;
+      }),
+      { long },
+    );
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  let text = queue.text;
+  if (!long) {
+    const remembered = await rememberShorts(ctx, text);
+    if (remembered.changed) {
+      await writeQueueFile(ctx.values, remembered.text, ctx);
+      text = remembered.text;
+    }
+  }
+  const parsed = readQueue(text);
+  if (!parsed.ok) return `queue is missing: ${parsed.missing.join(', ')}`;
+  return formatApproved(
+    parsed.blocks.approved.entries.map((entry) => entry.text),
+    { long },
+  );
+}
+
+function clipWords(text, max = 12) {
+  const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length <= max) return words.join(' ');
+  return `${words.slice(0, max).join(' ')}…`;
+}
+
+function formatApproved(texts, { long = false } = {}) {
+  if (!texts.length) return 'Approved list is empty.';
+  const lines = [`Approved (${texts.length})`];
+  texts.forEach((text, i) => {
+    const parts = taskParts(text);
+    const body = long ? parts.full : clipWords(parts.short);
+    const [first, ...rest] = String(body).split('\n');
+    lines.push(`${i + 1}. ${first}`);
+    for (const line of rest) if (line.trim()) lines.push(`   ${line.trim()}`);
+  });
+  return lines.join('\n');
+}
 
 export function queuePaths(values) {
   const root = values.QUEUE_REPO && values.QUEUE_REPO.trim() ? values.QUEUE_REPO : values.AGENT_REPO;
@@ -43,6 +151,8 @@ export async function handleCommand({ text, ctx }) {
       return { reply: '' };
     case 'help':
       return { reply: HELP };
+    case 'approved':
+      return { reply: await approvedListText(ctx, { long: command.detail === 'long' }) };
     case 'status':
       return { reply: await statusReply({ ctx }) };
     case 'rules':
@@ -187,7 +297,8 @@ async function addReply({ ctx, command }) {
   }
   const queue = await readQueueFile(ctx.values, ctx);
   if (!queue.ok) return { reply: queue.error };
-  const added = addBacklog(queue.text, command.task);
+  const stored = await storedTask(ctx.llm, command.task);
+  const added = addBacklog(queue.text, stored.text);
   if (!added.ok) return { reply: added.error };
   let next = added.text;
   if (command.approve) {
@@ -196,10 +307,11 @@ async function addReply({ ctx, command }) {
     if (approved.ok) next = approved.text;
   }
   await writeQueueFile(ctx.values, next, ctx);
+  const title = stored.short ? `\n${stored.short}` : '';
   return {
     reply: command.approve
-      ? 'Added and approved. Reply "start next" to run it.'
-      : 'Added to the backlog. Reply "approve N" when you want it run.',
+      ? `Added and approved. Reply "start next" to run it.${title}`
+      : `Added to the backlog. Reply "approve N" when you want it run.${title}`,
   };
 }
 
@@ -209,8 +321,8 @@ function stopReply({ ctx }) {
   return { reply: 'Stopped.' };
 }
 
-// The daily sort and `sort now`: read the approved list, ask the sorting model
-// for an order, write it back with a stamp so it will not run again today.
+// `sort now`: read the approved list, ask the sorting model for an order, and
+// write it back.
 export async function sortQueue({ ctx, force = false }) {
   const { values, llm } = ctx;
   if (sourceKind(ctx) !== 'file') return sortTracker({ ctx, force });

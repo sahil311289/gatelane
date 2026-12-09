@@ -1,43 +1,21 @@
 # Ops: keep it running
 
-One process. Supervise it with whatever your machine already has.
+One process. `make wizard` installs it as a user service (a LaunchAgent on macOS, a systemd user unit on Linux) so a reboot starts it again at login, and so a crash starts it again. The process itself waits out a network drop and resumes the Telegram poll when the network is back; it does not need to be restarted for that.
 
 ```sh
+make wizard     # the last question installs the service and starts it
 make dev        # foreground, Ctrl-C stops it (good for the first day)
 ```
 
 ## systemd (Linux)
 
-`/etc/systemd/system/gatelane.service`:
-
-```ini
-[Unit]
-Description=Gatelane: Telegram to Cline bridge
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=youruser
-WorkingDirectory=/home/youruser/gatelane
-ExecStart=/usr/bin/node /home/youruser/gatelane/bridge/src/bridge.mjs
-Restart=always
-RestartSec=10
-# the agent needs your git and cline on PATH
-Environment=PATH=/usr/local/bin:/usr/bin:/bin:/home/youruser/.local/bin
-StandardOutput=append:/home/youruser/gatelane/logs/bridge.log
-StandardError=append:/home/youruser/gatelane/logs/bridge.log
-
-[Install]
-WantedBy=multi-user.target
-```
+`make wizard` writes `~/.config/systemd/user/gatelane.service` and enables it for your user. It starts at login. A system unit under `/etc/systemd/system` is only needed if the bridge must run before anyone logs in.
 
 ```sh
-mkdir -p ~/gatelane/logs
-sudo systemctl daemon-reload
-sudo systemctl enable --now gatelane
-sudo systemctl status gatelane
+systemctl --user status gatelane.service
 tail -f ~/gatelane/logs/bridge.log
+# stop it (a plain kill comes back, because Restart=always is on)
+systemctl --user disable --now gatelane.service
 ```
 
 ## launchd (macOS)
@@ -66,10 +44,14 @@ tail -f ~/gatelane/logs/bridge.log
 </plist>
 ```
 
+`make wizard` writes this file and loads it. Do not also `launchctl load` it: that is the old command and it fights `bootstrap`.
+
 ```sh
-launchctl load ~/Library/LaunchAgents/dev.gatelane.bridge.plist
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gatelane.bridge.plist
 launchctl list | grep gatelane
 tail -f ~/gatelane/logs/bridge.log
+# stop it (a plain kill comes back, because KeepAlive is on)
+launchctl bootout gui/$UID/dev.gatelane.bridge
 ```
 
 ## cron (anywhere)
@@ -87,14 +69,18 @@ On macOS use `npx -y flock` or the `lockf` equivalent.
 ## Restart and update
 
 ```sh
-# after pulling a new copy
-git pull && make test && make restart      # or: sudo systemctl restart gatelane
+# after pulling a new copy, on macOS
+launchctl bootout gui/$UID/dev.gatelane.bridge
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gatelane.bridge.plist
+# on Linux
+systemctl --user restart gatelane.service
 ```
 
 The process holds nothing important in memory beyond the Telegram offset, so a
-restart is safe at any moment. A task that was mid-run when you restarted is still
-in In Progress in the queue: reply `rework <note>` to run it again, or write the
-Done record yourself.
+restart is safe at any moment. A network drop does not restart it: the poll waits
+and tries Telegram again, backing off up to a minute. A task that was mid-run when
+you restarted is still in In Progress in the queue: reply `rework <note>` to run
+it again, or write the Done record yourself.
 
 ## What survives a restart
 

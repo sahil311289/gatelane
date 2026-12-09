@@ -149,27 +149,25 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 |---|---|---|
 | `MAX_CONCURRENT_TASKS` | `1` | how many tasks may be open at once; above 1 they run in parallel on their own branches |
 | `AUTO_START_NEXT` | `false` | start the next approved task when one finishes |
-| `AUTO_UPDATE_MINUTES` | `0` | automatic updates: minutes between self-started tasks; `0` means only when you ask |
+| `AUTO_UPDATE_MINUTES` | `0` | kept at 0: a task starts when you message the bot, not on a timer |
 | `MERGE_REQUIRES_APPROVAL` | `true` | a finished branch waits for "ship it" |
 | `AUTO_SHIP` | `false` | the opposite of the row above; both are shown so nothing is implicit |
 | `REQUIRE_GATE` | `true` | a task is not done unless its gate passes |
 | `CONVENTIONAL_COMMITS` | `true` | commit messages get a `feat:`/`fix:` prefix |
 | `BRANCH_PREFIX` | `agent/` | every task branch |
-| `SORT_TIME` | `06:00` | when the daily sort runs |
+| `SORT_TIME` | | unused: reply `sort now` when you want the queue reordered |
 | `TASK_TIMEOUT_MINUTES` | `45` | how long one task may run before it is killed |
 | `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR |
 | `MAX_TASKS_PER_DAY` | `0` | daily cap on tasks; `0` means no cap |
 | `MAX_RUN_MINUTES_PER_DAY` | `0` | daily cap on agent minutes, which is what a run costs in wall time |
 
-## The queue is sorted once a day
+## The queue is sorted when you ask
 
-Ordering the backlog is a judgement call, so Gatelane does it once a day, at
-`SORT_TIME` (default `06:00`), with the sorting model: it reads the approved
-tasks, re-orders them by value, risk and what blocks what, rewrites the list and
-stamps `<!-- gatelane:sorted ... -->` into the queue. Before the next day it will
-not sort again, so the order you are working through stays still. `sort now` in
-the chat runs it on demand. A model answer that is partial or nonsense can only
-re-order: nothing is ever dropped.
+Reply `sort now`. The sorting model reads the approved tasks, re-orders them by
+value, risk and what blocks what, rewrites the list and stamps
+`<!-- gatelane:sorted ... -->` into the queue. A model answer that is partial or
+nonsense can only re-order: nothing is ever dropped. The bridge does not wake up
+to sort, or to start a task, on its own.
 
 ## Integrations: Jira, GitHub, or the file
 
@@ -184,7 +182,7 @@ to read and update tasks where your team already works:
 
 With a tracker as the source every command maps onto it: `start` claims and
 completes the issue, `approve` adds the agreed label (or transitions the ticket),
-`add` creates one, and the daily sort records today's order in `.gatelane/order.json`
+`add` creates one, and `sort now` records today's order in `.gatelane/order.json`
 so `start next` runs the right task first without rewriting your board. Setup,
 permissions and the failure rules: `docs/integrations.md`.
 
@@ -203,7 +201,7 @@ For every task the bridge:
 1. Reads the queue file (in `QUEUE_REPO`, or `AGENT_REPO` when that is empty)
    and takes the first approved item.
 2. Checks out `agent/<slug>` from `main` (it never commits to `main`).
-3. Runs `cline` in `AGENT_REPO` with `.clinerules` plus the task.
+3. Runs `cline` in the selected repo, or in the folder that holds every selected repo, with `.clinerules` plus the task.
 4. Runs `GATE_COMMAND` for that repo.
 5. Commits and pushes only when the gates are green.
 6. Posts the result, the gate output, and any screenshots it produced.
@@ -212,9 +210,13 @@ Then it stops and waits for you.
 
 ## Commands the bot understands
 
+The bridge registers this list with Telegram, so the `/` menu in the chat shows it.
+
 | Message | Effect |
 |---|---|
 | `start N` / `start next` | open approved item N (or the head) and run it |
+| `approved short` | the one-line title of each approved task. A title is written when the task is added, and again on this command if an older task does not have one yet. The same list is sent when a task finishes |
+| `approved long` | the full task text stored under that title |
 | `approve 1,4` | move backlog items into `Approved for Execution`, in that order |
 | `add <text>` | append to `Backlog` (`add+approve <text>` also approves it) |
 | `ship it` | merge the finished branch into `main`, mark the task `Done` |
@@ -223,7 +225,7 @@ Then it stops and waits for you.
 | `stop` | kill the running Cline process |
 | `files` | list the files the last task changed |
 | `diff` | send the last task's diff as a file |
-| `sort now` | re-sort the approved queue without waiting for the daily run |
+| `sort now` | re-sort the approved queue |
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
 
@@ -242,6 +244,16 @@ The smoke run is the one to watch: it starts with an empty queue, runs a task,
 runs the gate, commits, pushes, ships, merges, and checks the queue says Done.
 
 ## Run it forever
+
+Saying yes at the end of `make wizard` installs the bridge as a user service. On macOS that is a LaunchAgent, so a reboot starts it again at login. A plain `kill` comes back, because the service is set to stay up.
+
+```sh
+# restart it (picks up code changes)
+launchctl kickstart -k gui/$UID/dev.gatelane.bridge
+
+# stop it and leave it stopped
+launchctl bootout gui/$UID/dev.gatelane.bridge
+```
 
 - systemd: `docs/ops.md#systemd`
 - launchd on macOS: `docs/ops.md#launchd`

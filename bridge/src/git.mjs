@@ -40,6 +40,14 @@ export function createGit({ runCommand = spawnSync, cwd } = {}) {
 
     diff: () => run(['diff', 'HEAD']).stdout,
 
+    // Commits on the task branch that are not in the base branch. 0 means the
+    // branch was created and never used.
+    commitsAhead({ branch, base = 'main' } = {}) {
+      const result = run(['rev-list', '--count', `${base}..${branch}`]);
+      if (!result.ok) return { ok: false, count: 0, error: result.stderr };
+      return { ok: true, count: Number(result.stdout) || 0 };
+    },
+
     commit(message) {
       const add = run(['add', '-A']);
       if (!add.ok) return { ok: false, error: add.stderr };

@@ -1,6 +1,5 @@
-// The daily sort. Ordering the backlog is a judgement call, so it runs once a
-// day with the sorting model, writes the new order into the queue, and leaves it
-// alone until tomorrow. A manual "sort now" overrides the schedule.
+// Ordering the backlog is a judgement call. `sort now` asks the sorting model,
+// writes the new order into the queue, and stamps the day it ran.
 
 const SORT_MARKER = /<!--\s*gatelane:sorted\s+([0-9T:.Z-]+)\s*-->/;
 

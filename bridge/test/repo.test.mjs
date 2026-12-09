@@ -9,9 +9,14 @@ import {
   cloneUrlFor,
   defaultCloneDir,
   ensureRepo,
+  gateFor,
+  inspectWorkPath,
+  listGithubRepos,
   parseRepoInput,
   recommendedQueuePath,
   repoName,
+  workRepos,
+  workspaceCwd,
 } from '../src/repo.mjs';
 
 test('a local path in any shape stays local', () => {
@@ -130,6 +135,56 @@ test('a missing local folder is only created when asked', async () => {
   assert.deepEqual(inited, [`git init -q -b main @ ${target}`]);
   assert.equal((await stat(target)).isDirectory(), true);
 });
+
+test('a folder lists GitHub checkouts by name and ignores everything else', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'gatelane-org-'));
+  const alpha = githubCheckout(parent, 'alpha', 'acme/alpha');
+  const beta = githubCheckout(parent, 'beta', 'acme/beta');
+  githubCheckout(parent, 'mirror', 'elsewhere/beta', 'https://gitlab.com/elsewhere/beta.git');
+  mkdirSync(join(parent, 'notes'));
+
+  const repos = listGithubRepos(parent);
+  assert.deepEqual(repos.map((repo) => repo.label), ['alpha', 'beta']);
+  assert.deepEqual(repos.map((repo) => repo.path), [alpha, beta]);
+
+  const direct = inspectWorkPath(alpha);
+  assert.equal(direct.kind, 'repo');
+  assert.equal(direct.path, alpha);
+  assert.equal(direct.remote.slug, 'acme/alpha');
+
+  const relative = inspectWorkPath('./alpha', parent);
+  assert.equal(relative.kind, 'repo');
+  assert.equal(relative.path, alpha);
+
+  const folder = inspectWorkPath(parent);
+  assert.equal(folder.kind, 'directory');
+  assert.equal(folder.repos.length, 2);
+
+  const empty = await mkdtemp(join(tmpdir(), 'gatelane-empty-'));
+  assert.match(inspectWorkPath(empty).error, /not a git repo/);
+});
+
+test('several saved repos share the folder as the working directory', () => {
+  const values = {
+    AGENT_REPO: '/work/alpha',
+    AGENT_REPOS: '/work/alpha|/work/beta',
+    AGENT_WORKSPACE: '/work',
+    GATE_COMMAND: 'npm test',
+    GATE_BY_REPO: JSON.stringify({ '/work/alpha': 'go test ./...', '/work/beta': 'npm test' }),
+  };
+  assert.deepEqual(workRepos(values), ['/work/alpha', '/work/beta']);
+  assert.equal(workspaceCwd(values), '/work');
+  assert.equal(gateFor(values, '/work/alpha'), 'go test ./...');
+  assert.equal(workRepos({ AGENT_REPO: '/work/alpha' }).join(), '/work/alpha');
+  assert.equal(workspaceCwd({ AGENT_REPO: '/work/alpha' }), '/work/alpha');
+});
+
+function githubCheckout(parent, folder, slug, url = `https://github.com/${slug}.git`) {
+  const path = join(parent, folder);
+  mkdirSync(join(path, '.git'), { recursive: true });
+  writeFileSync(join(path, '.git', 'config'), `[remote "origin"]\n\turl = ${url}\n`);
+  return path;
+}
 
 test('a failed git init is reported', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'gatelane-bad-queue-'));

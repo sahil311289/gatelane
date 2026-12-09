@@ -64,8 +64,7 @@ So say the narrowest gate in the task when you can: "gate: `go test ./pkg/server
    the reports better".
 4. **One task per branch.** Rework from a clean branch is cheaper than one giant
    task that has to re-read everything.
-5. **`AUTO_UPDATE_MINUTES=0`.** Automatic starts are great, but they spend without
-   you watching.
+5. **Tasks start when you message.** A run never spends while you are away.
 
 ## What it never does
 

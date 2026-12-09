@@ -7,9 +7,13 @@ import {
   approvedAt,
   beginTask,
   finishTask,
+  FULL_MARK,
+  needsSummary,
   nextApproved,
   queueCounts,
   readQueue,
+  storeTask,
+  taskParts,
 } from '../src/queue.mjs';
 
 const QUEUE = [
@@ -72,6 +76,21 @@ test('finishing a task records it in Done and clears In Progress', () => {
   assert.match(finished.text, /Nothing in progress\./);
   assert.match(after.blocks.done.entries[0].text, /merged as `abc123`/);
   assert.ok(after.blocks.done.entries.some((e) => /old thing/.test(e.text)), 'older Done entries stay');
+});
+
+test('a stored title stays one line and the full text stays under it', () => {
+  const full = 'add a line to README.md saying hello and then explain the export flow in enough words that this is not a title';
+  const stored = storeTask('Add a greeting', full);
+  assert.match(stored, new RegExp(`^Add a greeting\\n${FULL_MARK}\\n`));
+  const parts = taskParts(stored);
+  assert.equal(parts.summarized, true);
+  assert.equal(parts.short, 'Add a greeting');
+  assert.equal(parts.full, full);
+  const parsed = readQueue(addBacklog(QUEUE, stored).text);
+  assert.equal(parsed.blocks.backlog.entries.at(-1).text, stored);
+  assert.equal(needsSummary(stored), false);
+  assert.equal(needsSummary('**Add export.** csv please'), false);
+  assert.equal(needsSummary(full), true);
 });
 
 test('adding to the backlog appends without disturbing the order', () => {

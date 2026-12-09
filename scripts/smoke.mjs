@@ -4,7 +4,7 @@
 // `cline` that edits a file. It proves queue -> agent -> gate -> commit -> push ->
 // reply -> ship -> merge, the same code paths a real run takes.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,6 +31,11 @@ Nothing in progress.
 
 function git(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' });
+}
+
+function fileAt(cwd, spec) {
+  const result = spawnSync('git', ['show', spec], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return result.status === 0 ? result.stdout : '';
 }
 
 // A fake Telegram: getMe, getUpdates (scripted messages) and sendMessage.
@@ -72,7 +77,7 @@ function fakeTelegram(messages) {
   return { server, sent };
 }
 
-async function main() {
+async function runSingle() {
   const root = await mkdtemp(join(tmpdir(), 'gatelane-smoke-'));
   const repo = join(root, 'repo');
   const remote = join(root, 'remote.git');
@@ -153,12 +158,7 @@ async function main() {
   const queueAfter = await readFile(join(repo, 'QUEUE.md'), 'utf8');
   const log = git(repo, ['log', '--oneline', '--all']);
   const branches = git(repo, ['branch', '-a']);
-  let agentOnMain = '';
-  try {
-    agentOnMain = git(repo, ['show', 'main:hello.txt']);
-  } catch {
-    agentOnMain = '';
-  }
+  const agentOnMain = fileAt(repo, 'main:hello.txt');
 
   const checks = [
     ['the bot answered status', sent.some((m) => /approved 1/.test(m))],
@@ -182,10 +182,232 @@ async function main() {
     console.log('  --- what the bot said ---');
     for (const message of sent) console.log(`  > ${message.split('\n')[0]}`);
     console.log(`  ${failures} check(s) failed. The repo is at ${repo}`);
-    process.exitCode = 1;
-    return;
+  } else {
+    console.log('  End to end: queue, agent, gate, commit, push, ship, merge. All good.');
   }
-  console.log('  End to end: queue, agent, gate, commit, push, ship, merge. All good.');
+  return failures;
+}
+
+// Wizard -> doctor -> bridge, with two real checkouts. The agent edits only one.
+async function runMulti() {
+  console.log('\n  Several repos\n');
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-smoke-multi-'));
+  const work = join(root, 'work');
+  const alpha = join(work, 'alpha');
+  const beta = join(work, 'beta');
+  const notes = join(work, 'notes');
+  await mkdir(work);
+  for (const [dir, slug] of [
+    [alpha, 'acme/alpha'],
+    [beta, 'acme/beta'],
+    [notes, ''],
+  ]) {
+    await mkdir(dir);
+    git(dir, ['init', '-q', '-b', 'main']);
+    git(dir, ['config', 'user.email', 'smoke@example.com']);
+    git(dir, ['config', 'user.name', 'Smoke']);
+    await writeFile(join(dir, 'README.md'), `# ${dir.split('/').pop()}\n`);
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-q', '-m', 'init']);
+    if (slug) git(dir, ['remote', 'add', 'origin', `https://github.com/${slug}.git`]);
+  }
+
+  const { inspectWorkPath } = await import('../bridge/src/repo.mjs');
+  const direct = inspectWorkPath('./alpha', work);
+  const folder = inspectWorkPath('work', root);
+  const discovery = [
+    ['a relative checkout is that GitHub repo', direct.kind === 'repo' && direct.path === alpha && direct.remote?.slug === 'acme/alpha'],
+    ['a folder lists only the GitHub repos', folder.kind === 'directory' && folder.repos.map((repo) => repo.name).join(',') === 'alpha,beta'],
+  ];
+
+  const { runWizard } = await import('./wizard.mjs');
+  const envPath = join(root, '.env');
+  const wizard = await runWizard({
+    prompter: scripted([
+      ['Token', '123:abc'],
+      ['Path to the work repo', 'work'],
+      ['GitHub repos in this folder', [alpha, beta]],
+      ['Where should the thinking happen', 'openrouter'],
+      ['OpenRouter API key', 'sk-or-testkey'],
+    ]),
+    fetchImpl: fakeFetch(),
+    envPath,
+    cwd: root,
+  });
+  const values = wizard.values ?? {};
+  discovery.push(
+    ['the wizard saved both repos', wizard.written && values.AGENT_WORKSPACE === work && values.AGENT_REPOS === `${alpha}|${beta}`],
+    ['a non-GitHub repo was not offered', wizard.written && !String(values.AGENT_REPOS ?? '').includes(notes)],
+  );
+  if (!wizard.written || !values.QUEUE_REPO) {
+    for (const [name, ok] of discovery) console.log(`  ${ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗\x1b[0m'} ${name}`);
+    console.log(`  wizard stopped: ${wizard.reason || 'no queue repo'}`);
+    return discovery.filter(([, ok]) => !ok).length || 1;
+  }
+
+  const queueFile = join(values.QUEUE_REPO, values.QUEUE_FILE || 'QUEUE.md');
+  await writeFile(queueFile, QUEUE);
+  const { doctor } = await import('./doctor.mjs');
+  const report = await doctor({ envPath, fetchImpl: fakeFetch() });
+  const doctorFailures = report.filter((item) => !item.ok);
+  discovery.push(['doctor accepts the saved setup', doctorFailures.length === 0]);
+
+  for (const repo of [alpha, beta]) {
+    const bare = join(root, `${repo.split('/').pop()}.git`);
+    git(root, ['init', '-q', '--bare', bare]);
+    git(repo, ['remote', 'set-url', 'origin', bare]);
+    git(repo, ['push', '-q', '-u', 'origin', 'main']);
+  }
+
+  const agent = join(root, 'fake-cline');
+  await writeFile(
+    agent,
+    '#!/usr/bin/env node\n' +
+      "const fs = require('node:fs');\n" +
+      "fs.mkdirSync('alpha', { recursive: true });\n" +
+      "fs.writeFileSync('alpha/hello.txt', 'hello from alpha\\n');\n" +
+      "console.log('wrote alpha/hello.txt');\n",
+  );
+  await chmod(agent, 0o755);
+
+  values.CLINE_COMMAND = agent;
+  values.GATE_COMMAND = 'test -f hello.txt';
+  values.GATE_BY_REPO = JSON.stringify({ [alpha]: 'test -f hello.txt', [beta]: 'true' });
+  values.TASK_TIMEOUT_MINUTES = '1';
+  values.SORT_TIME = '23:59';
+
+  const messages = ['status', 'start next'];
+  const { server, sent } = fakeTelegram(messages);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const { createBridge } = await import('../bridge/src/bridge.mjs');
+  const { createWorkspaceGit } = await import('../bridge/src/workspace.mjs');
+  const { createTelegram } = await import('../bridge/src/telegram.mjs');
+  const bridge = createBridge({
+    values,
+    telegram: createTelegram({
+      token: values.TELEGRAM_BOT_TOKEN,
+      chatId: values.TELEGRAM_CHAT_ID,
+      apiBase: `http://127.0.0.1:${port}`,
+    }),
+    llm: { chat: async () => ({ ok: true, text: '1', model: 'smoke' }) },
+    git: createWorkspaceGit({ values }),
+    source: null,
+    log: () => {},
+  });
+  for (let i = 0; i < 3; i += 1) await bridge.poll({ timeoutSeconds: 1 });
+  const deadline = Date.now() + 15_000;
+  while (!sent.some((message) => /Finished: /.test(message)) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  messages.push('ship it');
+  for (let i = 0; i < 3; i += 1) await bridge.poll({ timeoutSeconds: 1 });
+  server.close();
+
+  const queueAfter = await readFile(queueFile, 'utf8');
+  const alphaFile = fileAt(alpha, 'main:hello.txt');
+  const betaFile = fileAt(beta, 'main:hello.txt');
+  const betaBranch = git(beta, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  const betaTask = git(beta, ['branch', '--list', 'agent/*']).trim();
+
+  const checks = [
+    ...discovery,
+    ['the bot answered status', sent.some((message) => /approved 1/.test(message))],
+    ['the task ran in alpha only', sent.some((message) => /Finished: /.test(message) && / in alpha/.test(message))],
+    ['alpha\'s gate passed', sent.some((message) => /alpha: passed \(test -f hello.txt\)/.test(message))],
+    ['the greeting landed on alpha\'s main', /hello from alpha/.test(alphaFile)],
+    ['beta was not changed', betaFile === ''],
+    ['beta is back on main', betaBranch === 'main' && betaTask === ''],
+    ['the task is in Done', /Done \d{4}-\d{2}-\d{2}: merged `agent\//.test(queueAfter)],
+  ];
+
+  let failures = 0;
+  for (const [name, ok] of checks) {
+    if (!ok) failures += 1;
+    console.log(`  ${ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗\x1b[0m'} ${name}`);
+  }
+  console.log('');
+  if (failures) {
+    console.log('  --- what the bot said ---');
+    for (const message of sent) console.log(`  > ${message.split('\n')[0]}`);
+    if (doctorFailures.length) {
+      console.log('  --- doctor ---');
+      for (const item of doctorFailures) console.log(`  > ${item.label}: ${item.detail} (${item.fix})`);
+    }
+    console.log(`  ${failures} check(s) failed. The folder is at ${root}`);
+  } else {
+    console.log('  End to end: two GitHub checkouts, one task, only the repo that changed is shipped.');
+  }
+  return failures;
+}
+
+function scripted(answers) {
+  const answerFor = (label) => {
+    for (const [match, value] of answers) {
+      if (label.includes(match)) return value;
+    }
+    return undefined;
+  };
+  return {
+    close() {},
+    line() {},
+    blank() {},
+    step() {},
+    info() {},
+    ok() {},
+    warn() {},
+    fail() {},
+    async ask(label, { defaultValue = '' } = {}) {
+      const value = answerFor(label);
+      return value === undefined ? defaultValue : value;
+    },
+    async secret(label) {
+      const value = answerFor(label);
+      if (value === undefined) throw new Error(`unexpected secret prompt: ${label}`);
+      return value;
+    },
+    async choice(label, options, { defaultValue } = {}) {
+      const value = answerFor(label);
+      return value === undefined ? (defaultValue ?? options[0].value) : value;
+    },
+    async chooseMany(label, options, { defaultValues = [] } = {}) {
+      const value = answerFor(label);
+      if (value === undefined) return defaultValues.length ? defaultValues : options.map((option) => option.value);
+      const wanted = Array.isArray(value) ? value : [value];
+      return options.filter((option) => wanted.includes(option.value)).map((option) => option.value);
+    },
+    async yesNo(label, { defaultValue = true } = {}) {
+      const value = answerFor(label);
+      return value === undefined ? defaultValue : value;
+    },
+    async confirm() {
+      return true;
+    },
+  };
+}
+
+function fakeFetch() {
+  return async (url) => {
+    const string = String(url);
+    const respond = (body, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      text: async () => JSON.stringify(body),
+    });
+    if (string.includes('getMe')) return respond({ ok: true, result: { username: 'smoke_bot', first_name: 'Smoke' } });
+    if (string.includes('getUpdates')) {
+      return respond({ ok: true, result: [{ update_id: 1, message: { chat: { id: 4242, type: 'private', first_name: 'Sam' } } }] });
+    }
+    if (string.includes('/key')) return respond({ data: { label: 'smoke' } });
+    if (string.includes('/models')) return respond({ data: [{ id: 'deepseek/deepseek-v4.1-flash-1017' }] });
+    return respond({}, 404);
+  };
+}
+
+async function main() {
+  const single = await runSingle();
+  const multi = await runMulti();
+  if (single || multi) process.exitCode = 1;
 }
 
 main().catch((error) => {

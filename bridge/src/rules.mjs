@@ -80,7 +80,7 @@ export function describeRules(rules) {
   return [
     `tasks at a time: ${rules.maxConcurrentTasks}`,
     `start the next one automatically: ${rules.autoStartNext ? 'yes' : 'no'}`,
-    `automatic updates: ${rules.autoUpdateMinutes > 0 ? `every ${rules.autoUpdateMinutes} min` : 'off'}`,
+    'tasks start when you message, not on a timer',
     `merge without asking: ${rules.autoShip ? 'yes' : 'no'}`,
     `gate must pass: ${rules.requireGate ? 'yes' : 'no'}`,
     `branches: ${rules.branchPrefix}`,
