@@ -7,9 +7,12 @@ Newest first. Dates are the day the change landed on `main`.
 ### Changed
 
 - A finished task replies with what was done, the gate, and the queue counts. The agent log, including token counts, stays in the run log and comes back only when you ask for `logs`.
+- The extra-bridge price is published: $50 per extra bridge per month. The quantity on the link is how many extra bridges.
+- The docs state that Gatelane is owned by Zelo LLC. Copyright, the trademark, and the warranty disclaimer sit with Zelo LLC. Terms, privacy, the client agreement, the statement of work, and invoices name Zelo LLC, and payment goes to Zelo LLC.
 
 ### Added
 
+- **gatelane.net.** The public site states the free software and the three paid services. Search engines get HTML, a sitemap, and robots.txt. Answer engines also get `/llms.txt` and `/index.md`.
 - **Another bridge.** The first bridge stays free and never calls out. `make wizard` asks before it creates a second one, and writes it only after a $50/month seat is confirmed. Cancelling stops new bridges. Bridges already running keep running. The check is `seats/` on the VPS, not a second copy of the bridge.
 
 ## 0.1.0 - 2026-12-08

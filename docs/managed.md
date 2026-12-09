@@ -1,11 +1,11 @@
 # Managed Gatelane
 
-The repo is MIT and free. Running it well is a job, though: a bot per
-customer, secrets, updates, a gate that stays green, and someone to call when a
-task wedges at 11pm. That is what the managed option is for.
+Gatelane is owned by Zelo LLC. The repo is MIT and free. Running it well is a
+job, though: a bot per customer, secrets, updates, a gate that stays green, and
+someone to call when a task wedges at 11pm. That is what the managed option is for.
 
-**Short version:** you keep your repo, your model provider and your keys. I run
-the bridge, keep it updated, and answer.
+**Short version:** you keep your repo, your model provider and your keys. Zelo LLC
+runs the bridge, keeps it updated, and answers.
 
 ## What managed looks like
 
@@ -34,8 +34,8 @@ is another bridge. The quantity on either link is the number of bridges.
 
 | Shape | What you pay | What you get |
 |---|---|---|
-| Managed bridge | [$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02) | I run it. Setup, updates, nightly doctor, and an answer when a task wedges are included. Billed monthly until you cancel. |
-| Setup only | [$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03) | I install it, wire your tracker, write your rules, and hand over a runbook. You keep running it. |
+| Managed bridge | [$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02) | Zelo LLC runs it. Setup, updates, nightly doctor, and an answer when a task wedges are included. Billed monthly until you cancel. |
+| Setup only | [$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03) | Zelo LLC installs it, wires your tracker, writes your rules, and hands over a runbook. You keep running it. |
 
 Take one or the other. A managed bridge already includes setup. Your model account
 stays yours, and there is no markup on tokens.
@@ -43,13 +43,14 @@ stays yours, and there is no markup on tokens.
 ## A second bridge you run yourself
 
 That is a different offer. The first bridge in this repo is free. Another one,
-with its own bot, is $50 per month, and `make wizard` opens payment before it
-writes it. You still run it. Stopping payment stops new bridges and leaves the
-ones you have alone. See `docs/license.md`.
+with its own bot, is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04).
+The quantity on that link is how many extra bridges. `make wizard` opens payment
+before it writes one. You still run it. Stopping payment stops new bridges and
+leaves the ones you have alone. See `docs/license.md`.
 
 Honest note: this is a small, new product. A guaranteed response time, SSO, audit
-retention, or a signed DPA is not on the link. Say so on the call and I will tell
-you whether I can do it.
+retention, or a signed DPA is not on the link. Say so on the call and Zelo LLC
+will say whether it can do it.
 
 ## How to start
 
@@ -71,11 +72,40 @@ price is the table above.
 they want to run it themselves.
 
 **Do you get access to my code?** Only the repository you point the bridge at, and
-only as much as the agent needs to run a task. If you would rather I never touch
-it, the self-hosted shape is for you.
+only as much as the agent needs to run a task. If you would rather Zelo LLC
+never touch it, the self-hosted shape is for you.
 
 **What happens to my data if I stop?** Nothing is deleted by stopping. Run logs and
 state live in your queue repo's `.gatelane/` folder; delete it and they are gone.
 
 **Which model?** Whatever you pick - DeepSeek via OpenRouter is the default
 because it is cheap and good at this, and a local model works the same way.
+
+## Intellectual property
+
+Copyright in the Gatelane software is Zelo LLC's. The MIT license in `LICENSE`
+is the grant, and the warranty disclaimer in that file is Zelo LLC's. The name
+Gatelane is a trademark of Zelo LLC (`TRADEMARK.md`).
+
+Your repository, your model account, and your git history stay yours. A managed
+bridge does not assign them to Zelo LLC.
+
+## Warranty
+
+Zelo LLC provides the managed bridge and the setup engagement. Zelo LLC
+disclaims implied warranties, including merchantability and fitness for a
+particular purpose, and does not warrant uninterrupted or error-free operation.
+The description on this page is the service. A guaranteed response time, SSO,
+audit retention, or a signed DPA is included only when a statement of work from
+Zelo LLC says so. Liability for a paid engagement sits with Zelo LLC, not with
+an individual, and is limited to the fees paid to Zelo LLC for that bridge
+during the three months before the claim.
+
+## Payment
+
+Pay Zelo LLC. The Stripe links on this page charge Zelo LLC, and Stripe pays
+out to Zelo LLC's business bank account. Do not pay an individual. Invoices are
+issued by Zelo LLC.
+
+The client papers are `docs/terms.md`, `docs/privacy.md`, `docs/msa.md`,
+`docs/sow.md`, and `docs/invoice.md`.

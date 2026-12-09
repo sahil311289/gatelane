@@ -2,13 +2,11 @@
 
 > The gate between a coding agent and your main branch. Driven from Telegram.
 
-Gatelane is the stack behind the way I ship: I text a bot from my phone, Cline
-does the work in a git repo on my machine, and the branch, the tests and the
-screenshots come back in the chat. You approve what happens next. Nothing merges
-itself.
+Gatelane is owned by Zelo LLC. You text a bot from your phone, Cline does the
+work in a git repo on your machine, and the branch, the tests and the screenshots
+come back in the chat. You approve what happens next. Nothing merges itself.
 
-It is not tied to any of my projects. Point it at any repo and it behaves the
-same way.
+It is not tied to one codebase. Point it at any repo and it behaves the same way.
 
 ```
 Telegram  ──►  bridge  ──►  cline CLI  ──►  your repo (git)
@@ -25,9 +23,9 @@ Telegram  ──►  bridge  ──►  cline CLI  ──►  your repo (git)
 ## Rather not run it yourself?
 
 Gatelane is MIT and free to run. If you would rather someone else kept it
-healthy, there is a **managed option**: I run the bridge on your bot, wire your
-repo and tracker, keep it updated, watch the gates, and answer when a task wedges
-at 11pm.
+healthy, there is a **managed option**: Zelo LLC runs the bridge on your bot,
+wires your repo and tracker, keeps it updated, watches the gates, and answers
+when a task wedges at 11pm.
 
 You keep your repository, your model account (no markup on tokens) and your git
 history; there is no proprietary runtime and nothing locks if you stop.
@@ -37,7 +35,7 @@ Two shapes. The quantity on either link is the number of bridges (one bot, one r
 - **[Managed](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)** - $200 per bridge per month. Setup is included.
 - **[Setup only](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)** - $600 once per bridge. You keep running it.
 
-A second bridge on your own machine is $50 a month. `make wizard` asks before it creates one. The first bridge stays free. See `docs/license.md`.
+A second bridge on your own machine is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04). The quantity is how many extra bridges. `make wizard` asks before it creates one, and the first bridge stays free. See `docs/license.md`.
 
 **[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first - or read [what managed includes and what it costs](docs/managed.md).
 
@@ -104,7 +102,7 @@ you want to change.
 | `stack/` | `docker compose` for a local model (Ollama) and the env it needs. |
 | `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git` and repo access, with a fix for each failure. |
 | `scripts/smoke.mjs` | `make smoke`: the whole loop end to end with a fake Telegram, a throwaway repo and a fake agent. No network. |
-| `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`, `managed`. |
+| `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`, `managed`, `terms`, `privacy`, `msa`, `sow`, `invoice`. |
 | `CHANGELOG.md`, `LICENSING.md`, `TRADEMARK.md`, `SECURITY.md` | what changed, what the licence covers, what the name covers, how to report a problem. |
 
 ## Why the queue lives in its own repo
@@ -285,4 +283,4 @@ What a local model can and cannot do on this stack, and the hardware it needs:
 
 ## Licence
 
-MIT. Copy it, rename it, sell your own version, no attribution needed.
+Gatelane is owned by Zelo LLC. The software is MIT licensed. Copy it, rename it, sell your own version, no attribution needed.

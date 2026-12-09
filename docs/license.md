@@ -1,6 +1,6 @@
 # A second bridge
 
-The first bridge is free. It never calls home. Another bridge, with its own bot and its own repo, is **$50 per month**.
+Gatelane is owned by Zelo LLC. The first bridge is free. It never calls home. Another bridge, with its own bot and its own repo, is **[$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04)**. The quantity on that page is how many extra bridges.
 
 Run `make wizard` in a checkout that already has a bridge and choose **Add another bridge**. The wizard opens Stripe. It writes nothing until the payment is confirmed. Each extra bridge is one seat on that subscription. Stopping payment stops new bridges. A bridge that is already running keeps running, and you can still change it.
 
@@ -11,6 +11,8 @@ This is not the managed seat and not the setup engagement. Those are in `docs/ma
 ## What the service is
 
 The check lives in `seats/` in this repo. It is not a folder named `license`, because that name is the MIT `LICENSE` file. A small process on a VPS answers the wizard. The wizard in `bridge/src/license.mjs` calls `https://gatelane.net`.
+
+The same process serves the public site at `/`. Search engines get HTML, a sitemap, and `robots.txt`. Answer engines also get `/llms.txt` and `/index.md`. `/health` stays JSON.
 
 Stripe secrets stay on the VPS, in `/etc/gatelane/license.env`. They are not in the repo and not in `.env.vps`.
 
@@ -36,9 +38,9 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PRICE_EXTRA_BRIDGE=price_...
 ```
 
-The Stripe key should be a restricted key. It needs Checkout Sessions, Subscriptions, Invoices, Charges, and Customer Portal. The price is a new Product, **Gatelane extra bridge**, **$50 USD per month**. Do not put that price on the managed product or the setup product.
+The Stripe key should be a restricted key. It needs Checkout Sessions, Subscriptions, Invoices, Charges, and Customer Portal. The price is the product already on that payment link, **Gatelane- 1 extra bridge**, **$50 USD per month**. Do not put that price on the managed product or the setup product, and do not create a second product for it.
 
-Create the price in the Dashboard, then put its id in `STRIPE_PRICE_EXTRA_BRIDGE`. The server does not invent a price.
+Copy that product's price id into `STRIPE_PRICE_EXTRA_BRIDGE`. The server does not invent a price. `make wizard` charges that price and puts this machine's install id on the Checkout session. The public link alone does not name a machine, so a payment there is not a seat until the wizard has attached one.
 
 ```sh
 sudo cp seats/ops/gatelane-license.service /etc/systemd/system/gatelane-license.service

@@ -13,7 +13,7 @@ All three must pass before a pull request. CI runs them on Node 20, 22 and 24.
 ## Licence of your contribution
 
 By opening a pull request you license your contribution under MIT, and you agree
-the maintainer may relicense it as part of this project later (see `LICENSING.md`).
+Zelo LLC may relicense it as part of this project later (see `LICENSING.md`).
 Say so in the pull request if you would rather not; we simply will not merge it.
 
 ## Where things live

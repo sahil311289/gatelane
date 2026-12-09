@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyEvent } from './apply.mjs';
 import { beginCheckout } from './checkout.mjs';
+import { renderSite } from './site.mjs';
 import { verifyStripeSignature } from './sign.mjs';
 import { createStripe } from './stripe.mjs';
 import { loadState, saveState, seatsOf } from './store.mjs';
@@ -30,9 +31,11 @@ export function createHandler({ config, stripe, load = loadState, save = saveSta
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
-      if (req.method === 'GET' && url.pathname === '/paid') return html(res, 200, paidPage());
-      if (req.method === 'GET' && url.pathname === '/cancelled') return html(res, 200, cancelledPage());
       if (req.method === 'GET' && url.pathname === '/v1/allowance') return allowance(res, url, config, load);
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const site = renderSite(url.pathname, { publicUrl: config.publicUrl || 'https://gatelane.net', accept: req.headers.accept || '' });
+        if (site) return sendRaw(res, site, req.method === 'HEAD');
+      }
       if (req.method === 'POST' && url.pathname === '/v1/checkout') return checkout(req, res, config, stripe, load, save, hits);
       if (req.method === 'POST' && url.pathname === '/v1/portal') return portal(req, res, config, stripe, load);
       if (req.method === 'POST' && url.pathname === '/webhook') return webhook(req, res, config, stripe, load, save);
@@ -117,21 +120,20 @@ function stripeReady(config) {
 
 function send(res, status, body) {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(payload) });
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'x-content-type-options': 'nosniff',
+    'x-robots-tag': 'noindex',
+  });
   res.end(payload);
 }
 
-function html(res, status, body) {
-  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(body);
-}
-
-function paidPage() {
-  return '<!doctype html><title>Gatelane</title><p>Payment received. Go back to the terminal. The wizard continues when Stripe confirms it.</p>';
-}
-
-function cancelledPage() {
-  return '<!doctype html><title>Gatelane</title><p>No payment was made. The terminal is waiting, and nothing new was created.</p>';
+function sendRaw(res, site, headOnly) {
+  const headers = { ...site.headers };
+  if (site.headers.location) headers.location = site.headers.location;
+  res.writeHead(site.status, headers);
+  res.end(headOnly ? undefined : site.body);
 }
 
 function readRaw(req) {

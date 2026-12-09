@@ -3,6 +3,10 @@
 This repository is MIT (see `LICENSE`). That is a decision, not an oversight: the
 code is meant to be copied, run and improved by anyone.
 
+The copyright holder is Zelo LLC. The warranty disclaimer in `LICENSE` is Zelo
+LLC's disclaimer. It does not run to an individual. The name is not part of the
+MIT grant; Zelo LLC owns it (`TRADEMARK.md`).
+
 ## What MIT covers
 
 Everything in this repository as it stands: the bridge, the wizard, the docs, the
@@ -21,8 +25,8 @@ software built on it, with no attribution required.
 ## Contributions
 
 By opening a pull request you agree your contribution is licensed under MIT, and
-that the maintainer may relicense it as part of this project (for example to move
-the project to a source-available license later). This is the standard reason to
+that Zelo LLC may relicense it as part of this project (for example to move the
+project to a source-available license later). This is the standard reason to
 ask: without it, one outside contribution under MIT would make any future
 relicense impossible.
 

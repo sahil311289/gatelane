@@ -31,10 +31,10 @@ Examples of unacceptable behaviour:
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behaviour may be
-reported to the maintainer through the contact on the repository profile, or by
-opening a private security advisory if the report is sensitive. All complaints
-will be reviewed and investigated promptly and fairly, and the maintainer will
-respect the privacy and security of the reporter.
+reported to Zelo LLC by opening an issue, or a private security advisory on the
+repository when the report is sensitive. All complaints will be reviewed and
+investigated promptly and fairly, and Zelo LLC will respect the privacy and
+security of the reporter.
 
 Consequences follow a normal escalation: a private warning, then a temporary ban,
 then a permanent ban, depending on severity and repetition.
