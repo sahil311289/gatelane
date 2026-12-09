@@ -70,6 +70,15 @@ function scripted(answers) {
   return prompter;
 }
 
+// CI has no Cline install. Tests that shell out for real git still need the
+// wizard's tool check to succeed, or setup stops before it writes .env.
+function hostCommand(cmd, args, opts) {
+  if (cmd === 'which' || cmd === 'where') {
+    return { status: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
+  }
+  return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+}
+
 // One fake server for Telegram, OpenRouter and a local model.
 function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
   return async (url) => {
@@ -327,7 +336,7 @@ test('a separate queue can stay on this machine', async () => {
         gh.push(args);
         return { status: 1, stdout: '', stderr: 'not signed in' };
       }
-      return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+      return hostCommand(cmd, args, opts);
     },
   });
   assert.equal(result.written, true);
@@ -371,7 +380,7 @@ test('pushing a new queue creates a private GitHub repo and sets origin', async 
         }
         return { status: 1, stdout: '', stderr: 'unexpected gh' };
       }
-      return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+      return hostCommand(cmd, args, opts);
     },
   });
   assert.equal(result.written, true);
