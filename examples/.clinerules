@@ -13,6 +13,15 @@
 - Never invent a dependency. If you think one is needed, say so and stop.
 - Never touch secrets: no reading `.env`, no printing tokens, no committing keys.
 
+## The picked task
+
+- Estimate the work before you edit. If it fits in this run, do it whole.
+- If it is too big for one run, split only this task into chunks named A., B., C.
+  Write that list into the task brief. Do the chunks in order, one at a time.
+- Finish the chunk that fits, leave the rest named in the brief, and stop. The
+  task is not done while a chunk remains. On the next run, continue at the first
+  chunk that is not done.
+
 ## Before you say you are done
 
 - The gate command must pass. Run it once at the end, not after every edit.

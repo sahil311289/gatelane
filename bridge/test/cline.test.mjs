@@ -19,6 +19,22 @@ test('the prompt carries the rules, the branch, the gate and the task', () => {
   assert.match(prompt, /QUEUE\.md/);
   assert.match(prompt, /# Note from the user\nkeep it small/);
   assert.match(prompt, /# The task\nAdd a health endpoint\./);
+  assert.doesNotMatch(prompt, /Estimate, then split/);
+});
+
+test('a picked task is estimated, and split into named chunks when it is too big', () => {
+  const prompt = buildPrompt({
+    task: 'Rebuild the export pipeline.',
+    queueFile: 'QUEUE.md',
+    branch: 'agent/export',
+    picked: true,
+  });
+  assert.match(prompt, /# Estimate, then split/);
+  assert.match(prompt, /Estimate this task before you edit/);
+  assert.match(prompt, /chunks named A\., B\., C/);
+  assert.match(prompt, /one at a time/);
+  assert.match(prompt, /first one that is not done/);
+  assert.match(prompt, /# The task\nRebuild the export pipeline\./);
 });
 
 test('the args are the documented cline flags', () => {

@@ -82,6 +82,11 @@ A task starts when you send `start` (or any other message the bot understands).
 The bridge is waiting on that chat the whole time, and the reply comes back in
 Telegram. It does not check in on a timer to start the next task.
 
+The agent estimates the picked task before editing. A task that fits in the run
+is done whole. A task that does not is split into chunks named A., B., C. in
+its brief, and those chunks are done in order, one at a time. A chunk that does
+not fit is left named in the brief for the next run.
+
 ## Sorting
 
 Reply `sort now`. The sorting model re-orders the approved list and the queue is

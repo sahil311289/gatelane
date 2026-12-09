@@ -141,6 +141,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     gateCommand: gateSummary(values),
     repos,
     extra: note || (rework ? 'The user asked for a rework of this task.' : ''),
+    picked: true,
   });
 
   if (ctx.git) {

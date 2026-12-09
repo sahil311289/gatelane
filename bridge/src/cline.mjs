@@ -3,7 +3,7 @@
 
 import { spawn } from 'node:child_process';
 
-export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [] }) {
+export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false }) {
   const many = Array.isArray(repos) && repos.length > 1;
   const parts = [
     many
@@ -30,6 +30,14 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
     }
   }
   if (extra.trim()) parts.push('', '# Note from the user', extra.trim());
+  if (picked) {
+    parts.push(
+      '',
+      '# Estimate, then split',
+      'Estimate this task before you edit. If it fits in this run, do it whole.',
+      'If it does not, split only this task into chunks named A., B., C. Write that list into this task\'s brief. Work them in order, one at a time. Finish the chunk that fits in this run, leave the rest named in the brief, and stop. Do not call the task done while a chunk remains. If the brief already names the chunks, continue at the first one that is not done.',
+    );
+  }
   parts.push('', '# The task', task.trim());
   return parts.join('\n');
 }
