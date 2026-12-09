@@ -174,7 +174,7 @@ export async function runWizard({
   let cloneParent = '';
   while (!chosen.length) {
     const typed = await prompter.ask('Path to the work repo', {
-      defaultValue: values.AGENT_WORKSPACE || values.AGENT_REPO || '',
+      defaultValue: [values.AGENT_WORKSPACE, values.AGENT_REPO].find((value) => value && value !== 'undefined') || '',
       help: 'A checkout (absolute or relative), or a folder. A folder lists the GitHub repos inside it so you can pick one or more.',
       validate: (v) =>
         parseRepoInput(v, cwd).kind === 'github'

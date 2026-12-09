@@ -77,7 +77,9 @@ systemctl --user restart gatelane.service
 ```
 
 The process holds nothing important in memory beyond the Telegram offset, so a
-restart is safe at any moment. A network drop does not restart it: the poll waits
+restart is safe at any moment. On that start it pulls the queue repo's base
+branch and fetches every selected work repo, fast-forwarding a clean base branch
+to match GitHub. A network drop does not restart it: the poll waits
 and tries Telegram again, backing off up to a minute. A task that was mid-run when
 you restarted is still in In Progress in the queue: reply `rework <note>` to run
 it again, or write the Done record yourself.

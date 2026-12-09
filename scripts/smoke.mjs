@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { createBridge } from '../bridge/src/bridge.mjs';
 import { createGit } from '../bridge/src/git.mjs';
@@ -211,6 +211,15 @@ async function runMulti() {
     git(dir, ['commit', '-q', '-m', 'init']);
     if (slug) git(dir, ['remote', 'add', 'origin', `https://github.com/${slug}.git`]);
   }
+
+  // CI has no Cline install. A stub on PATH is enough for the wizard and doctor;
+  // the task itself runs the fake agent written below.
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  const stub = join(bin, 'cline');
+  await writeFile(stub, '#!/bin/sh\nexit 0\n');
+  await chmod(stub, 0o755);
+  process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`;
 
   const { inspectWorkPath } = await import('../bridge/src/repo.mjs');
   const direct = inspectWorkPath('./alpha', work);

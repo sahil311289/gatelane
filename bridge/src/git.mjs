@@ -2,6 +2,7 @@
 // can say what happened, and every one runs scoped to the repo it was given.
 
 import { spawnSync } from 'node:child_process';
+import { basename, resolve } from 'node:path';
 
 export function createGit({ runCommand = spawnSync, cwd } = {}) {
   function run(args, { in: workdir = cwd } = {}) {
@@ -129,4 +130,129 @@ export function branchNameFor(prefix, taskText, maxSlug = 40) {
     .slice(0, maxSlug)
     .replace(/-+$/, '');
   return `${prefix || 'agent/'}${slug || 'task'}`;
+}
+
+// Fetch one checkout and fast-forward its base branch when that does not touch
+// uncommitted work or a different checked-out branch. Remote commits are always
+// fetched; a diverged base is reported and left where it is.
+export function syncRepo(cwd, { remote = 'origin', base = 'main', runCommand = spawnSync } = {}) {
+  const git = createGit({ cwd, runCommand });
+  const name = basename(cwd);
+  const inside = git.run(['rev-parse', '--is-inside-work-tree']);
+  if (!inside.ok || inside.stdout !== 'true') return { ok: true, skipped: true, name, cwd };
+  if (!git.run(['remote', 'get-url', remote]).ok) return { ok: false, name, cwd, error: `no ${remote} remote` };
+  const fetched = git.fetch({ remote });
+  if (!fetched.ok) return { ok: false, name, cwd, error: fetched.error || 'fetch failed' };
+  const remoteRef = git.run(['rev-parse', '--verify', `${remote}/${base}`]);
+  if (!remoteRef.ok) return { ok: false, name, cwd, error: `${remote}/${base} does not exist` };
+  const localRef = git.run(['rev-parse', '--verify', `refs/heads/${base}`]);
+  if (!localRef.ok) {
+    const head = git.run(['symbolic-ref', '--short', 'HEAD']);
+    const onBase = head.ok && head.stdout === base;
+    if (onBase && git.isDirty()) {
+      return { ok: true, name, cwd, fetched: true, held: true, reason: 'uncommitted changes' };
+    }
+    const landed = onBase
+      ? git.run(['checkout', '-B', base, remoteRef.stdout])
+      : git.run(['branch', base, remoteRef.stdout]);
+    if (!landed.ok) return { ok: false, name, cwd, error: landed.stderr || landed.stdout || `could not create ${base}` };
+    return { ok: true, name, cwd, fetched: true, updated: true, branch: base };
+  }
+  if (localRef.stdout === remoteRef.stdout) return { ok: true, name, cwd, fetched: true, updated: false, branch: base };
+  const remoteAhead = git.run(['merge-base', '--is-ancestor', localRef.stdout, remoteRef.stdout]);
+  if (!remoteAhead.ok) {
+    const localAhead = git.run(['merge-base', '--is-ancestor', remoteRef.stdout, localRef.stdout]);
+    if (localAhead.ok) return { ok: true, name, cwd, fetched: true, updated: false, branch: base };
+    return { ok: false, name, cwd, error: `${base} has diverged from ${remote}/${base}` };
+  }
+  const head = git.run(['symbolic-ref', '--short', 'HEAD']);
+  const onBase = head.ok && head.stdout === base;
+  if (onBase && git.isDirty()) {
+    return { ok: true, name, cwd, fetched: true, held: true, reason: 'uncommitted changes' };
+  }
+  const moved = onBase
+    ? git.run(['merge', '--ff-only', `${remote}/${base}`])
+    : git.run(['branch', '-f', base, remoteRef.stdout]);
+  if (!moved.ok) return { ok: false, name, cwd, error: moved.stderr || moved.stdout || `could not fast-forward ${base}` };
+  return { ok: true, name, cwd, fetched: true, updated: true, branch: base };
+}
+
+export function syncNote(repo) {
+  if (!repo || repo.skipped) return '';
+  const name = repo.name || 'repo';
+  if (!repo.ok) return `${name} was not fetched: ${repo.error}`;
+  if (repo.held) return `${name} fetched, left as-is: ${repo.reason}`;
+  if (repo.updated) return `${name} updated from ${repo.branch}`;
+  return `${name} is current on ${repo.branch}`;
+}
+
+// A separate queue repo, already on its base branch. A queue that lives inside a
+// work repo, or a folder that is not a git repo, is skipped so that checkout is
+// never switched to main.
+function openQueueRepo(values, runCommand) {
+  const root = String(values.QUEUE_REPO || '').trim();
+  const work = String(values.AGENT_REPO || '').trim();
+  if (!root || (work && resolve(root) === resolve(work))) return { skipped: true };
+  const git = createGit({ cwd: root, runCommand });
+  // An unborn branch has no HEAD yet, so rev-parse fails. symbolic-ref still
+  // names the branch git init created.
+  const probe = git.run(['symbolic-ref', '--short', 'HEAD']);
+  if (!probe.ok) return { skipped: true };
+  const base = values.GIT_BASE_BRANCH || 'main';
+  if (probe.stdout !== base) {
+    const switched = git.run(['checkout', base]);
+    if (!switched.ok) return { ok: false, error: switched.stderr || `queue repo is on ${probe.stdout}` };
+  }
+  return { git, base, remote: values.GIT_REMOTE || 'origin' };
+}
+
+// Fast-forward the queue repo to its remote base branch. Called when the bridge
+// process starts, so a restart reads the queue that was pushed, not a stale copy.
+export function pullQueueRepo(values, { runCommand = spawnSync } = {}) {
+  const opened = openQueueRepo(values, runCommand);
+  if (opened.skipped) return { ok: true, skipped: true };
+  if (!opened.git) return { ok: false, error: opened.error };
+  const remoteUrl = opened.git.run(['remote', 'get-url', opened.remote]);
+  if (!remoteUrl.ok) return { ok: false, error: `queue repo has no ${opened.remote} remote` };
+  const before = opened.git.run(['rev-parse', 'HEAD']);
+  const hasCommit = before.ok;
+  if (!hasCommit) {
+    const fetched = opened.git.run(['fetch', opened.remote, opened.base]);
+    if (!fetched.ok) return { ok: false, error: fetched.stderr || fetched.stdout || 'queue fetch failed' };
+    const landed = opened.git.run(['checkout', '-B', opened.base, `${opened.remote}/${opened.base}`]);
+    if (!landed.ok) return { ok: false, error: landed.stderr || landed.stdout || 'queue checkout failed' };
+    return { ok: true, pulled: true, updated: true, branch: opened.base };
+  }
+  const pull = opened.git.run(['pull', '--ff-only', opened.remote, opened.base]);
+  if (!pull.ok) return { ok: false, error: pull.stderr || pull.stdout || 'queue pull failed' };
+  const after = opened.git.run(['rev-parse', 'HEAD']);
+  return { ok: true, pulled: true, updated: before.stdout !== after.stdout, branch: opened.base };
+}
+
+// The queue repo is not a task branch. Each move of the queue file is committed
+// on its base branch and pushed there. A queue that lives inside a work repo is
+// left alone, so that repo still only commits on agent branches.
+export function publishQueueFile(values, message, { runCommand = spawnSync } = {}) {
+  const opened = openQueueRepo(values, runCommand);
+  if (opened.skipped) return { ok: true, skipped: true };
+  if (!opened.git) return { ok: false, error: opened.error };
+  const git = opened.git;
+  const file = values.QUEUE_FILE || 'README.md';
+  const add = git.run(['add', '--', file]);
+  if (!add.ok) return { ok: false, error: add.stderr || 'could not stage the queue file' };
+  const staged = git.run(['diff', '--cached', '--name-only', '--', file]);
+  if (!staged.stdout) return { ok: true, skipped: true };
+  const commit = git.run(['commit', '-m', message || 'queue: update']);
+  if (!commit.ok) return { ok: false, error: commit.stderr || commit.stdout || 'queue commit failed' };
+  const push = git.run(['push', opened.remote, `HEAD:${opened.base}`]);
+  if (!push.ok) return { ok: false, committed: true, error: (push.stderr || push.stdout || 'queue push failed').trim() };
+  return { ok: true, pushed: true, branch: opened.base };
+}
+
+export function queueNote(published) {
+  if (!published || published.skipped) return '';
+  if (published.pushed) return `\nQueue pushed to ${published.branch}.`;
+  if (published.committed) return `\nQueue committed, but not pushed: ${published.error}`;
+  if (!published.ok) return `\nQueue was not pushed: ${published.error}`;
+  return '';
 }

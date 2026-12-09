@@ -43,18 +43,20 @@ not want to be asked).
 
 1. **Pick.** `start next` reads the queue (or your Jira/GitHub source) and takes
    the first approved task.
-2. **Branch.** `agent/<slug-from-the-title>` is created from your base branch, or
+2. **Fetch.** Each selected repo fetches from GitHub and fast-forwards its base
+   branch when the checkout is clean. A diverged base stops the start.
+3. **Branch.** `agent/<slug-from-the-title>` is created from your base branch, or
    checked out if it already exists, so a rework continues where it stopped.
-3. **Prompt.** The task, the repo's `.clinerules`, the branch and the gate command
+4. **Prompt.** The task, the repo's `.clinerules`, the branch and the gate command
    are assembled into one prompt (`cline.mjs: buildPrompt`).
-4. **Run.** `cline --cwd <repo> --model … --auto-approve true --json` runs with a
+5. **Run.** `cline --cwd <repo> --model … --auto-approve true --json` runs with a
    timeout that kills the whole process group if it hangs.
-5. **Gate.** `GATE_COMMAND` runs in the repo. A red gate stops the task from
+6. **Gate.** `GATE_COMMAND` runs in the repo. A red gate stops the task from
    committing when `REQUIRE_GATE=true` (the default).
-6. **Commit and push** on the task branch only — never on the base branch.
-7. **Report.** Exit code, gate result, the last 20 lines of agent output, and the
+7. **Commit and push** on the task branch only — never on the base branch.
+8. **Report.** Exit code, gate result, the last 20 lines of agent output, and the
    branch name come back to the chat.
-8. **Ship.** `ship it` merges into the base branch and writes the Done record with
+9. **Ship.** `ship it` merges into the base branch and writes the Done record with
    the merge commit's branch name.
 
 ## Why the queue lives in its own repo
@@ -62,7 +64,11 @@ not want to be asked).
 The queue is the thing you edit most and it is not code. In its own repo it
 commits separately, your work repo's history stays about the work, and one queue
 can drive several repos if you want that. Set `QUEUE_REPO`; leave it empty and the
-queue sits in the work repo.
+queue sits in the work repo. When the queue is its own repo, the bridge pulls its
+base branch (usually `main`) before it listens, so a restart starts from the
+remote queue. The same start fetches every selected work repo and fast-forwards
+its base branch when the checkout is clean, so a restart is not sitting on a stale
+`main`.
 
 ## Where state lives
 

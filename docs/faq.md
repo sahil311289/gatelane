@@ -28,8 +28,12 @@ how many are open. It is off by default because two agents in one working tree
 overwrite each other.
 
 **Does it commit to main?**
-No. It commits to `agent/<slug>` and pushes that. Merging is `ship it` (or
-`AUTO_SHIP=true`, which you have to ask for explicitly).
+A work repo commits to `agent/<slug>` and pushes that. Merging is `ship it` (or
+`AUTO_SHIP=true`, which you have to ask for explicitly). The queue repo is the
+exception: each time a task moves, that file is committed and pushed to the queue
+repo's own base branch. Every start of the bridge pulls that branch first, and
+fetches every selected work repo, fast-forwarding its base branch when the
+checkout is clean. A task fetches those repos again before it branches.
 
 **What if the model is wrong?**
 That is what the gate and the review are for. A red gate stops the commit; a bad but

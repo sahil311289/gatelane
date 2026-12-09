@@ -38,6 +38,19 @@ test('serializeEnv groups keys and keeps unknown ones last', () => {
   assert.match(text, /# Kept from your previous file\nEXTRA_KEY=v/);
 });
 
+test('a deleted repo setting is not written back as the word undefined', () => {
+  const text = serializeEnv(
+    { AGENT_REPO: '/repo' },
+    ['AGENT_REPOS', 'AGENT_WORKSPACE', 'GATE_BY_REPO'],
+  );
+  assert.doesNotMatch(text, /undefined/);
+  assert.match(text, /AGENT_REPO=\/repo/);
+  const parsed = parseEnv('AGENT_REPO=/repo\nAGENT_REPOS=undefined\nAGENT_WORKSPACE=undefined\n');
+  assert.equal(parsed.values.AGENT_REPO, '/repo');
+  assert.equal(parsed.values.AGENT_REPOS, undefined);
+  assert.equal(parsed.values.AGENT_WORKSPACE, undefined);
+});
+
 test('writeEnvFile round-trips and is private', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-env-'));
   const path = join(dir, '.env');

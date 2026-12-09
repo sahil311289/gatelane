@@ -11,8 +11,9 @@ import { evidenceDirFor, postEvidence } from './evidence.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
-import { branchNameFor } from './git.mjs';
+import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
+import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
 import { approvedAt, beginTask, finishTask, nextApproved, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
@@ -82,6 +83,16 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     }
   }
 
+  let synced = { repos: [] };
+  try {
+    synced = await Promise.resolve((ctx.syncRepos ?? syncWorkRepos)(values));
+  } catch (error) {
+    return `Not starting: could not fetch the repos: ${error?.message ?? error}`;
+  }
+  const blocked = (synced.repos ?? []).filter((repo) => !repo.skipped && (!repo.ok || repo.held));
+  if (blocked.length) return `Not starting: ${blocked.map((repo) => syncNote(repo)).join('; ')}.`;
+  const updated = (synced.repos ?? []).filter((repo) => repo.updated).map((repo) => repo.name);
+
   const queue = await readQueueFile(values, ctx);
   if (!queue.ok) return queue.error;
 
@@ -102,10 +113,12 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
 
   const parts = taskParts(entry.text);
   const branch = branchNameFor(values.BRANCH_PREFIX, parts.short || entry.text);
+  let queuePushed = '';
   if (!source) {
     const moved = beginTask(queue.text, entry, `Started ${stampOf(new Date())} on \`${branch}\`.`);
     if (!moved.ok) return moved.error;
-    await writeQueueFile(values, moved.text, ctx);
+    const saved = await writeQueueFile(values, moved.text, { commitMessage: `queue: start ${parts.short}`.slice(0, 72) });
+    queuePushed = queueNote(saved.published);
   } else {
     const claimed = await source.claim(entry.remote);
     if (!claimed.ok) return `Could not move the task to in progress: ${claimed.error}`;
@@ -208,6 +221,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     `agent: exit ${run.exitCode ?? 'n/a'}${run.timedOut ? ' (timed out)' : ''}`,
     `gate: ${gate.ok ? 'passed' : 'failed'} — ${gate.detail || values.GATE_COMMAND || '(none)'}`,
   ];
+  if (updated.length) lines.push(`updated ${updated.join(', ')} from ${values.GIT_BASE_BRANCH || 'main'}`);
   if (commitNote) lines.push(commitNote);
   lines.push('', 'Reply "ship it" to merge, or "rework <note>" to try again.');
 
@@ -250,6 +264,7 @@ export async function runStart({ ctx, target, note = '', rework = false, automat
     if (!done.ok) reply += `\n\nCould not update the task: ${done.error}`;
   }
   reply += `\n\n${await approvedListText(ctx)}`;
+  if (queuePushed) reply += queuePushed;
   return reply;
 }
 
@@ -306,12 +321,12 @@ export async function runShip({ ctx }) {
     : `Done ${stampOf(new Date())}: merged \`${branch}\`.`;
   const finished = finishTask(queue.text, entry, record);
   if (!finished.ok) return finished.error;
-  await writeQueueFile(values, finished.text, ctx);
+  const saved = await writeQueueFile(values, finished.text, { commitMessage: 'queue: ship' });
   if (state) {
     state.running = '';
     state.lastBranch = '';
   }
-  return `Shipped. \`${branch}\` is merged and the task is in Done.`;
+  return `Shipped. \`${branch}\` is merged and the task is in Done.${queueNote(saved.published)}`;
 }
 
 function allowDirtyTree(values) {

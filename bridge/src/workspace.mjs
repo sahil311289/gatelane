@@ -5,8 +5,17 @@
 import { spawnSync } from 'node:child_process';
 import { basename } from 'node:path';
 
-import { createGit } from './git.mjs';
+import { createGit, syncRepo } from './git.mjs';
 import { workRepos } from './repo.mjs';
+
+// Every checkout the bridge is allowed to touch. Used at process start, and
+// again before a task, so the base branch includes what GitHub has.
+export function syncWorkRepos(values, { runCommand = spawnSync } = {}) {
+  const remote = values?.GIT_REMOTE || 'origin';
+  const base = values?.GIT_BASE_BRANCH || 'main';
+  const repos = workRepos(values).map((cwd) => syncRepo(cwd, { remote, base, runCommand }));
+  return { ok: repos.every((repo) => repo.ok || repo.skipped), repos };
+}
 
 export function createWorkspaceGit({ values, repos, runCommand = spawnSync } = {}) {
   const list = repos?.length ? repos : workRepos(values);

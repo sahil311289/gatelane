@@ -10,7 +10,8 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
-import { createWorkspaceGit } from './workspace.mjs';
+import { pullQueueRepo, syncNote } from './git.mjs';
+import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
 import { runGateCommand } from './runs.mjs';
@@ -130,6 +131,17 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     // message, then the reply goes back to the same chat. A dropped network
     // waits and listens again; there is no timer that wakes up to do work.
     async run({ pollSeconds = 50, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), shouldStop = () => false } = {}) {
+      const pulled = pullQueueRepo(values);
+      if (pulled.pulled) log(pulled.updated ? `queue updated from ${pulled.branch}` : `queue is current on ${pulled.branch}`);
+      else if (!pulled.ok) log(`queue was not pulled: ${pulled.error}`);
+      try {
+        for (const repo of syncWorkRepos(values).repos) {
+          const line = syncNote(repo);
+          if (line) log(line);
+        }
+      } catch (error) {
+        log(`repos were not fetched: ${error?.message ?? error}`);
+      }
       const saved = await readState(values);
       state.offset = saved.offset || state.offset || 0;
       state.seen = saved.seen ?? [];

@@ -81,6 +81,8 @@ export function parseEnv(text) {
     ) {
       value = value.slice(1, -1);
     }
+    // A deleted setting used to be written back as the word "undefined".
+    if (value === 'undefined') continue;
     values[key] = value;
     if (!order.includes(key)) order.push(key);
   }
@@ -103,7 +105,7 @@ export function serializeEnv(values, order = ENV_KEYS, extraKeys = []) {
     }
     lines.push(`${key}=${values[key] ?? ''}`);
   }
-  const unknown = order.filter((k) => !keys.includes(k));
+  const unknown = order.filter((k) => !keys.includes(k) && values[k] != null);
   if (unknown.length) {
     lines.push('', '# Kept from your previous file');
     for (const key of unknown) lines.push(`${key}=${values[key]}`);

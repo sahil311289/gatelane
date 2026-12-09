@@ -93,9 +93,15 @@ WantedBy=default.target
 }
 
 function pidFromLaunchctlList(stdout) {
-  const line = String(stdout ?? '')
-    .split('\n')
-    .find((row) => row.includes(SERVICE_LABEL));
+  const text = String(stdout ?? '');
+  // macOS prints a dictionary: "PID" = 123;
+  const modern = text.match(/"PID"\s*=\s*(\d+)\s*;/);
+  if (modern) {
+    const pid = Number(modern[1]);
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+  }
+  // Older launchctl list prints: PID Status Label
+  const line = text.split('\n').find((row) => row.includes(SERVICE_LABEL));
   if (!line) return 0;
   const pid = Number(line.trim().split(/\s+/)[0]);
   return Number.isInteger(pid) && pid > 0 ? pid : 0;

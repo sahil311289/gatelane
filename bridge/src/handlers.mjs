@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { HELP, parseCommand } from './commands.mjs';
+import { publishQueueFile, queueNote } from './git.mjs';
 import { addBacklog, approveBacklog, cleanShort, needsSummary, queueCounts, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
 import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
 import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
@@ -88,11 +89,13 @@ export async function approvedListText(ctx, { long = false } = {}) {
   const queue = await readQueueFile(ctx.values, ctx);
   if (!queue.ok) return queue.error;
   let text = queue.text;
+  let note = '';
   if (!long) {
     const remembered = await rememberShorts(ctx, text);
     if (remembered.changed) {
-      await writeQueueFile(ctx.values, remembered.text, ctx);
+      const saved = await writeQueueFile(ctx.values, remembered.text, { commitMessage: 'queue: titles' });
       text = remembered.text;
+      note = queueNote(saved.published);
     }
   }
   const parsed = readQueue(text);
@@ -100,7 +103,7 @@ export async function approvedListText(ctx, { long = false } = {}) {
   return formatApproved(
     parsed.blocks.approved.entries.map((entry) => entry.text),
     { long },
-  );
+  ) + note;
 }
 
 function clipWords(text, max = 12) {
@@ -136,10 +139,16 @@ export async function readQueueFile(values, { read = readFile } = {}) {
   }
 }
 
-export async function writeQueueFile(values, text, { write = writeFile } = {}) {
+export async function writeQueueFile(values, text, { write = writeFile, commitMessage = 'queue: update' } = {}) {
   const { file } = queuePaths(values);
   await write(file, text);
-  return { ok: true, file };
+  let published = { ok: true, skipped: true };
+  try {
+    published = publishQueueFile(values, commitMessage);
+  } catch (error) {
+    published = { ok: false, error: error?.message ?? String(error) };
+  }
+  return { ok: true, file, published };
 }
 
 export async function handleCommand({ text, ctx }) {
@@ -278,8 +287,8 @@ async function approveReply({ ctx, command }) {
   if (!queue.ok) return { reply: queue.error };
   const result = approveBacklog(queue.text, command.numbers);
   if (!result.ok) return { reply: result.error };
-  await writeQueueFile(ctx.values, result.text, ctx);
-  return { reply: `Approved ${command.numbers.join(', ')}. Reply "start next" to run it.` };
+  const saved = await writeQueueFile(ctx.values, result.text, { commitMessage: 'queue: approve' });
+  return { reply: `Approved ${command.numbers.join(', ')}. Reply "start next" to run it.${queueNote(saved.published)}` };
 }
 
 async function addReply({ ctx, command }) {
@@ -306,12 +315,13 @@ async function addReply({ ctx, command }) {
     const approved = approveBacklog(next, [counts.backlog]);
     if (approved.ok) next = approved.text;
   }
-  await writeQueueFile(ctx.values, next, ctx);
+  const saved = await writeQueueFile(ctx.values, next, { commitMessage: 'queue: add' });
   const title = stored.short ? `\n${stored.short}` : '';
+  const pushed = queueNote(saved.published);
   return {
     reply: command.approve
-      ? `Added and approved. Reply "start next" to run it.${title}`
-      : `Added to the backlog. Reply "approve N" when you want it run.${title}`,
+      ? `Added and approved. Reply "start next" to run it.${title}${pushed}`
+      : `Added to the backlog. Reply "approve N" when you want it run.${title}${pushed}`,
   };
 }
 
@@ -353,8 +363,12 @@ export async function sortQueue({ ctx, force = false }) {
   const order = parseOrderAnswer(answer.text, entries.length);
   const sorted = reorderApproved(queue.text, order);
   if (!sorted.ok) return sorted.error;
-  if (sorted.changed) await writeQueueFile(values, sorted.text, ctx);
-  return `Sorted ${entries.length} approved tasks with ${answer.model}.`;
+  let pushed = '';
+  if (sorted.changed) {
+    const saved = await writeQueueFile(values, sorted.text, { commitMessage: 'queue: sort' });
+    pushed = queueNote(saved.published);
+  }
+  return `Sorted ${entries.length} approved tasks with ${answer.model}.${pushed}`;
 }
 
 // Trackers cannot be re-ordered by API (GitHub has no issue order; Jira priority

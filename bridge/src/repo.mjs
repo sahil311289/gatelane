@@ -213,10 +213,10 @@ export function workRepos(values) {
   const listed = String(values?.AGENT_REPOS ?? '')
     .split('|')
     .map((path) => path.trim())
-    .filter(Boolean);
+    .filter((path) => path && path !== 'undefined');
   if (listed.length) return listed;
   const one = String(values?.AGENT_REPO ?? '').trim();
-  return one ? [one] : [];
+  return one && one !== 'undefined' ? [one] : [];
 }
 
 // Cline's working directory: the repo itself, or the folder that holds every

@@ -176,6 +176,7 @@ test('several saved repos share the folder as the working directory', () => {
   assert.equal(workspaceCwd(values), '/work');
   assert.equal(gateFor(values, '/work/alpha'), 'go test ./...');
   assert.equal(workRepos({ AGENT_REPO: '/work/alpha' }).join(), '/work/alpha');
+  assert.deepEqual(workRepos({ AGENT_REPO: '/work/alpha', AGENT_REPOS: 'undefined' }), ['/work/alpha']);
   assert.equal(workspaceCwd({ AGENT_REPO: '/work/alpha' }), '/work/alpha');
 });
 

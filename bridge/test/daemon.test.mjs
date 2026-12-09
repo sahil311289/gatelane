@@ -98,6 +98,38 @@ test('macOS installs a launch agent that starts at login and stays up', async ()
   assert.equal(calls.filter((line) => line.startsWith('launchctl bootstrap')).length, 1);
 });
 
+test('a second wizard recognizes the pid launchctl prints now and does not unload the service', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const calls = [];
+  const runCommand = (cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    if (args[0] === 'list') {
+      return {
+        status: 0,
+        stdout: `{\n\t"Label" = "${SERVICE_LABEL}";\n\t"PID" = 555;\n}\n`,
+        stderr: '',
+      };
+    }
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const started = startBridge({
+    root,
+    home,
+    uid: 501,
+    platform: 'darwin',
+    alive: (pid) => pid === 555,
+    runCommand,
+    spawnImpl: () => {
+      throw new Error('must not start a second process');
+    },
+  });
+  assert.equal(started.already, true);
+  assert.equal(started.pid, 555);
+  assert.equal(calls.some((line) => line.startsWith('launchctl bootout')), false);
+  assert.equal(calls.some((line) => line.startsWith('launchctl bootstrap')), false);
+});
+
 test('Linux installs a user service and leaves a running one alone', async () => {
   const root = await mkdtemp(join(tmpdir(), 'gatelane-daemon-'));
   const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
