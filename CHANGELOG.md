@@ -11,6 +11,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- A task commit leaves `.gatelane` out, so shipping can check out the base branch after the bridge rewrites its state.
 - A sentence is not a queue command. `add`, `add to approved`, and `add to the top of approved` go to the model as typed. The model is told to do exactly that, and the session can see the queue file. The one-word menu commands stay: `start`, `approve 1,4`, `done 1`, `ship`, `status`, and the rest.
 - `bridges` and `enable N` answer with the bridge list and the pid again. The reply was wrapped twice, so the chat showed `[object Object]` and a bridge could not be started from the chat at all.
 - Phrases are no longer matched against a keyword list before the model is asked. A sentence goes to the chat's Cline session.

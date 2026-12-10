@@ -110,7 +110,9 @@ export function createGit({ runCommand = spawnSync, cwd } = {}) {
     },
 
     commit(message) {
-      const add = run(['add', '-A']);
+      // .gatelane is the bridge's own state. It changes again after the commit,
+      // and a later checkout (ship) refuses to move if that file is in the commit.
+      const add = run(['add', '-A', '--', '.', ':(exclude).gatelane']);
       if (!add.ok) return { ok: false, error: add.stderr };
       const commit = run(['commit', '-m', message]);
       if (!commit.ok) return { ok: false, error: commit.stderr || 'nothing to commit' };

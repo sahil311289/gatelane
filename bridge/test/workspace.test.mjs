@@ -40,6 +40,7 @@ test('several repos branch together, and only dirty ones are committed or shippe
 
   const committed = git.commit('feat: task');
   assert.equal(committed.ok, true);
+  assert.ok(calls.some((call) => call.line.includes(':(exclude).gatelane')));
   assert.deepEqual(committed.repos, ['alpha']);
   assert.equal(calls.filter((call) => call.line.startsWith('commit')).length, 1);
 

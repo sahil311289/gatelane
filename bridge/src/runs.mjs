@@ -303,10 +303,14 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   const gatePassed = gate.ok || !rules.requireGate;
   let commitNote = '';
   if (run.ok && gatePassed && ctx.git) {
+    const queueRel = (values.QUEUE_REPO || '').trim() ? '' : String(values.QUEUE_FILE || 'README.md');
     const groups = ctx.git.changesByRepo?.() ?? null;
-    const changed = groups ? groups.flatMap((group) => group.lines) : ctx.git.changedFiles();
+    const changed = groups
+      ? groups.flatMap((group) => taskChanges(group.lines, group.cwd === values.AGENT_REPO ? queueRel : ''))
+      : taskChanges(ctx.git.changedFiles(), queueRel);
     const scanFiles = groups
-      ? groups.flatMap((group) => group.lines.map((line) => ({ path: join(group.cwd, changedPath(line)) })))
+      ? groups.flatMap((group) => taskChanges(group.lines, group.cwd === values.AGENT_REPO ? queueRel : '')
+          .map((line) => ({ path: join(group.cwd, changedPath(line)) })))
       : changed.map((line) => ({ path: changedPath(line) }));
     let secretProblem = '';
     if (changed.length && values.BLOCK_SECRET_COMMITS !== 'false') {
@@ -745,6 +749,13 @@ async function runGates(values, ctx) {
     if (!result.ok) ok = false;
   }
   return { ok, output: parts.join('\n'), detail: parts.join('; ') };
+}
+
+function taskChanges(lines, queueRel) {
+  return lines.filter((line) => {
+    const path = changedPath(line);
+    return path && !isBridgeOwned(path, queueRel);
+  });
 }
 
 function isBridgeOwned(path, queueRel) {
