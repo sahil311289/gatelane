@@ -3,7 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { isGitRepo, isDirectory } from './detect.mjs';
 
@@ -226,6 +226,17 @@ export function workspaceCwd(values) {
   const workspace = String(values?.AGENT_WORKSPACE ?? '').trim();
   if (repos.length > 1 && workspace) return workspace;
   return repos[0] || String(values?.AGENT_REPO ?? '').trim();
+}
+
+// A chat session has to reach the code and the queue. When the queue repo sits
+// beside the code, the session opens in the folder that holds both.
+export function sessionCwd(values) {
+  const code = workspaceCwd(values);
+  const queue = String(values?.QUEUE_REPO ?? '').trim();
+  if (!code || !queue || queue === code || queue.startsWith(`${code}/`) || code.startsWith(`${queue}/`)) return code;
+  const parent = dirname(code);
+  if (queue === parent || queue.startsWith(`${parent}/`)) return parent;
+  return code;
 }
 
 export function parseGateMap(raw) {

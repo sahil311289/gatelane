@@ -4,20 +4,24 @@ Newest first. Dates are the day the change landed on `main`.
 
 ## Unreleased
 
+### Added
+
+- `/backlog`, `/inprogress`, and `/done` show that section. `/approved_add` and `/approved_add_top` add the rest of the message to the bottom or the top of approved. Backlog, done, and in progress have the same pair. `done 1` still marks an approved task done.
+
 ### Fixed
 
-- Queue changes stay on the commands: `add`, `approve`, `done`, and the rest. A sentence does not edit the queue on its own. Marking a task done still does not merge.
+- A sentence is not a queue command. `add`, `add to approved`, and `add to the top of approved` go to the model as typed. The model is told to do exactly that, and the session can see the queue file. The one-word menu commands stay: `start`, `approve 1,4`, `done 1`, `ship`, `status`, and the rest.
 - `bridges` and `enable N` answer with the bridge list and the pid again. The reply was wrapped twice, so the chat showed `[object Object]` and a bridge could not be started from the chat at all.
 - Phrases are no longer matched against a keyword list before the model is asked. A sentence goes to the chat's Cline session.
-- A sentence can edit the code. A second message while one is running steers that same session.
+- Every bridge tells its session to do exactly what the user wrote. A second message while one is running steers that same session.
 - Talking to the bot returns the model's own reply. The queue counts stay on `status`.
-- Naming a queue in chat works again. "Add tasks to approved:" puts every numbered item in that section, and the same phrasing works for backlog, in progress, and done. The "On it" note no longer cuts the list off after the first item.
+- The "On it" note no longer cuts a list off after the first item.
 - A task with blank lines stays one backlog entry. The next queue edit no longer drops every paragraph after the first blank line. "add this to approved …" approves the task, and a wrapping quote is not part of the brief.
 - Every task is stored as one title line and a brief, in every section. Adding, approving, starting, shipping, and sorting all write that shape, so a paste cannot land as a raw block and a later edit cannot drop the brief.
 
 ### Changed
 
-- A sentence is one Cline session for that Telegram chat, in act mode. Each chat keeps its own session. The only added instruction is to edit the code. A message while it works steers that session, and the reply is edited in place as it grows. `start` and `rework` are still the direct task runs.
+- A sentence is one Cline session for that bot, in act mode. Every bridge uses that rule. Each bot keeps its own session. The instruction is to do exactly what the user wrote. A message while it works steers that session, and the reply is edited in place as it grows. `start` and `rework` are still the direct task runs.
 - A dirty work tree no longer stops `start`; set `ALLOW_DIRTY_TREE=false` to refuse that start.
 - A chat reply is only the answer to that message. The waiting, done, and backlog lists stay on `status`.
 - People can reach Zelo LLC at support@zelo.chat. The README, the quick start, the FAQ, and the security policy list it.

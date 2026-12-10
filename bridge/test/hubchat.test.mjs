@@ -8,17 +8,17 @@ import { actSessionConfig, connectHub, runHubTurn } from '../src/hubchat.mjs';
 import { runOneOff } from '../src/runs.mjs';
 import { createTelegram } from '../src/telegram.mjs';
 
-test('an act session carries only the instruction to edit the code', () => {
+test('an act session carries the instruction to do exactly what was said', () => {
   const config = actSessionConfig({
     cwd: '/work',
     provider: 'openrouter',
     model: 'deepseek/deepseek-v4.1-flash-1017',
     apiKey: 'sk-test',
-    systemPrompt: 'Edit the code.',
+    systemPrompt: 'Do exactly what the user says.',
   });
   assert.equal(config.sessionConfig.mode, 'act');
   assert.equal(config.sessionConfig.rules, '');
-  assert.equal(config.sessionConfig.systemPrompt, 'Edit the code.');
+  assert.equal(config.sessionConfig.systemPrompt, 'Do exactly what the user says.');
   assert.equal(config.runtimeOptions.autoApproveTools, true);
   assert.equal(config.runtimeOptions.enableTools, true);
 });
@@ -139,7 +139,9 @@ test('each telegram chat keeps its own session', async () => {
   assert.equal(await (await runOneOff({ ctx, text: 'two' })).follow(), 'ran s2');
   ctx.chatId = '111';
   assert.equal(await (await runOneOff({ ctx, text: 'again' })).follow(), 'ran s1');
-  assert.deepEqual(created, ['Edit the code.', 'Edit the code.']);
+  assert.match(created[0], /Do exactly what the user says/);
+  assert.match(created[0], /The queue file is/);
+  assert.equal(created[1], created[0]);
   assert.equal(ctx.state.sessions['111'], 's1');
   assert.equal(ctx.state.sessions['222'], 's2');
 });

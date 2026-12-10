@@ -4,9 +4,8 @@
 
 import { spawn } from 'node:child_process';
 
-// The only instruction a conversation carries. The session itself is the
-// Cline Telegram session: act mode, the user's words, no queue and no rulebook.
-export const CODE_RULE = 'Edit the code.';
+// The instruction every bridge gives its chat session. The user's words are the task.
+export const CODE_RULE = 'Do exactly what the user says.';
 
 export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task' }) {
   if (mode === 'chat') return String(task ?? '').trim();

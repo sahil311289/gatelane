@@ -29,24 +29,24 @@ agent never decides on its own what happens next.
 - **In Progress** holds at most `MAX_CONCURRENT_TASKS` tasks (default 1).
 - **Done** is the record: merge branch, gate result, date.
 
-## Lists grow at the bottom
+## Where a new task goes
 
-A new task joins the bottom of the section it is added to, and approving a
-backlog item appends it to approved. Nothing already in a list is pushed down,
-so the oldest approved task stays at the head and is what `start next` runs.
-Done is written the same way, newest record at the bottom, and the summary you
-get in chat reads it from the newest up. `sort now` is the only thing that
-re-orders approved on purpose.
+`/approved_add` and the other `_add` commands put the text at the bottom of
+that section. The `_add_top` commands put it at the top. A sentence is not one
+of those commands: every bot's session does exactly what you wrote, in that
+bot's queue file. Approving a backlog item still appends it to approved, so
+the oldest approved task stays at the head and is what `start next` runs.
+`sort now` re-orders approved on purpose.
 
 ## The commands
 
 | You say | What happens |
 |---|---|
 | `start next` / `start 2` | the head (or that number) of the approved list is branched, run, gated, committed |
+| `backlog` / `inprogress` / `done` | that section, one line each. `done 1` still marks an approved task done |
+| `approved_add` / `approved_add_top` | the text after the command is added to the bottom, or the top, of approved. `backlog`, `done`, and `inprogress` have the same pair |
 | `approve 1,4` | backlog items 1 and 4 move to the bottom of approved, in that order |
 | `done 1` | approved item 1 moves to Done without a run; `mark 1 as done` says the same |
-| `add <text>` | appends to the bottom of the named section, so a new task never jumps one already there. `add to approved`, `add to in progress`, and `add to done` name the section. A numbered list adds each item |
-| `add+approve <text>` | appends and approves in one go |
 | `ship it` | merges the finished branch into the base branch, writes the Done record |
 | `rework <note>` | runs the current task again with your note in the prompt |
 | `status` | counts, what is running, the last gate, when it last sorted |
@@ -56,7 +56,7 @@ re-orders approved on purpose.
 | `bridges` | every bridge on this machine, how many the license service allows, and which are answering |
 | `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here, in one reply |
 | `files`, `diff` | what changed on the branch |
-| anything else | one Cline session for this chat. The only instruction is to edit the code. A message while it works steers that session |
+| anything else | one Cline session for this chat. The model does exactly what you wrote. A message while it works steers that session |
 
 ## Pull requests, when you have a team
 
@@ -90,15 +90,14 @@ it, each task gets its own branch and the bridge runs them in parallel, telling 
 
 ## Talking to it
 
-A sentence goes to one Cline session for that Telegram chat, in act mode. The
-next sentence in the same chat continues it. A different chat gets its own
-session. The only instruction added to the session is to edit the code. A
-message that arrives while it is working is steered into that same turn, and
-the reply is edited in place as it grows.
+A sentence goes to that bot's Cline session, in act mode. This is the same for
+every bridge. The next sentence in the same chat continues it. Each bot keeps
+its own session. Every bot is told to do exactly what you wrote, including a
+change to that bot's queue file. A message that arrives while it is working
+is steered into that same turn, and the reply is edited in place as it grows.
 
 `start` and `rework` still run a task directly, with a branch and the gate.
-Say `stop` to end the run. The queue still changes through `add`, `approve`,
-`done`, and the other commands.
+Say `stop` to end the run. `approve` and `done` still move items by number.
 
 ## When work starts
 

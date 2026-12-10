@@ -1,7 +1,8 @@
 # Task queue
 
-Sole source of truth for what the agent builds. Four sections, nothing else. A
-new task goes at the bottom of the section it is added to.
+Sole source of truth for what the agent builds. Four sections, nothing else. An
+`_add` command puts a new task at the bottom. `_add_top` puts it at the top.
+A sentence is done exactly as it was written.
 
 ### Approved for Execution
 

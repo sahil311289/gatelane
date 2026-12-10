@@ -110,6 +110,77 @@ export async function approvedListText(ctx, { long = false } = {}) {
   ) + note;
 }
 
+const SECTION_LABEL = {
+  approved: 'Approved',
+  backlog: 'Backlog',
+  done: 'Done',
+  inProgress: 'In progress',
+};
+
+function sectionEntries(parsed, section) {
+  const entries = parsed.blocks[section]?.entries ?? [];
+  if (section !== 'inProgress') return entries;
+  return entries.filter((entry) => {
+    const text = entry.text.trim();
+    return text && text !== 'Nothing in progress.';
+  });
+}
+
+function formatSection(section, texts) {
+  const label = SECTION_LABEL[section] || section;
+  if (!texts.length) return `${label} is empty.`;
+  const lines = [`${label} (${texts.length})`];
+  for (let i = 0; i < texts.length; i += 1) {
+    lines.push(`${i + 1}. ${clipWords(taskParts(texts[i]).short)}`);
+  }
+  return lines.join('\n');
+}
+
+async function sectionListText(ctx, section) {
+  if (section === 'approved') return approvedListText(ctx, { long: false });
+  if (sourceKind(ctx) !== 'file' && section === 'backlog' && ctx.source?.listBacklog) {
+    const listed = await ctx.source.listBacklog();
+    if (!listed.ok) return `Could not read the backlog: ${listed.error}`;
+    return formatSection('backlog', (listed.tasks ?? []).map((task) => task.title || task.id));
+  }
+  if (sourceKind(ctx) !== 'file') {
+    return `${SECTION_LABEL[section] || section} is kept in the queue file. This bridge reads ${sourceKind(ctx)}.`;
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  const parsed = readQueue(queue.text);
+  if (!parsed.ok) return `queue is missing: ${parsed.missing.join(', ')}`;
+  return formatSection(section, sectionEntries(parsed, section).map((entry) => entry.text));
+}
+
+async function sectionAddReply({ ctx, command }) {
+  const task = formatTask(command.task);
+  const section = command.section;
+  const label = (SECTION_LABEL[section] || section).toLowerCase();
+  const place = command.top ? 'top' : 'bottom';
+  if (!task) return `${command.top ? `${label}_add_top` : `${label}_add`} needs the task text.`;
+  if (sourceKind(ctx) !== 'file') {
+    if (section !== 'approved' && section !== 'backlog') {
+      return `${sourceKind(ctx)} can add to the backlog or to approved. In progress and done fill in when a task runs.`;
+    }
+    const missing = needsTrackerSupport(ctx, 'add', ctx.source?.create);
+    if (missing) return missing;
+    const created = await ctx.source.create({
+      title: taskParts(task).short,
+      body: task,
+      approve: section === 'approved',
+    });
+    if (!created.ok) return `Could not create it: ${created.error}`;
+    return `Added to the ${place} of ${label}: ${created.task?.id || created.key || 'the tracker'}.`;
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  const added = addToSection(queue.text, section, [task], command.top ? 1 : 0);
+  if (!added.ok) return added.error;
+  const saved = await writeQueueFile(ctx.values, added.text, { commitMessage: `queue: add to ${label}`.slice(0, 72) });
+  return `Added to the ${place} of ${label}.\n${taskParts(task).short}${queueNote(saved.published)}`;
+}
+
 function clipWords(text, max = 12) {
   const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   if (words.length <= max) return words.join(' ');
@@ -166,6 +237,10 @@ export async function handleCommand({ text, ctx }) {
       return { reply: HELP };
     case 'approved':
       return { reply: await approvedListText(ctx, { long: command.detail === 'long' }) };
+    case 'section':
+      return { reply: await sectionListText(ctx, command.section) };
+    case 'sectionAdd':
+      return { reply: await sectionAddReply({ ctx, command }) };
     case 'status':
       return { reply: await statusReply({ ctx }) };
     case 'rules':

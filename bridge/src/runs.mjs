@@ -13,13 +13,13 @@ import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
 import { branchNameFor, queueNote, syncNote } from './git.mjs';
-import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
+import { gateFor, gateSummary, sessionCwd, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
 import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, readQueue, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
-import { readQueueFile, writeQueueFile } from './handlers.mjs';
+import { queuePaths, readQueueFile, writeQueueFile } from './handlers.mjs';
 import { saveState } from './state.mjs';
 
 export async function readRules(values, ctx) {
@@ -352,6 +352,15 @@ function liveReply(telegram) {
   };
 }
 
+export function chatInstruction(values = {}) {
+  const repos = workRepos(values);
+  const queue = queuePaths(values).file;
+  const parts = [CODE_RULE];
+  if (repos.length) parts.push(`The code is in ${repos.join(', ')}.`);
+  if (queue) parts.push(`The queue file is ${queue}.`);
+  return parts.join(' ');
+}
+
 async function runCliChat(ctx, text) {
   const { values } = ctx;
   const minutes = Number(values.TASK_TIMEOUT_MINUTES || 45) || 45;
@@ -359,10 +368,10 @@ async function runCliChat(ctx, text) {
   const run = await (ctx.runCline ?? runCline)({
     args: (ctx.buildArgs ?? buildClineArgs)({
       ...clineOptions(values, prompt, { timeoutMinutes: minutes }),
-      system: CODE_RULE,
+      system: chatInstruction(values),
       act: true,
     }),
-    cwd: workspaceCwd(values),
+    cwd: sessionCwd(values),
     command: values.CLINE_COMMAND || 'cline',
     timeoutMs: minutes * 60_000,
     onChild: (child) => {
@@ -380,7 +389,7 @@ async function ensureHub(ctx) {
   if (ctx.hubClient) return ctx.hubClient;
   const lock = await (ctx.readHubLock ?? readHubLock)();
   if (!lock) return null;
-  const cwd = workspaceCwd(ctx.values);
+  const cwd = sessionCwd(ctx.values);
   const client = await (ctx.connectHub ?? connectHub)({
     ...lock,
     WebSocket: ctx.WebSocket,
@@ -406,7 +415,7 @@ function chatSessions(state) {
 
 async function ensureSession(ctx, client) {
   const { values } = ctx;
-  const cwd = workspaceCwd(values);
+  const cwd = sessionCwd(values);
   const key = chatKey(ctx);
   const sessions = ctx.state ? chatSessions(ctx.state) : {};
   let sessionId = String(sessions[key] ?? '').trim();
@@ -421,7 +430,7 @@ async function ensureSession(ctx, client) {
       provider: values.CLINE_PROVIDER || 'openrouter',
       model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
       apiKey: values.OPENROUTER_API_KEY || '',
-      systemPrompt: CODE_RULE,
+      systemPrompt: chatInstruction(values),
     }));
     sessionId = sessionIdFrom(created);
     if (!sessionId) throw new Error('hub session create returned no session id');
@@ -461,9 +470,10 @@ async function runHubChat(ctx, text, live) {
   return speech;
 }
 
-// A sentence goes to one Cline session, in act mode, and stays there. The next
-// sentence continues it. A sentence that arrives while it is working is steered
-// into that same turn. The only instruction is to edit the code.
+// Every bridge uses this path. A sentence goes to that bot's Cline session, in
+// act mode, and stays there. The next sentence continues it. A sentence that
+// arrives while it is working is steered into that same turn. The instruction
+// for every bot is to do exactly what the user wrote.
 async function runConversation(ctx, text) {
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
   const live = liveReply(ctx.telegram);

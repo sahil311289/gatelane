@@ -227,9 +227,10 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `start N` / `start next` | open approved item N (or the head) and run it |
 | `approved short` | the one-line title of each approved task. A title is written when the task is added, and again on this command if an older task does not have one yet. The same list is sent when a task finishes |
 | `approved long` | the full task text stored under that title |
+| `backlog` / `inprogress` / `done` | that section, one line each. `done 1` still marks an approved task done |
+| `approved_add TEXT` / `approved_add_top TEXT` | add that text to the bottom, or the top, of approved. The same pair exists for `backlog`, `done`, and `inprogress` |
 | `approve 1,4` | move backlog items to the bottom of `Approved for Execution`, in that order |
 | `done 1` | mark approved task 1 `Done` without running it (`mark 1 as done` works too) |
-| `add <text>` | append to the bottom of `Backlog`. Name the section (`add to approved`, `to backlog`, `to in progress`, `to done`). A numbered list adds each item. `add+approve` also approves it |
 | `ship it` | merge the finished branch into `main`, mark the task `Done` |
 | `rework <note>` | re-run the current task with your note |
 | `status` | queue counts, running task, last gate result |
@@ -242,12 +243,13 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
 
-Anything else goes to one Cline session for that Telegram chat, in act mode,
-the same idea as `cline connect telegram`. Each chat keeps its own session.
-The only instruction added to it is to edit the code. A message while it is
+Anything else, on every bridge, goes to that bot's own Cline session, in act
+mode, the same idea as `cline connect telegram`. Each bot keeps its own
+session. Every bot is told to do exactly what you wrote, and it is given that
+bot's queue file so a sentence can change the list. A message while it is
 working steers that same session. The reply is edited in place as it grows.
 `start` and `rework` remain the direct task runs: a branch, the rules, and the
-gate. The queue still changes through the commands above.
+gate.
 
 ## Test it before you trust it
 

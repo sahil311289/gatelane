@@ -1,11 +1,8 @@
-// Slash commands and the exact menu words. Anything else is one Cline session
-// for this chat, with the instruction to edit the code.
-
-import { formatTask, parseAddRoute } from './queue.mjs';
+// The Telegram menu is one word per command. Only those words, and the short
+// argument that belongs to them, are handled here. A sentence goes to the model
+// as it was typed.
 
 const APPROVE = /^approve\s+(.+)$/i;
-const ADD_APPROVE = /^(?:please\s+)?add\+approve\s+([\s\S]+)$/i;
-const ADD = /^(?:please\s+)?add\s+([\s\S]+)$/i;
 const START = /^start(?:\s+(.+))?$/i;
 const REWORK = /^rework\s+([\s\S]+)$/i;
 const BRIDGES = /^\/?(?:bridges|list bridges|bridge list)[.!]?$/i;
@@ -21,6 +18,18 @@ const ENABLE_ALL_BRIDGES = /^(?:enable|turn on|start|run)\s+(?:all|every)\s+(?:(
 const SHIP = /^(ship it|ship|merge it|done it)$/i;
 const MARK_DONE = /^(?:mark|set)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)\s+(?:as\s+)?(?:done|complete[d]?)[.!]?$/i;
 const DONE = /^(?:done|complete|close)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)[.!]?$/i;
+const SECTION_ADD = /^(approved|backlog|done|inprogress)_add(_top)?(?:\s+([\s\S]+))?$/i;
+const SECTION_LIST = {
+  backlog: 'backlog',
+  inprogress: 'inProgress',
+  done: 'done',
+};
+const ADD_SECTION = {
+  approved: 'approved',
+  backlog: 'backlog',
+  done: 'done',
+  inprogress: 'inProgress',
+};
 
 // Shown in the Telegram menu (the "/" button). Names have to be a single
 // lowercase word; the description is what the user reads before tapping.
@@ -37,9 +46,18 @@ export const BOT_COMMANDS = [
   { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
   { command: 'sort', description: 'Re-sort the approved queue' },
   { command: 'ship', description: 'Merge the finished branch and mark the task done' },
-  { command: 'done', description: 'Mark an approved task done: /done 1' },
+  { command: 'done', description: 'Show the done list. /done 1 marks an approved task done' },
+  { command: 'backlog', description: 'Show the backlog' },
+  { command: 'inprogress', description: 'Show what is in progress' },
+  { command: 'approved_add', description: 'Add a task to the bottom of approved' },
+  { command: 'approved_add_top', description: 'Add a task to the top of approved' },
+  { command: 'backlog_add', description: 'Add a task to the bottom of the backlog' },
+  { command: 'backlog_add_top', description: 'Add a task to the top of the backlog' },
+  { command: 'done_add', description: 'Add a task to the bottom of done' },
+  { command: 'done_add_top', description: 'Add a task to the top of done' },
+  { command: 'inprogress_add', description: 'Add a task to the bottom of in progress' },
+  { command: 'inprogress_add_top', description: 'Add a task to the top of in progress' },
   { command: 'approve', description: 'Approve backlog items, for example /approve 1,4' },
-  { command: 'add', description: 'Add tasks. Name backlog, approved, in progress, or done' },
   { command: 'rework', description: 'Run the current task again: /rework your note' },
 ];
 
@@ -84,6 +102,24 @@ export function parseCommand(raw) {
   }
   if (SHIP.test(text)) return { kind: 'ship' };
 
+  const sectionAdd = SECTION_ADD.exec(text);
+  if (sectionAdd) {
+    const task = String(sectionAdd[3] ?? '').trim();
+    const name = `${sectionAdd[1].toLowerCase()}_add${sectionAdd[2] ? '_top' : ''}`;
+    if (!task) {
+      return { kind: 'unknown', text, hint: `${name} needs the task text, e.g. "/${name} fix the login"` };
+    }
+    return {
+      kind: 'sectionAdd',
+      section: ADD_SECTION[sectionAdd[1].toLowerCase()],
+      top: Boolean(sectionAdd[2]),
+      task,
+    };
+  }
+
+  const listed = SECTION_LIST[text.toLowerCase()];
+  if (listed) return { kind: 'section', section: listed };
+
   const markDone = MARK_DONE.exec(text) ?? DONE.exec(text);
   if (markDone) return { kind: 'done', number: Number(markDone[1]) };
 
@@ -92,31 +128,26 @@ export function parseCommand(raw) {
     const target = String(start[1] ?? '').trim().toLowerCase();
     if (!target || target === 'next') return { kind: 'start', target: 'next' };
     const number = Number(target.replace(/^#/, ''));
-    if (Number.isInteger(number) && number > 0) return { kind: 'start', target: number };
-    return { kind: 'unknown', text, hint: 'start takes a number, e.g. "start 2"' };
+    if (Number.isInteger(number) && number > 0 && String(number) === target.replace(/^#/, '')) {
+      return { kind: 'start', target: number };
+    }
+    return { kind: 'message', text: original };
   }
 
   const approve = APPROVE.exec(text);
   if (approve) {
-    const numbers = numbersIn(approve[1]);
+    const numbers = numberList(approve[1]);
     if (numbers.length) return { kind: 'approve', numbers };
-    return { kind: 'unknown', text, hint: 'approve takes backlog numbers, e.g. "approve 1,4"' };
+    return { kind: 'message', text: original };
   }
-
-  const addApprove = ADD_APPROVE.exec(text);
-  if (addApprove) return added('add', addApprove[1], true);
-
-  const add = ADD.exec(text);
-  if (add) return added('add', add[1], false);
 
   const rework = REWORK.exec(text);
   if (rework) return { kind: 'rework', note: rework[1].trim() };
 
   if (/^approve$/i.test(text)) return { kind: 'unknown', text, hint: 'approve takes backlog numbers, e.g. "approve 1,4"' };
-  if (/^add$/i.test(text)) return { kind: 'unknown', text, hint: 'add needs the task text, e.g. "add fix the login"' };
   if (/^rework$/i.test(text)) return { kind: 'unknown', text, hint: 'rework needs a note, e.g. "rework check the empty case"' };
-  if (/^(?:done|complete|close|mark)$/i.test(text)) {
-    return { kind: 'unknown', text, hint: 'done takes an approved task number, e.g. "done 1" or "mark 1 as done"' };
+  if (/^(?:complete|close|mark)$/i.test(text)) {
+    return { kind: 'unknown', text, hint: 'done 1 marks an approved task done. /done shows the done list.' };
   }
 
   return { kind: 'message', text };
@@ -129,85 +160,12 @@ function stripKnownSlash(text) {
   return rest ? `${match[1].toLowerCase()} ${rest}` : match[1].toLowerCase();
 }
 
-// "add task to approved section:" names the queue. A numbered or bulleted list
-// after that is one task per item. A sentence that then contains steps stays one task.
-function added(kind, raw, forceApprove) {
-  const normalized = String(raw ?? '')
-    .replace(/\u00a0/g, ' ')
-    .replace(/\r\n/g, '\n')
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .trim();
-  const routed = routeAdd(normalized);
-  const section = routed.section || (forceApprove ? 'approved' : 'backlog');
-  const tasks = splitTaskList(routed.rest).map((piece) => formatTask(piece)).filter(Boolean);
-  if (!tasks.length) return { kind: 'unknown', text: `${kind} ${raw}`.trim(), hint: 'add needs the task text, e.g. "add fix the login"' };
-  return { kind, task: tasks[0], tasks, approve: section === 'approved', section };
-}
-
-function routeAdd(text) {
-  const peeled = unwrapBlock(text);
-  let routed = parseAddRoute(peeled);
-  if (!routed.section) {
-    const unlabeled = peeled.replace(/^(?:tasks?|items?|ideas?)\s*:\s*/i, '').trim();
-    routed = unlabeled === peeled ? routed : { section: null, rest: unlabeled, leftover: [] };
-  } else {
-    routed = { ...routed, rest: unwrapBlock(routed.rest) };
-  }
-  return routed;
-}
-
-function unwrapBlock(text) {
-  let value = String(text ?? '').trim();
-  for (const quote of ['"', "'"]) {
-    if (value.startsWith(quote) && value.endsWith(quote) && value.length > 2) {
-      value = value.slice(1, -1).trim();
-    }
-  }
-  return value;
-}
-
-// A pure list becomes one task per item. A brief that starts with a sentence
-// stays one task, even when the steps under it are numbered.
-export function splitTaskList(text) {
-  const raw = String(text ?? '').replace(/\r\n/g, '\n').trim();
-  if (!raw) return [];
-  if (!raw.includes('\n')) {
-    const inline = splitInlineList(raw);
-    if (inline) return inline;
-  }
-  const items = [];
-  let current = null;
-  let prose = false;
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) {
-      if (current) current.push('');
-      continue;
-    }
-    const marker = /^(?:\d+[.)]|[-*])\s+(.*)$/.exec(line);
-    if (marker) {
-      if (prose) return [raw];
-      if (current) items.push(current.join('\n').trim());
-      current = [marker[1]];
-      continue;
-    }
-    if (!current) {
-      prose = true;
-      continue;
-    }
-    current.push(line.trim());
-  }
-  if (prose || (!items.length && !current)) return [raw];
-  if (current) items.push(current.join('\n').trim());
-  return items.map((item) => item.trim()).filter(Boolean);
-}
-
-function splitInlineList(text) {
-  if (!/^\d+[.)]\s+/.test(text)) return null;
-  const parts = text.split(/\s+(?=\d+[.)]\s+)/);
-  if (parts.length < 2) return null;
-  const tasks = parts.map((part) => part.replace(/^\d+[.)]\s+/, '').trim()).filter(Boolean);
-  return tasks.length >= 2 ? tasks : null;
+// "approve 1,4" and "approve 1 and 4" are the command. Any other words are a
+// sentence, and the model hears them.
+function numberList(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value || !/^[\d\s,]+(?:\band\b[\d\s,]*)?$/i.test(value)) return [];
+  return numbersIn(value);
 }
 
 function numbersIn(raw) {
@@ -231,8 +189,12 @@ export const HELP = [
   'approved short one-line titles (saved by the model when a task is added)',
   'approved long  the full task text from the queue',
   'approve 1,4    move backlog items into the approved list, in that order',
-  'done 1         mark approved task 1 done without running it ("mark 1 as done" works too)',
-  'add TEXT       add to the backlog. Name the section: "add to approved", "to backlog", "to in progress", "to done". A numbered list adds each item',
+  'done           the done list. "done 1" still marks approved task 1 done',
+  'backlog        the backlog',
+  'inprogress     what is in progress',
+  'approved_add TEXT     add that text to the bottom of approved',
+  'approved_add_top TEXT add that text to the top of approved',
+  'backlog_add, done_add, inprogress_add, and the same names with _top, do that for the other sections',
   'ship it        merge the finished branch and mark the task done',
   'rework NOTE    run the current task again with your note',
   'sort now       re-sort the approved queue',
@@ -245,6 +207,6 @@ export const HELP = [
   'files, diff    what the last task changed',
   'logs           the tail of the newest run log ("logs file" sends it whole)',
   '',
-  'Anything else goes to one Cline session for this chat. The only instruction',
-  'is to edit the code. A message while it works steers that same session.',
+  'Anything else goes to the model as you typed it. The model does exactly that.',
+  'A message while it works steers that same session.',
 ].join('\n');

@@ -49,8 +49,8 @@ not want to be asked).
    checked out if it already exists, so a rework continues where it stopped.
 4. **Prompt.** A picked task gets the repo's `.clinerules`, the branch and the
    gate command in one prompt (`cline.mjs: buildPrompt`). A conversation is the
-   user's words on a hub session whose only added instruction is "Edit the code."
-5. **Run.** The conversation uses one act-mode hub session per Telegram chat.
+   user's words on a hub session. Every bridge uses the same instruction: do exactly what the user says. The session can see that bot's queue file.
+5. **Run.** The conversation uses one act-mode hub session per bot.
    When the hub is down, the same turn runs as `cline --act --auto-approve true --json`
    with that one instruction. A picked task runs `cline --cwd <repo> --model … --auto-approve true --json`
    with a timeout that kills the whole process group if it hangs.

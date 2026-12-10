@@ -179,31 +179,24 @@ test('enable all reports the bridge that would not start', async () => {
   assert.match(reply, /2 started; 0 already answering/);
 });
 
-test('adding a long task stores a one-line title from the model', async () => {
-  const calls = [];
-  const { say, queueText } = await harness({
-    llm: {
-      chat: async ({ messages, forSort }) => {
-        calls.push({ forSort, words: messages.at(-1).content.split(/\s+/).length });
-        return { ok: true, text: 'Add a greeting', model: 'test' };
-      },
+test('a sentence about the queue is handed to the model unchanged', async () => {
+  const prompts = [];
+  const systems = [];
+  const { say, queueText, dir } = await harness({
+    runCline: async (payload) => {
+      prompts.push(payload.args.at(-1));
+      systems.push(payload.args[payload.args.indexOf('--system') + 1]);
+      return { ok: true, exitCode: 0, output: 'Put it at the top of approved.', timedOut: false };
     },
   });
-  const full = 'add a line to README.md saying hello and then explain the export flow in enough words that this is not a title';
-  assert.match(await say(`add+approve ${full}`), /Added and approved\.[^\n]*\nAdd a greeting/);
-  const saved = await queueText();
-  assert.match(saved, /Add a greeting/);
-  assert.match(saved, /gatelane:full/);
-  assert.match(saved, /explain the export flow/);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].forSort, true);
-
-  const short = await say('approved short');
-  assert.match(short, /Add a greeting/);
-  assert.doesNotMatch(short, /explain the export flow/);
-  const long = await say('approved long');
-  assert.match(long, /explain the export flow/);
-  assert.doesNotMatch(long, /gatelane:full/);
+  const before = await queueText();
+  const said = 'Add to the top of approved list: find the next TLS event';
+  const reply = await say(said);
+  assert.match(reply, /top of approved/);
+  assert.equal(prompts[0], said);
+  assert.match(systems[0], /Do exactly what the user says/);
+  assert.match(systems[0], new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.equal(await queueText(), before);
 });
 
 test('approved short is one line, approved long is the full queue text', async () => {
@@ -256,46 +249,43 @@ test('mark 1 as done moves that approved task to Done without a run', async () =
   assert.match(await say('done 9'), /no approved task 9/);
 });
 
-test('add puts a task in the backlog, add+approve runs it next', async () => {
+test('section commands list a section and add at the top or the bottom', async () => {
   const { say, queueText } = await harness();
-  assert.match(await say('add tidy the readme'), /backlog/);
-  assert.match(await queueText(), /tidy the readme/);
+  const backlog = await say('/backlog');
+  assert.match(backlog, /Backlog \(2\)/);
+  assert.match(backlog, /1\. later one/);
+  assert.match(backlog, /2\. later two/);
+  assert.match(await say('/inprogress'), /In progress is empty/);
+  assert.match(await say('/done'), /Done is empty/);
 
-  assert.match(await say('add+approve ship the thing'), /Added and approved/);
-  const after = readQueue(await queueText());
-  assert.equal(after.blocks.approved.entries.length, 3);
+  assert.match(await say('/approved_add watch the deploy'), /Added to the bottom of approved/);
+  assert.match(await say('/approved_add_top find the next event'), /Added to the top of approved/);
+  let after = readQueue(await queueText());
+  assert.match(after.blocks.approved.entries[0].text, /find the next event/);
+  assert.match(after.blocks.approved.entries.at(-1).text, /watch the deploy/);
+  assert.equal(after.blocks.approved.entries.length, 4);
+
+  assert.match(await say('/backlog_add_top a new idea'), /Added to the top of backlog/);
+  assert.match(await say('/inprogress_add watch the deploy'), /Added to the bottom of in progress/);
+  assert.match(await say('/done_add_top shipped the export'), /Added to the top of done/);
+  after = readQueue(await queueText());
+  assert.match(after.blocks.backlog.entries[0].text, /a new idea/);
+  assert.match(after.blocks.inProgress.entries[0].text, /watch the deploy/);
+  assert.match(after.blocks.done.entries[0].text, /shipped the export/);
+
+  const shown = await say('inprogress');
+  assert.match(shown, /In progress \(1\)/);
+  assert.match(shown, /watch the deploy/);
+  assert.match(await say('/approved_add'), /needs the task text/);
 });
 
-test('a named section gets every item in the list', async () => {
+test('add and add+approve are sentences for the model, and the queue stays put', async () => {
   const { say, queueText } = await harness();
-  const reply = await say('Add task to approved section:\n1. Workflow for managed bridge.\n2. Workflow for full 1-time setup.');
-  assert.match(reply, /Added 2 to approved/);
-  assert.match(reply, /1\. Workflow for managed bridge/);
-  assert.match(reply, /2\. Workflow for full 1-time setup/);
-  assert.doesNotMatch(reply, /backlog/);
-  assert.doesNotMatch(reply, /task to approved section/);
-
-  const after = readQueue(await queueText());
-  assert.deepEqual(
-    after.blocks.approved.entries.slice(-2).map((entry) => entry.text),
-    ['Workflow for managed bridge.', 'Workflow for full 1-time setup.'],
-  );
-  assert.match(after.blocks.approved.entries[0].text, /Add export/, 'the older approved task keeps its place');
-  assert.equal(after.blocks.backlog.entries.length, 2);
-
-  const backlog = await say('add tasks to the backlog:\n1. First idea\n2. Second idea');
-  assert.match(backlog, /Added 2 to the backlog/);
-  const listed = readQueue(await queueText());
-  assert.deepEqual(
-    listed.blocks.backlog.entries.slice(-2).map((entry) => entry.text),
-    ['First idea', 'Second idea'],
-  );
-
-  assert.match(await say('add to in progress: watch the deploy'), /Added to in progress/);
-  assert.match(await say('add to done: note the cutoff'), /Added to done/);
-  const placed = readQueue(await queueText());
-  assert.match(placed.blocks.inProgress.entries[0].text, /watch the deploy/);
-  assert.match(placed.blocks.done.entries.at(-1).text, /note the cutoff/);
+  const before = await queueText();
+  assert.match(await say('add tidy the readme'), /agent says hi/);
+  assert.match(await say('add+approve ship the thing'), /agent says hi/);
+  assert.match(await say('Add task to approved section:\n1. Workflow for managed bridge.'), /agent says hi/);
+  assert.equal(await queueText(), before);
 });
 
 test('starting a task moves it, runs the agent and the gate, and reports', async () => {
@@ -375,7 +365,8 @@ test('sort now asks the sorting model and reorders the approved list', async () 
 
 test('an unknown command explains itself, and free text runs the agent', async () => {
   const { say } = await harness();
-  assert.match(await say('start banana'), /start takes a number/);
+  assert.match(await say('start banana'), /agent says hi/);
+  assert.match(await say('done'), /Done is empty/);
   const chat = await say('tidy up the tests');
   assert.match(chat, /agent says hi/);
   assert.doesNotMatch(chat, /Waiting/);
@@ -383,7 +374,7 @@ test('an unknown command explains itself, and free text runs the agent', async (
   assert.doesNotMatch(chat, /Backlog/);
 });
 
-test('a sentence is the prompt, with only the instruction to edit the code', async () => {
+test('a sentence is the prompt, and the model is told to do exactly that', async () => {
   const prompts = [];
   const args = [];
   const { say, queueText } = await harness({
@@ -398,7 +389,7 @@ test('a sentence is the prompt, with only the instruction to edit the code', asy
   const reply = await say('why is it taking so long?');
   assert.match(reply, /Edited the login form/);
   assert.equal(prompts[0], 'why is it taking so long?');
-  assert.equal(args[0][args[0].indexOf('--system') + 1], 'Edit the code.');
+  assert.match(args[0][args[0].indexOf('--system') + 1], /Do exactly what the user says/);
   assert.ok(args[0].includes('--act'));
   assert.equal(args[0][args[0].indexOf('--timeout') + 1], '2700');
   assert.doesNotMatch(prompts[0], /the long task rulebook/);
@@ -518,11 +509,11 @@ test('with a tracker as the source, approve and add go to the tracker', async ()
   const before = await queueText();
 
   assert.match(await say('approve 1'), /Approved in github: Older idea/);
-  assert.match(await say('add a new idea'), /Created gh#99 and approved it|Created .* in the backlog/);
+  assert.match(await say('add a new idea'), /agent says hi/);
   assert.equal(await queueText(), before, 'the queue file was not touched');
   assert.deepEqual(
     source.calls.filter((c) => c[0] !== 'list'),
-    [['backlog'], ['approve', 'gh#9'], ['create', 'a new idea', false]],
+    [['backlog'], ['approve', 'gh#9']],
   );
 });
 

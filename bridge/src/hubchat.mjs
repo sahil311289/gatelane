@@ -1,6 +1,6 @@
 // The same session `cline connect telegram` keeps: one act-mode hub session
-// for the chat. A later message is sent into that session. The only instruction
-// we add is to edit the code.
+// for the chat. A later message is sent into that session. The instruction is
+// to do exactly what the user says.
 
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';

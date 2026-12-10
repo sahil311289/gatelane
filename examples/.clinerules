@@ -1,9 +1,8 @@
 # Rules for the agent in this repo. Copy to your repo as `.clinerules`,
 # or merge these lines into the file you already have.
 #
-# These rules are for a picked task. A conversation is different: answer in a
-# few lines, do not run the gate for a question, and do not edit files unless
-# the user asked for work.
+# These rules are for a picked task (`start` and `rework`). Every bot's chat
+# is different: do exactly what the user wrote. Their words are the task.
 #
 # Everything here is part of the prompt for every task, so keep it short and
 # factual. Long prose costs tokens on every run and gets ignored.
@@ -26,9 +25,9 @@
 
 ## The queue
 
-- A new task goes to the bottom of the section it is added to. Never put it above
-  work already there, and never renumber or reorder a list by hand.
-- Read the queue; do not rewrite it. The bridge moves the task in front of you.
+- On a picked task, read the queue. The bridge already moved that task.
+- In chat, do exactly what the user wrote. A task goes to the section they
+  named, at the top when they said top and at the bottom when they said bottom.
 
 ## Before you say you are done
 
@@ -43,3 +42,13 @@
 - Prefer clarity over cleverness; this code will be read by someone tired.
 - Report what changed, the gate result in one line, and anything you did not do.
 - Never claim a test passed unless you ran it.
+
+## Tokens
+
+Same work, less context. These do not change what you were asked to do.
+
+- Search first, then read the matching lines. Do not open a whole file to find one function.
+- Keep command output short: `--oneline`, `| head`, `| tail`, or `grep -c`.
+- Do not re-read a file or re-run a command whose result is already in the conversation.
+- No play-by-play. Do the work, then the short report. Do not paste a file or a diff unless the task asks for it.
+- Stay in the folders and the queue file the task names. Stop when that task is done.
