@@ -23,6 +23,12 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.deepEqual(parseCommand('/start next'), { kind: 'start', target: 'next' });
   assert.deepEqual(parseCommand('/start 2'), { kind: 'start', target: 2 });
   assert.deepEqual(parseCommand('start'), { kind: 'start', target: 'next' });
+  assert.deepEqual(parseCommand('Work on 3'), { kind: 'start', target: 3 });
+  assert.deepEqual(parseCommand('work on task 3'), { kind: 'start', target: 3 });
+  assert.deepEqual(parseCommand('please do #2'), { kind: 'start', target: 2 });
+  assert.deepEqual(parseCommand('run it'), { kind: 'start', target: 'next' });
+  assert.deepEqual(parseCommand('work on the next one'), { kind: 'start', target: 'next' });
+  assert.equal(parseCommand('work on the managed bridge workflow').kind, 'message');
   assert.equal(parseCommand('/status').kind, 'status');
   assert.deepEqual(parseCommand('/approved').detail, 'short');
   assert.deepEqual(parseCommand('approved short'), { kind: 'approved', detail: 'short' });
@@ -33,19 +39,79 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.equal(parseCommand('/sort').kind, 'sort');
   assert.equal(parseCommand('/ship').kind, 'ship');
   assert.equal(parseCommand('/ship it').kind, 'ship');
+  assert.equal(parseCommand('done it').kind, 'ship');
+  assert.deepEqual(parseCommand('done 1'), { kind: 'done', number: 1 });
+  assert.deepEqual(parseCommand('/done 1'), { kind: 'done', number: 1 });
+  assert.deepEqual(parseCommand('mark 1 as done'), { kind: 'done', number: 1 });
+  assert.deepEqual(parseCommand('mark task 2 as done.'), { kind: 'done', number: 2 });
+  assert.deepEqual(parseCommand('1 is done'), { kind: 'done', number: 1 });
+  assert.deepEqual(parseCommand('task 2 finished'), { kind: 'done', number: 2 });
+  assert.deepEqual(parseCommand('i finished 3'), { kind: 'done', number: 3 });
+  assert.equal(parseCommand('mark the shell script as done').kind, 'message');
+  assert.equal(parseCommand('done').kind, 'unknown');
+  assert.deepEqual(parseCommand("what's the status?"), { kind: 'status' });
+  assert.deepEqual(parseCommand('where are we?'), { kind: 'status' });
+  assert.deepEqual(parseCommand('what is left'), { kind: 'status' });
+  assert.deepEqual(parseCommand('how is it going?'), { kind: 'status' });
+  assert.deepEqual(parseCommand('status of task 1'), { kind: 'status' });
+  assert.deepEqual(parseCommand('what is the status of item 2?'), { kind: 'status' });
+  assert.deepEqual(parseCommand('show me the queue'), { kind: 'status' });
+  assert.deepEqual(parseCommand("what's in the queue?"), { kind: 'status' });
+  assert.deepEqual(parseCommand("what's waiting"), { kind: 'approved', detail: 'short' });
+  assert.equal(parseCommand('why is it taking so long?').kind, 'message');
   assert.deepEqual(parseCommand('/approve 1,4'), { kind: 'approve', numbers: [1, 4] });
   assert.equal(parseCommand('/approve').kind, 'unknown');
   assert.equal(parseCommand('/add fix the login').kind, 'add');
   assert.deepEqual(parseCommand('add this to approved task:\n“Set the Stripe env on the VPS”'), {
     kind: 'add',
     task: 'Set the Stripe env on the VPS',
+    tasks: ['Set the Stripe env on the VPS'],
     approve: true,
+    section: 'approved',
   });
   assert.equal(parseCommand('add to approved: fix the login').approve, true);
   assert.equal(parseCommand('add to approved: fix the login').task, 'fix the login');
+  assert.equal(parseCommand('add to approved fix the login').task, 'fix the login');
+  assert.equal(parseCommand('add to approved fix the login').section, 'approved');
   assert.equal(parseCommand('/rework check the empty case').kind, 'rework');
   assert.equal(parseCommand('/logs file').asFile, true);
   assert.equal(parseCommand('/Users/me/repo').kind, 'message');
+});
+
+test('a numbered list lands in the section that was named', () => {
+  const first = parseCommand('Add task to approved section:\n1. Workflow for managed bridge.\n2. Workflow for full 1-time setup.');
+  assert.equal(first.section, 'approved');
+  assert.equal(first.approve, true);
+  assert.deepEqual(first.tasks, ['Workflow for managed bridge.', 'Workflow for full 1-time setup.']);
+
+  const second = parseCommand('Add tasks to approved:\n1. Workflow for managed bridge.\n2. Workflow for full 1-time setup.');
+  assert.deepEqual(second.tasks, first.tasks);
+  assert.equal(second.section, 'approved');
+
+  const backlog = parseCommand('add to the backlog:\n- first idea\n- second idea');
+  assert.equal(backlog.section, 'backlog');
+  assert.equal(backlog.approve, false);
+  assert.deepEqual(backlog.tasks, ['first idea', 'second idea']);
+
+  const running = parseCommand('add to in progress:\n1. watch the deploy\n2. check the logs');
+  assert.equal(running.section, 'inProgress');
+  assert.deepEqual(running.tasks, ['watch the deploy', 'check the logs']);
+
+  const done = parseCommand('add to done: note the cutoff');
+  assert.equal(done.section, 'done');
+  assert.equal(done.task, 'note the cutoff');
+});
+
+test('steps under a sentence stay one task, and a section mention inside the brief stays', () => {
+  const steps = parseCommand('add to approved: Fix the login form.\n1. Reject an empty email.\n2. Show the error under the field.');
+  assert.equal(steps.tasks.length, 1);
+  assert.match(steps.task, /Fix the login form/);
+  assert.match(steps.task, /Reject an empty email/);
+  assert.match(steps.task, /Show the error under the field/);
+
+  const mentioned = parseCommand('add+approve Add these three to the backlog and restart the service');
+  assert.equal(mentioned.section, 'approved');
+  assert.match(mentioned.task, /^Add these three to the backlog and restart the service$/);
 });
 
 test('setMyCommands publishes the menu', async () => {

@@ -29,7 +29,7 @@ const QUEUE = [
   '',
 ].join('\n');
 
-async function harness({ values = {}, state = {}, llm, git, runCline, runGate } = {}) {
+async function harness({ values = {}, state = {}, llm, git, runCline, runGate, readRules } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-bridge-'));
   await writeFile(join(dir, 'QUEUE.md'), QUEUE);
   const ctx = {
@@ -50,7 +50,7 @@ async function harness({ values = {}, state = {}, llm, git, runCline, runGate } 
     git,
     runCline: runCline ?? (async () => ({ ok: true, exitCode: 0, output: 'agent says hi', timedOut: false })),
     runGate: runGate ?? (async () => ({ ok: true, output: 'ok' })),
-    readRules: async () => 'never commit to main',
+    readRules: readRules ?? (async () => 'never commit to main'),
   };
   const say = async (text) => (await handleCommand({ text, ctx })).reply;
   const queueText = async () => readFile(join(dir, 'QUEUE.md'), 'utf8');
@@ -111,18 +111,35 @@ test('status reports the queue and the last gate', async () => {
   const { say } = await harness({ state: { lastGate: 'passed' } });
   const reply = await say('status');
   assert.match(reply, /approved 2 · in progress 0/);
+  assert.match(reply, /Waiting:\n1\. \*\*Add export/);
+  assert.match(reply, /2 tasks are approved and 1 can run at a time/);
   assert.match(reply, /last gate: passed/);
   assert.match(reply, /never sorted/);
 });
 
-test('approve moves backlog items in the order given and writes the file', async () => {
+test('approve moves backlog items to the bottom of approved, in the order given', async () => {
   const { say, queueText } = await harness();
   assert.match(await say('approve 2,1'), /Approved 2, 1/);
   const after = readQueue(await queueText());
   assert.deepEqual(
-    after.blocks.approved.entries.slice(0, 2).map((e) => e.text),
+    after.blocks.approved.entries.slice(-2).map((e) => e.text),
     ['later two', 'later one'],
   );
+});
+
+test('mark 1 as done moves that approved task to Done without a run', async () => {
+  const { say, queueText } = await harness();
+  assert.match(await say('mark 1 as done'), /Marked approved task 1 done/);
+  const after = readQueue(await queueText());
+  assert.equal(after.blocks.approved.entries.length, 1);
+  assert.match(after.blocks.approved.entries[0].text, /Fix login/);
+  assert.equal(after.blocks.inProgress.entries.length, 0);
+  const recorded = after.blocks.done.entries.at(-1).text;
+  assert.match(recorded, /Add export/);
+  assert.match(recorded, /marked done from chat/);
+  assert.doesNotMatch(recorded, /agent says hi/);
+
+  assert.match(await say('done 9'), /no approved task 9/);
 });
 
 test('add puts a task in the backlog, add+approve runs it next', async () => {
@@ -133,6 +150,38 @@ test('add puts a task in the backlog, add+approve runs it next', async () => {
   assert.match(await say('add+approve ship the thing'), /Added and approved/);
   const after = readQueue(await queueText());
   assert.equal(after.blocks.approved.entries.length, 3);
+});
+
+test('a named section gets every item in the list', async () => {
+  const { say, queueText } = await harness();
+  const reply = await say('Add task to approved section:\n1. Workflow for managed bridge.\n2. Workflow for full 1-time setup.');
+  assert.match(reply, /Added 2 to approved/);
+  assert.match(reply, /1\. Workflow for managed bridge/);
+  assert.match(reply, /2\. Workflow for full 1-time setup/);
+  assert.doesNotMatch(reply, /backlog/);
+  assert.doesNotMatch(reply, /task to approved section/);
+
+  const after = readQueue(await queueText());
+  assert.deepEqual(
+    after.blocks.approved.entries.slice(-2).map((entry) => entry.text),
+    ['Workflow for managed bridge.', 'Workflow for full 1-time setup.'],
+  );
+  assert.match(after.blocks.approved.entries[0].text, /Add export/, 'the older approved task keeps its place');
+  assert.equal(after.blocks.backlog.entries.length, 2);
+
+  const backlog = await say('add tasks to the backlog:\n1. First idea\n2. Second idea');
+  assert.match(backlog, /Added 2 to the backlog/);
+  const listed = readQueue(await queueText());
+  assert.deepEqual(
+    listed.blocks.backlog.entries.slice(-2).map((entry) => entry.text),
+    ['First idea', 'Second idea'],
+  );
+
+  assert.match(await say('add to in progress: watch the deploy'), /Added to in progress/);
+  assert.match(await say('add to done: note the cutoff'), /Added to done/);
+  const placed = readQueue(await queueText());
+  assert.match(placed.blocks.inProgress.entries[0].text, /watch the deploy/);
+  assert.match(placed.blocks.done.entries.at(-1).text, /note the cutoff/);
 });
 
 test('starting a task moves it, runs the agent and the gate, and reports', async () => {
@@ -191,7 +240,7 @@ test('ship it merges, records Done and clears In Progress', async () => {
   assert.equal(merged[0].branch, 'agent/add-export-csv-please');
   const after = readQueue(await queueText());
   assert.equal(after.blocks.inProgress.entries.length, 0);
-  assert.match(after.blocks.done.entries[0].text, /merged `agent\/add-export-csv-please`/);
+  assert.match(after.blocks.done.entries.at(-1).text, /merged `agent\/add-export-csv-please`/);
 });
 
 test('sort now asks the sorting model and reorders the approved list', async () => {
@@ -213,28 +262,101 @@ test('sort now asks the sorting model and reorders the approved list', async () 
 test('an unknown command explains itself, and free text runs the agent', async () => {
   const { say } = await harness();
   assert.match(await say('start banana'), /start takes a number/);
-  assert.match(await say('tidy up the tests'), /Done\./);
+  const chat = await say('tidy up the tests');
+  assert.match(chat, /agent says hi/);
+  assert.match(chat, /Waiting/);
+  assert.match(chat, /Fix login/);
 });
 
-// The one-off prompt used to name README.md whatever QUEUE_FILE said, so the
-// agent was pointed at the project's own README instead of the queue.
-test('a one-off instruction names the queue file that is actually configured', async () => {
+test('a chat prompt names the queue file and lets the agent change the repo', async () => {
   const prompts = [];
+  const args = [];
   const { say } = await harness({
-    runCline: async ({ args }) => {
-      prompts.push(args.at(-1));
-      return { ok: true, exitCode: 0, output: 'nothing to do', timedOut: false };
+    runCline: async (payload) => {
+      prompts.push(payload.args.at(-1));
+      args.push(payload.args);
+      const task = payload.args.at(-1);
+      const output = /what about the login/.test(task) ? 'The login task is still waiting.' : 'I can change that here.';
+      return { ok: true, exitCode: 0, output, timedOut: false };
     },
   });
-  assert.match(await say('clear the backlog'), /Done\./);
-  assert.equal(prompts.length, 1);
+  assert.match(await say('clear the backlog'), /I can change that here/);
+  assert.match(await say('what about the login'), /login task is still waiting/);
   assert.match(prompts[0], /The queue file is `QUEUE\.md`/);
   assert.doesNotMatch(prompts[0], /README\.md/);
-  assert.match(prompts[0], /# The task\nclear the backlog/);
-  assert.match(prompts[0], /Do not change the task queue/);
+  assert.match(prompts[0], /Look it up online/);
+  assert.match(prompts[0], /Commit only when they asked/);
+  assert.match(prompts[0], /bottom of its section/);
+  assert.match(prompts[0], /Fix login/);
+  assert.doesNotMatch(prompts[0], /Before you finish, run/);
+  assert.match(prompts[1], /User: clear the backlog/);
+  assert.match(prompts[1], /# The task\nwhat about the login/);
+  assert.equal(args[0][args[0].indexOf('--timeout') + 1], '600');
 });
 
-// A fake tracker: enough for the bridge to pull, claim and complete.
+test('a question runs the agent without the task rulebook or the gate', async () => {
+  const prompts = [];
+  let ruleReads = 0;
+  const { say } = await harness({
+    readRules: async () => {
+      ruleReads += 1;
+      return 'the long task rulebook';
+    },
+    runCline: async (payload) => {
+      prompts.push(payload.args.at(-1));
+      return { ok: true, exitCode: 0, output: 'It was waiting on the test suite.', timedOut: false };
+    },
+  });
+  const reply = await say('why is it taking so long?');
+  assert.match(reply, /waiting on the test suite/);
+  assert.equal(ruleReads, 0);
+  assert.match(prompts[0], /unless they asked for tests/);
+  assert.doesNotMatch(prompts[0], /the long task rulebook/);
+  assert.doesNotMatch(prompts[0], /Before you finish, run/);
+  assert.match(prompts[0], /# Queue right now/);
+  assert.match(reply, /approved 2 · in progress 0 · done 0 · backlog 2/);
+});
+
+test('a request to change code runs the agent', async () => {
+  let chatCalls = 0;
+  let agentRuns = 0;
+  const { say } = await harness({
+    llm: {
+      async chat() {
+        chatCalls += 1;
+        return { ok: true, text: 'should not be used', model: 'test' };
+      },
+    },
+    runCline: async () => {
+      agentRuns += 1;
+      return { ok: true, exitCode: 0, output: 'fixed the login', timedOut: false };
+    },
+  });
+  assert.match(await say('fix the login form'), /fixed the login/);
+  assert.equal(chatCalls, 0);
+  assert.equal(agentRuns, 1);
+});
+
+test('a second message does not start another agent while one is running', async () => {
+  let release;
+  const started = new Promise((resolve) => { release = resolve; });
+  let agentRuns = 0;
+  const { say } = await harness({
+    runCline: async () => {
+      agentRuns += 1;
+      await started;
+      return { ok: true, exitCode: 0, output: 'done the first', timedOut: false };
+    },
+  });
+  const first = say('fix the login form');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(await say('also look this up'), /Still on the last message/);
+  release();
+  assert.match(await first, /done the first/);
+  assert.equal(agentRuns, 1);
+});
+
+
 function fakeSource({ tasks = [{ id: 'gh#12', number: 12, title: 'Add export', url: 'u' }], backlog = [] } = {}) {
   const backlogTasks = backlog;
   const calls = [];
@@ -307,6 +429,18 @@ test('with a tracker as the source, approve and add go to the tracker', async ()
     source.calls.filter((c) => c[0] !== 'list'),
     [['backlog'], ['approve', 'gh#9'], ['create', 'a new idea', false]],
   );
+});
+
+test('with a tracker as the source, done marks the approved task complete', async () => {
+  const source = fakeSource({ tasks: [{ id: 'gh#12', number: 12, title: 'Add export', url: 'u' }] });
+  const { say, ctx, queueText } = await harness({ values: { TASK_SOURCE: 'github' } });
+  ctx.source = source;
+  const before = await queueText();
+
+  assert.match(await say('mark 1 as done'), /Marked approved task 1 done in github: Add export/);
+  assert.equal(await queueText(), before, 'the queue file was not touched');
+  assert.deepEqual(source.calls, [['list', 'approved'], ['complete', 'gh#12', '']]);
+  assert.match(await say('done 2'), /no approved task 2/);
 });
 
 test("with a tracker as the source, sort records a daily order and start follows it", async () => {

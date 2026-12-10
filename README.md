@@ -97,7 +97,7 @@ you want to change.
 | `scripts/wizard.mjs` | The interactive setup. Every value, checked live, ending in a working `.env`. |
 | `bridge/` | Zero-dependency Node bridge: long-polls Telegram, runs `cline` in a repo, sends the answer back. Text, photos, approvals. |
 | `.clinerules` | The workflow the agent lives by: one task at a time, a branch per task, tests before review, never commit to `main`. |
-| `docs/workflow.md` | The queue: `Approved for Execution`, `In Progress` (cap 1), `Done`, `Backlog`, and the commands `start N`, `approve 1,4`, `add A`, `add+approve A`. |
+| `docs/workflow.md` | The queue: `Approved for Execution`, `In Progress` (cap 1), `Done`, `Backlog`, and the commands `start N`, `approve 1,4`, `done 1`, `add A`, `add+approve A`. |
 | `docs/the-stack.md` | The models we use, the fallback order, and when a local model is good enough. |
 | `stack/` | `docker compose` for a local model (Ollama) and the env it needs. |
 | `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git` and repo access, with a fix for each failure. |
@@ -165,6 +165,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `BRANCH_PREFIX` | `agent/` | every task branch |
 | `SORT_TIME` | | unused: reply `sort now` when you want the queue reordered |
 | `TASK_TIMEOUT_MINUTES` | `45` | how long one task may run before it is killed |
+| `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed; never longer than the task timeout |
 | `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR |
 | `MAX_TASKS_PER_DAY` | `0` | daily cap on tasks; `0` means no cap |
 | `MAX_RUN_MINUTES_PER_DAY` | `0` | daily cap on agent minutes, which is what a run costs in wall time |
@@ -222,11 +223,12 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 
 | Message | Effect |
 |---|---|
-| `start N` / `start next` | open approved item N (or the head) and run it |
+| `start N` / `work on N` / `start next` | open approved item N (or the head) and run it |
 | `approved short` | the one-line title of each approved task. A title is written when the task is added, and again on this command if an older task does not have one yet. The same list is sent when a task finishes |
 | `approved long` | the full task text stored under that title |
-| `approve 1,4` | move backlog items into `Approved for Execution`, in that order |
-| `add <text>` | append to `Backlog` (`add+approve <text>` also approves it) |
+| `approve 1,4` | move backlog items to the bottom of `Approved for Execution`, in that order |
+| `done 1` | mark approved task 1 `Done` without running it (`mark 1 as done` works too) |
+| `add <text>` | append to the bottom of `Backlog`. Name the section (`add to approved`, `to backlog`, `to in progress`, `to done`). A numbered list adds each item. `add+approve` also approves it |
 | `ship it` | merge the finished branch into `main`, mark the task `Done` |
 | `rework <note>` | re-run the current task with your note |
 | `status` | queue counts, running task, last gate result |
@@ -237,13 +239,16 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
 
-Anything else is passed to Cline as a one-off instruction in `AGENT_REPO`.
+Anything else goes to the agent in the work repo, the same way a direct chat
+did. It can change rules, code, and the queue, commit when you ask, and look
+things up online. A new task goes at the bottom of its section. It does not
+run the test suite unless you ask. `start` and `rework` are the gated task runs.
 
 ## Test it before you trust it
 
 ```sh
 make lint     # parse every file, exactly what CI runs first
-make test     # 129 tests, ~2 seconds, no network
+make test     # the bridge tests, no network
 make smoke    # the whole loop end to end: fake Telegram, throwaway repo, fake agent
 make doctor   # your .env, your token, your repos, your model
 ```

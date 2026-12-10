@@ -29,13 +29,23 @@ agent never decides on its own what happens next.
 - **In Progress** holds at most `MAX_CONCURRENT_TASKS` tasks (default 1).
 - **Done** is the record: merge branch, gate result, date.
 
+## Lists grow at the bottom
+
+A new task joins the bottom of the section it is added to, and approving a
+backlog item appends it to approved. Nothing already in a list is pushed down,
+so the oldest approved task stays at the head and is what `start next` runs.
+Done is written the same way, newest record at the bottom, and the summary you
+get in chat reads it from the newest up. `sort now` is the only thing that
+re-orders approved on purpose.
+
 ## The commands
 
 | You say | What happens |
 |---|---|
-| `start next` / `start 2` | the head (or number) of the approved list is branched, run, gated, committed |
-| `approve 1,4` | backlog items 1 and 4 move to the front of approved, in that order |
-| `add <text>` | appends to the backlog |
+| `start next` / `start 2` / `work on 3` | the head (or that number) of the approved list is branched, run, gated, committed |
+| `approve 1,4` | backlog items 1 and 4 move to the bottom of approved, in that order |
+| `done 1` | approved item 1 moves to Done without a run; `mark 1 as done` says the same |
+| `add <text>` | appends to the bottom of the named section, so a new task never jumps one already there. `add to approved`, `add to in progress`, and `add to done` name the section. A numbered list adds each item |
 | `add+approve <text>` | appends and approves in one go |
 | `ship it` | merges the finished branch into the base branch, writes the Done record |
 | `rework <note>` | runs the current task again with your note in the prompt |
@@ -44,7 +54,7 @@ agent never decides on its own what happens next.
 | `sort now` | re-sort the approved list today |
 | `stop` | kill the running agent |
 | `files`, `diff` | what changed on the branch |
-| anything else | a one-off instruction to the agent, no queue changes |
+| anything else | the agent does it: rules, code, the queue, a commit when you ask, or a lookup. It does not run the test suite unless you ask |
 
 ## Pull requests, when you have a team
 
@@ -75,6 +85,19 @@ implicit.
 because two agents in one working tree overwrite each other's edits. If you raise
 it, each task gets its own branch and the bridge runs them in parallel, telling you
 `Ran in parallel (n still open)`.
+
+## Talking to it
+
+Any message that is not a command goes to the agent. It gets the queue and the
+last few turns, and it can change rules, code, and the queue, commit when you
+ask, and look things up online. A new task goes at the bottom of its section.
+The prompt does not tell it to run the test suite; a question or a queue edit
+is not a build. `CHAT_TIMEOUT_MINUTES` (default 10) caps that run, and is never
+longer than `TASK_TIMEOUT_MINUTES`.
+
+`start` and `rework` are the other path: a branch, the task rulebook, and the
+gate. A second message while one agent is running does not start another one.
+Say `stop` to end the one that is running.
 
 ## When work starts
 

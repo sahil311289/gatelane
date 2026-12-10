@@ -80,7 +80,8 @@ With `TASK_SOURCE=github` or `jira`, every queue command has a tracker form:
 |---|---|---|
 | `start next` / `start N` | the approved issue (by label), claimed to in-progress, commented and moved to done | the approved issue (by JQL), transitioned to in-progress, commented, transitioned to done |
 | `approve 1,4` | backlog = open issues **without** the approved label; approving adds `gatelane:approved` | backlog = `JIRA_JQL_BACKLOG` (default: status "Backlog"); approving transitions to `JIRA_STATUS_APPROVED` |
-| `add <text>` | creates an issue, labelled approved when you say `add+approve` | creates an issue in `JIRA_PROJECT_KEY`, transitioned when you say `add+approve` |
+| `done 1` | the approved issue is commented and moved to done, without a run | the approved issue is commented and transitioned to `JIRA_STATUS_DONE`, without a run |
+| `add <text>` | creates an issue, labelled approved when you say `add+approve` or `add to approved`. A numbered list creates one issue per item. In progress and done are not created from chat | creates an issue in `JIRA_PROJECT_KEY`, transitioned when you say `add+approve` or `add to approved`. A numbered list creates one issue per item |
 | `status` | `tasks from: github`, how many are approved, the first three titles | same, for Jira |
 | `sort now` | ranks the approved list and records today's order in `.gatelane/order.json`; `start next` follows it | same |
 

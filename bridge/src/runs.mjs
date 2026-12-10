@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import { buildClineArgs, buildPrompt, runCline } from './cline.mjs';
+import { agentSpeech, buildClineArgs, buildPrompt, runCline } from './cline.mjs';
 import { evidenceDirFor, postEvidence } from './evidence.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
@@ -15,7 +15,7 @@ import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, readQueue, taskParts } from './queue.mjs';
+import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, queueSnapshot, readQueue, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { readQueueFile, writeQueueFile } from './handlers.mjs';
@@ -46,20 +46,41 @@ export async function runGateCommand(spec, cwd) {
   };
 }
 
-function clineOptions(values, prompt) {
+function clineOptions(values, prompt, { timeoutMinutes } = {}) {
+  const minutes = Number(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES ?? 45) || 45;
   return {
     prompt,
     cwd: workspaceCwd(values),
     model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
     provider: values.CLINE_PROVIDER || '',
     apiKey: values.OPENROUTER_API_KEY || '',
-    timeoutSeconds: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60,
+    timeoutSeconds: minutes * 60,
     json: values.CLINE_JSON !== 'false',
     extraArgs: (values.CLINE_EXTRA_ARGS || '').split(' ').filter(Boolean),
   };
 }
 
-export async function runStart({ ctx, target, note = '', rework = false, automatic = false }) {
+const BUSY = 'Still on the last message. Say stop to end it.';
+
+export function chatTimeoutMinutes(values = {}) {
+  const asked = Number(values.CHAT_TIMEOUT_MINUTES);
+  const chat = Number.isFinite(asked) && asked > 0 ? asked : 10;
+  const task = Number(values.TASK_TIMEOUT_MINUTES);
+  const ceiling = Number.isFinite(task) && task > 0 ? task : 45;
+  return Math.min(chat, ceiling);
+}
+
+export async function runStart(args) {
+  if (args.ctx?.state?.agentBusy) return BUSY;
+  if (args.ctx?.state) args.ctx.state.agentBusy = true;
+  try {
+    return await runStartWork(args);
+  } finally {
+    if (args.ctx?.state) args.ctx.state.agentBusy = false;
+  }
+}
+
+async function runStartWork({ ctx, target, note = '', rework = false, automatic = false }) {
   const { values, state, source } = ctx;
   const startedAt = Date.now();
   const startedAtRef = { value: startedAt };
@@ -283,24 +304,59 @@ async function queueSummary(ctx) {
   return `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`;
 }
 
+function rememberChat(state, role, text) {
+  const said = String(text ?? '').trim();
+  if (!state || !said) return;
+  const turns = Array.isArray(state.chat) ? state.chat : [];
+  turns.push({ role, text: said.slice(0, 1500) });
+  state.chat = turns.slice(-8);
+}
+
+async function queuePicture(ctx) {
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  const cap = readWorkflowRules(ctx.values).maxConcurrentTasks;
+  return queueSnapshot(queue.text, { cap });
+}
+
 export async function runOneOff({ ctx, text }) {
-  const { values } = ctx;
-  const prompt = buildPrompt({
-    task: text,
-    rules: await readRules(values, ctx),
-    queueFile: values.QUEUE_FILE || 'README.md',
-    gateCommand: gateSummary(values),
-    repos: workRepos(values),
-    extra: 'This is a one-off instruction. Do not change the task queue, and do not commit unless asked.',
-  });
-  const run = await (ctx.runCline ?? runCline)({
-    args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt)),
-    cwd: workspaceCwd(values),
-    command: values.CLINE_COMMAND || 'cline',
-    timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
-  });
-  const head = run.ok ? 'Done.' : `Stopped (${run.error || 'the agent did not finish'}).`;
-  return `${head}\n\n${await queueSummary(ctx)}`;
+  if (ctx.state?.agentBusy) return BUSY;
+  if (ctx.state) ctx.state.agentBusy = true;
+  try {
+    const { values } = ctx;
+    const picture = await queuePicture(ctx);
+    const prior = Array.isArray(ctx.state?.chat) ? ctx.state.chat.slice(-6) : [];
+    const minutes = chatTimeoutMinutes(values);
+    const prompt = buildPrompt({
+      mode: 'chat',
+      task: text,
+      queueFile: values.QUEUE_FILE || 'README.md',
+      queueText: picture,
+      history: prior,
+      repos: workRepos(values),
+    });
+    const run = await (ctx.runCline ?? runCline)({
+      args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt, { timeoutMinutes: minutes })),
+      cwd: workspaceCwd(values),
+      command: values.CLINE_COMMAND || 'cline',
+      timeoutMs: minutes * 60_000,
+      onChild: (child) => {
+        if (ctx.state) ctx.state.childKill = () => child.kill('SIGTERM');
+      },
+    });
+    const speech = agentSpeech(run.output);
+    const body = speech || (run.ok
+      ? 'The model finished without a reply of its own.'
+      : `Stopped before answering (${run.error || 'no exit code'}).`);
+    rememberChat(ctx.state, 'user', text);
+    rememberChat(ctx.state, 'assistant', speech || body);
+    return `${body}\n\n${picture}`;
+  } finally {
+    if (ctx.state) {
+      ctx.state.agentBusy = false;
+      ctx.state.childKill = null;
+    }
+  }
 }
 
 export async function runShip({ ctx }) {

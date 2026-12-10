@@ -13,26 +13,35 @@ export function statePath(values = {}) {
 
 export async function readState(values, { read = readFile } = {}) {
   const path = statePath(values);
-  if (!path) return { ok: true, offset: 0, seen: [] };
+  if (!path) return { ok: true, offset: 0, seen: [], chat: [] };
   try {
     const parsed = JSON.parse(await read(path, 'utf8'));
     return {
       ok: true,
       offset: Number(parsed.offset ?? 0) || 0,
       seen: Array.isArray(parsed.seen) ? parsed.seen.map(String) : [],
+      chat: cleanChat(parsed.chat),
     };
   } catch {
-    return { ok: true, offset: 0, seen: [] };
+    return { ok: true, offset: 0, seen: [], chat: [] };
   }
 }
 
-export async function saveState(values, { offset = 0, seen = [] } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
+export async function saveState(values, { offset = 0, seen = [], chat = [] } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
   const path = statePath(values);
   if (!path) return { ok: false, error: 'no queue repo to keep state in' };
   await mkdirImpl(dirname(path), { recursive: true });
-  const payload = { offset: Number(offset) || 0, seen: seen.slice(-200) };
+  const payload = { offset: Number(offset) || 0, seen: seen.slice(-200), chat: cleanChat(chat) };
   await write(path, `${JSON.stringify(payload, null, 2)}\n`);
   return { ok: true, path };
+}
+
+function cleanChat(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((turn) => turn && (turn.role === 'user' || turn.role === 'assistant') && String(turn.text ?? '').trim())
+    .slice(-8)
+    .map((turn) => ({ role: turn.role, text: String(turn.text).trim().slice(0, 1500) }));
 }
 
 // A handled message is remembered by update id and by chat+message id, because

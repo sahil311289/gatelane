@@ -27,6 +27,7 @@ export const ENV_KEYS = [
   'LOCAL_LLM_MODEL',
   'MODEL_ORDER',
   'TASK_TIMEOUT_MINUTES',
+  'CHAT_TIMEOUT_MINUTES',
   'SORT_TIME',
   'MAX_CONCURRENT_TASKS',
   'AUTO_START_NEXT',
@@ -192,6 +193,7 @@ export function envSummary(values) {
     ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
     ['Local model', values.LOCAL_LLM_MODEL || '(not set)'],
     ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
+    ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
     ['Evidence dir', values.EVIDENCE_DIR || './evidence'],
   ];
 }

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { HELP, parseCommand } from './commands.mjs';
 import { publishQueueFile, queueNote } from './git.mjs';
-import { addBacklog, approveBacklog, cleanShort, formatTask, needsSummary, queueCounts, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
+import { addToSection, approveBacklog, cleanShort, completeApproved, formatTask, needsSummary, queueSnapshot, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
 import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
 import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
@@ -171,6 +171,8 @@ export async function handleCommand({ text, ctx }) {
       };
     case 'approve':
       return approveReply({ ctx, command });
+    case 'done':
+      return doneReply({ ctx, command });
     case 'add':
       return addReply({ ctx, command });
     case 'sort':
@@ -251,9 +253,8 @@ async function statusReply({ ctx }) {
   }
   const queue = await readQueueFile(ctx.values, ctx);
   if (!queue.ok) return queue.error;
-  const counts = queueCounts(queue.text);
   const lines = [
-    `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`,
+    queueSnapshot(queue.text, { cap: readWorkflowRules(ctx.values).maxConcurrentTasks }),
   ];
   if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
   if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
@@ -292,44 +293,106 @@ async function approveReply({ ctx, command }) {
   return { reply: `Approved ${command.numbers.join(', ')}. Reply "start next" to run it.${queueNote(saved.published)}` };
 }
 
-async function addReply({ ctx, command }) {
+// `done 1` (or "mark 1 as done") closes an approved task that is already built,
+// without starting a run or creating a branch.
+async function doneReply({ ctx, command }) {
   if (sourceKind(ctx) !== 'file') {
-    const missing = needsTrackerSupport(ctx, 'add', ctx.source?.create);
+    const missing = needsTrackerSupport(ctx, 'done', ctx.source?.complete);
     if (missing) return { reply: missing };
-    const stored = await storedTask(ctx.llm, command.task);
-    const parts = taskParts(stored.text);
-    const created = await ctx.source.create({
-      title: parts.short,
-      body: parts.summarized || parts.full !== parts.short ? parts.full : '',
-      approve: command.approve,
+    if (!ctx.source?.list) return { reply: `done needs an approved list, which ${sourceKind(ctx)} does not have here.` };
+    const listed = await ctx.source.list({ status: 'approved' });
+    if (!listed.ok) return { reply: `Could not read the approved list: ${listed.error}` };
+    const task = (listed.tasks ?? [])[command.number - 1];
+    if (!task) return { reply: `There is no approved task ${command.number} there.` };
+    const completed = await ctx.source.complete(task, {
+      summary: 'Marked done from chat.',
+      branch: '',
+      gates: '',
     });
-    if (!created.ok) return { reply: `Could not create it: ${created.error}` };
-    const where = created.task?.id || created.key || 'the tracker';
-    return {
-      reply: command.approve
-        ? `Created ${where} and approved it. Reply "start next" to run it.`
-        : `Created ${where} in the backlog. Reply "approve N" when you want it run.`,
-    };
+    if (!completed.ok) return { reply: `Could not mark it done: ${completed.error}` };
+    return { reply: `Marked approved task ${command.number} done in ${sourceKind(ctx)}: ${task.title || task.id}.` };
   }
   const queue = await readQueueFile(ctx.values, ctx);
   if (!queue.ok) return { reply: queue.error };
-  const stored = await storedTask(ctx.llm, command.task);
-  const added = addBacklog(queue.text, stored.text);
-  if (!added.ok) return { reply: added.error };
-  let next = added.text;
-  if (command.approve) {
-    const counts = queueCounts(next);
-    const approved = approveBacklog(next, [counts.backlog]);
-    if (approved.ok) next = approved.text;
+  const result = completeApproved(queue.text, command.number, `Done ${stampOf(new Date())}: marked done from chat.`);
+  if (!result.ok) return { reply: result.error };
+  const saved = await writeQueueFile(ctx.values, result.text, { commitMessage: 'queue: done' });
+  return { reply: `Marked approved task ${command.number} done.${queueNote(saved.published)}` };
+}
+
+function addedTasks(command) {
+  const tasks = (command.tasks?.length ? command.tasks : [command.task]).map((task) => String(task ?? '').trim()).filter(Boolean);
+  const section = command.section || (command.approve ? 'approved' : 'backlog');
+  return { tasks, section };
+}
+
+function addedLine(item) {
+  return item.short || taskParts(item.text).short;
+}
+
+function describeAdded({ section, stored, pushed }) {
+  const titles = stored.map(addedLine).filter(Boolean);
+  if (stored.length <= 1) {
+    const title = titles[0] ? `\n${titles[0]}` : '';
+    if (section === 'approved') return `Added and approved. Reply "start next" to run it.${title}${pushed}`;
+    if (section === 'inProgress') return `Added to in progress.${title}${pushed}`;
+    if (section === 'done') return `Added to done.${title}${pushed}`;
+    return `Added to the backlog. Reply "approve N" when you want it run.${title}${pushed}`;
   }
-  const saved = await writeQueueFile(ctx.values, next, { commitMessage: 'queue: add' });
-  const title = stored.short ? `\n${stored.short}` : '';
-  const pushed = queueNote(saved.published);
-  return {
-    reply: command.approve
-      ? `Added and approved. Reply "start next" to run it.${title}${pushed}`
-      : `Added to the backlog. Reply "approve N" when you want it run.${title}${pushed}`,
-  };
+  const list = titles.map((title, i) => `${i + 1}. ${title}`).join('\n');
+  if (section === 'approved') return `Added ${stored.length} to approved. Reply "start next" to run the first.\n${list}${pushed}`;
+  if (section === 'inProgress') return `Added ${stored.length} to in progress.\n${list}${pushed}`;
+  if (section === 'done') return `Added ${stored.length} to done.\n${list}${pushed}`;
+  return `Added ${stored.length} to the backlog. Reply "approve N" when you want one run.\n${list}${pushed}`;
+}
+
+async function addReply({ ctx, command }) {
+  const { tasks, section } = addedTasks(command);
+  if (!tasks.length) return { reply: 'add needs the task text, e.g. "add fix the login"' };
+
+  if (sourceKind(ctx) !== 'file') {
+    if (section !== 'approved' && section !== 'backlog') {
+      return { reply: `${sourceKind(ctx)} can add to the backlog or to approved. In progress and done fill in when a task runs.` };
+    }
+    const missing = needsTrackerSupport(ctx, 'add', ctx.source?.create);
+    if (missing) return { reply: missing };
+    const made = [];
+    for (const task of tasks) {
+      const stored = await storedTask(ctx.llm, task);
+      const parts = taskParts(stored.text);
+      const created = await ctx.source.create({
+        title: parts.short,
+        body: parts.summarized || parts.full !== parts.short ? parts.full : '',
+        approve: section === 'approved',
+      });
+      if (!created.ok) {
+        const prefix = made.length ? `Created ${made.length}, then stopped: ` : 'Could not create it: ';
+        return { reply: `${prefix}${created.error}` };
+      }
+      made.push(created.task?.id || created.key || 'the tracker');
+    }
+    if (made.length === 1) {
+      return {
+        reply: section === 'approved'
+          ? `Created ${made[0]} and approved it. Reply "start next" to run it.`
+          : `Created ${made[0]} in the backlog. Reply "approve N" when you want it run.`,
+      };
+    }
+    return {
+      reply: section === 'approved'
+        ? `Created ${made.length} and approved them: ${made.join(', ')}. Reply "start next" to run one.`
+        : `Created ${made.length} in the backlog: ${made.join(', ')}. Reply "approve N" when you want one run.`,
+    };
+  }
+
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return { reply: queue.error };
+  const stored = [];
+  for (const task of tasks) stored.push(await storedTask(ctx.llm, task));
+  const added = addToSection(queue.text, section, stored.map((item) => item.text));
+  if (!added.ok) return { reply: added.error };
+  const saved = await writeQueueFile(ctx.values, added.text, { commitMessage: 'queue: add' });
+  return { reply: describeAdded({ section, stored, pushed: queueNote(saved.published) }) };
 }
 
 function stopReply({ ctx }) {

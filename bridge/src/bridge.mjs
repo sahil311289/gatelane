@@ -90,12 +90,12 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         if (longRunning) {
           // A task can run for minutes. Answer at once and keep polling, so
           // `stop` (and everything else) is still reachable while it works.
-          await telegram.send(`On it: ${message.text.slice(0, 60)}`).catch(() => {});
+          await telegram.send(ackText(message.text)).catch(() => {});
           const startedAt = Date.now();
           const heartbeat = HEARTBEAT_MS > 0
             ? setInterval(() => {
                 const minutes = Math.round((Date.now() - startedAt) / 60_000);
-                telegram.send(`Still working: ${message.text.slice(0, 40)} (${minutes} min in).`).catch(() => {});
+                telegram.send(`Still working: ${clipText(message.text, 40)} (${minutes} min in).`).catch(() => {});
               }, HEARTBEAT_MS)
             : null;
           heartbeat?.unref?.();
@@ -111,7 +111,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           handled += 1;
           continue;
         }
-        await telegram.send(`On it: ${message.text.slice(0, 60)}`).catch(() => {});
+        await telegram.send(ackText(message.text)).catch(() => {});
         try {
           const reply = await this.handle(message.text);
           if (reply) await telegram.send(reply);
@@ -121,7 +121,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         }
         handled += 1;
       }
-      await saveState(values, { offset: state.offset ?? 0, seen: state.seen ?? [] }).catch((error) =>
+      await saveState(values, { offset: state.offset ?? 0, seen: state.seen ?? [], chat: state.chat ?? [] }).catch((error) =>
         log(`could not save state: ${error?.message ?? error}`),
       );
       return { ok: true, handled };
@@ -145,6 +145,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       const saved = await readState(values);
       state.offset = saved.offset || state.offset || 0;
       state.seen = saved.seen ?? [];
+      state.chat = saved.chat ?? state.chat ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();
       let failures = 0;
@@ -200,6 +201,7 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
       await saveState(bridge.values ?? {}, {
         offset: bridge.state.offset ?? 0,
         seen: bridge.state.seen ?? [],
+        chat: bridge.state.chat ?? [],
       }).catch(() => {});
     }
     exit(0);
@@ -252,6 +254,20 @@ export async function main() {
   const hello = await bridge.ctx.telegram.send('Gatelane online. Tap / or send help to see the commands.');
   if (!hello?.ok) log(`could not reach Telegram yet (${hello?.error ?? 'unknown'}); retrying`);
   await bridge.run();
+}
+
+// The ack is a preview. A multi-line add used to be cut at 60 characters, so the
+// chat showed the first task and dropped the rest of the list.
+export function clipText(text, max = 60) {
+  const value = String(text ?? '').trim();
+  if (value.length <= max) return value;
+  const line = value.indexOf('\n');
+  if (line >= 0 && line <= max) return `${value.slice(0, line).trimEnd()}…`;
+  return `${value.slice(0, max).trimEnd()}…`;
+}
+
+export function ackText(text) {
+  return `On it: ${clipText(text, 60)}`;
 }
 
 // Back off after a dropped network, then try Telegram again. Caps at a minute.

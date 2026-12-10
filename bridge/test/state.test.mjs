@@ -25,16 +25,28 @@ test('state lives under the queue repo', () => {
 });
 
 test('a missing or corrupt file is a clean start', async () => {
-  assert.deepEqual(await readState({ QUEUE_REPO: '/nope/nowhere' }), { ok: true, offset: 0, seen: [] });
+  assert.deepEqual(await readState({ QUEUE_REPO: '/nope/nowhere' }), { ok: true, offset: 0, seen: [], chat: [] });
 });
 
 test('the offset and seen list survive a save', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-state-'));
   const values = { QUEUE_REPO: dir };
-  await saveState(values, { offset: 17, seen: ['u:15', 'u:16', 'u:17'] });
+  await saveState(values, {
+    offset: 17,
+    seen: ['u:15', 'u:16', 'u:17'],
+    chat: [
+      { role: 'user', text: 'what is waiting?' },
+      { role: 'nope', text: 'drop me' },
+      { role: 'assistant', text: 'Fix login is still approved.' },
+    ],
+  });
   const back = await readState(values);
   assert.equal(back.offset, 17);
   assert.deepEqual(back.seen, ['u:15', 'u:16', 'u:17']);
+  assert.deepEqual(back.chat, [
+    { role: 'user', text: 'what is waiting?' },
+    { role: 'assistant', text: 'Fix login is still approved.' },
+  ]);
 });
 
 test('a message is remembered by update id and chat+message id', () => {

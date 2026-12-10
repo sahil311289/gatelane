@@ -8,7 +8,7 @@ export const QUEUE_SECTIONS = ['Approved for Execution', 'In Progress', 'Done', 
 
 export const QUEUE_TEMPLATE = `# Tasks
 
-Sole source of truth for what gets built. The agent reads and edits this file.
+Sole source of truth for what gets built. New tasks go at the bottom of their section.
 
 ### Approved for Execution
 

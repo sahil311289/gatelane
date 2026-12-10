@@ -1,6 +1,10 @@
 # Rules for the agent in this repo. Copy to your repo as `.clinerules`,
 # or merge these lines into the file you already have.
 #
+# These rules are for a picked task. A conversation is different: answer in a
+# few lines, do not run the gate for a question, and do not edit files unless
+# the user asked for work.
+#
 # Everything here is part of the prompt for every task, so keep it short and
 # factual. Long prose costs tokens on every run and gets ignored.
 
@@ -18,26 +22,24 @@
 - Estimate the work before you edit. If it fits in this run, do it whole.
 - If it is too big for one run, split only this task into chunks named A., B., C.
   Write that list into the task brief. Do the chunks in order, one at a time.
-- Finish the chunk that fits, leave the rest named in the brief, and stop. The
-  task is not done while a chunk remains. On the next run, continue at the first
-  chunk that is not done.
+- Finish the chunk that fits, leave the rest named in the brief, and stop.
+
+## The queue
+
+- A new task goes to the bottom of the section it is added to. Never put it above
+  work already there, and never renumber or reorder a list by hand.
+- Read the queue; do not rewrite it. The bridge moves the task in front of you.
 
 ## Before you say you are done
 
-- The gate command must pass. Run it once at the end, not after every edit.
+- The gate must pass. Run it once at the end, not after every edit.
 - Every change has a reason that is in the task. No drive-by refactors.
 - If you added or changed behaviour, add or change a test for it.
 - If you could not finish, say exactly where you stopped and why.
 
-## Style
+## Style and report
 
 - Match the file you are editing: same naming, same formatting, same idioms.
-- Small commits are better than one big one, but one task is one branch.
 - Prefer clarity over cleverness; this code will be read by someone tired.
-
-## How to report back
-
-- What you changed, file by file.
-- The gate result, verbatim, in one line.
-- Anything you did not do, and why.
+- Report what changed, the gate result in one line, and anything you did not do.
 - Never claim a test passed unless you ran it.

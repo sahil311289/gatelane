@@ -3,15 +3,18 @@ import { test } from 'node:test';
 
 import {
   addBacklog,
+  addToSection,
   approveBacklog,
   approvedAt,
   beginTask,
+  completeApproved,
   finishTask,
   formatTask,
   FULL_MARK,
   needsSummary,
   nextApproved,
   queueCounts,
+  queueSnapshot,
   readQueue,
   storeTask,
   taskParts,
@@ -76,8 +79,28 @@ test('finishing a task records it in Done and clears In Progress', () => {
   const after = readQueue(finished.text);
   assert.equal(after.blocks.inProgress.entries.length, 0);
   assert.match(finished.text, /Nothing in progress\./);
-  assert.match(after.blocks.done.entries[0].text, /merged as `abc123`/);
+  assert.match(after.blocks.done.entries.at(-1).text, /merged as `abc123`/);
   assert.ok(after.blocks.done.entries.some((e) => /old thing/.test(e.text)), 'older Done entries stay');
+});
+
+test('marking an approved task done moves only that task and keeps its brief', () => {
+  const full = storeTask('Set the Stripe env', 'Set the Stripe env on the VPS.\n\nThen restart the service.');
+  const withFull = addToSection(QUEUE, 'approved', [full]).text;
+  const result = completeApproved(withFull, 3, 'Done 2026-12-09: marked done from chat.');
+  assert.equal(result.ok, true);
+  const after = readQueue(result.text);
+  assert.equal(after.blocks.approved.entries.length, 2);
+  assert.match(after.blocks.approved.entries[0].text, /First/);
+  assert.match(after.blocks.approved.entries[1].text, /Second/);
+  assert.equal(after.blocks.inProgress.entries.length, 0);
+  const recorded = after.blocks.done.entries.at(-1).text;
+  assert.match(recorded.split('\n')[0], /Set the Stripe env/);
+  assert.match(recorded.split('\n')[0], /marked done from chat/);
+  assert.match(taskParts(recorded).full, /Then restart the service/);
+  assert.ok(after.blocks.done.entries.some((e) => /old thing/.test(e.text)), 'older Done entries stay');
+
+  assert.equal(completeApproved(QUEUE, 9, 'Done.').ok, false);
+  assert.match(completeApproved(QUEUE, 9, 'Done.').error, /no approved task 9/);
 });
 
 test('a stored title stays one line and the full text stays under it', () => {
@@ -136,9 +159,12 @@ test('approve, start, and ship keep the brief under every section', () => {
   assert.match(added.text, /### Backlog\n\n1\. later one\n\n2\. later two\n\n3\. .+\n   <!-- gatelane:full -->/);
 
   const approved = approveBacklog(added.text, [3]);
-  const approvedEntry = readQueue(approved.text).blocks.approved.entries[0];
+  const approvedEntry = readQueue(approved.text).blocks.approved.entries.at(-1);
   assert.equal(approvedEntry.text, backlog);
-  assert.match(approved.text, /### Approved for Execution\n\n1\. .+\n   <!-- gatelane:full -->/);
+  assert.match(
+    approved.text,
+    /### Approved for Execution\n\n1\. \*\*First\.\*\* alpha\n\n2\. \*\*Second\.\*\* beta\n\n3\. .+\n   <!-- gatelane:full -->/,
+  );
 
   const started = beginTask(approved.text, approvedEntry, 'Started 2026-12-08 on `agent/license`.');
   const running = readQueue(started.text).blocks.inProgress.entries[0].text;
@@ -149,13 +175,42 @@ test('approve, start, and ship keep the brief under every section', () => {
   assert.equal(readQueue(started.text).blocks.approved.entries.some((entry) => entry.text === backlog), false);
 
   const finished = finishTask(started.text, { text: running }, 'Done: merged `agent/license`.');
-  const done = readQueue(finished.text).blocks.done.entries[0].text;
+  const done = readQueue(finished.text).blocks.done.entries.at(-1).text;
   assert.match(done.split('\n')[0], /Done: merged `agent\/license`/);
   assert.match(taskParts(done).full, /Then restart the service/);
   assert.doesNotMatch(taskParts(done).full, /merged `agent\/license`/);
-  assert.match(finished.text, /### Done\n\n- .+\n   <!-- gatelane:full -->/);
+  assert.match(finished.text, /### Done\n\n- old thing\n\n- .+\n   <!-- gatelane:full -->/);
   assert.equal(readQueue(finished.text).blocks.inProgress.entries.length, 0);
   assert.ok(readQueue(finished.text).blocks.done.entries.some((entry) => /old thing/.test(entry.text)));
+});
+
+test('tasks go to the bottom of the named section, in the order given', () => {
+  const approved = addToSection(QUEUE, 'approved', ['Workflow for managed bridge.', 'Workflow for full 1-time setup.']);
+  const after = readQueue(approved.text);
+  assert.deepEqual(
+    after.blocks.approved.entries.slice(-2).map((entry) => entry.text),
+    ['Workflow for managed bridge.', 'Workflow for full 1-time setup.'],
+  );
+  assert.match(after.blocks.approved.entries[0].text, /First/, 'the older approved task keeps its place');
+  assert.equal(after.blocks.backlog.entries.length, 2);
+
+  const running = addToSection(QUEUE, 'inProgress', ['watch the deploy']);
+  assert.match(readQueue(running.text).blocks.inProgress.entries[0].text, /watch the deploy/);
+  assert.doesNotMatch(running.text, /Nothing in progress/);
+
+  const done = addToSection(QUEUE, 'done', ['note the cutoff']);
+  assert.match(readQueue(done.text).blocks.done.entries[0].text, /old thing/);
+  assert.match(readQueue(done.text).blocks.done.entries.at(-1).text, /note the cutoff/);
+});
+
+test('a task whose brief has numbered steps stays one entry', () => {
+  const task = 'Fix the login form.\n1. Reject an empty email.\n2. Show the error under the field.';
+  const written = addBacklog(QUEUE, task);
+  const again = addBacklog(written.text, 'a later task');
+  const entries = readQueue(again.text).blocks.backlog.entries;
+  assert.match(entries.at(-2).text, /Reject an empty email/);
+  assert.match(entries.at(-2).text, /Show the error under the field/);
+  assert.equal(entries.at(-1).text, 'a later task');
 });
 
 test('adding to the backlog appends without disturbing the order', () => {
@@ -165,14 +220,15 @@ test('adding to the backlog appends without disturbing the order', () => {
   assert.match(after.blocks.backlog.entries[2].text, /gamma/);
 });
 
-test('approving takes backlog items in the order asked for', () => {
+test('approving takes backlog items to the bottom of approved, in the order asked for', () => {
   const result = approveBacklog(QUEUE, [2, 1]);
   assert.equal(result.ok, true);
   const after = readQueue(result.text);
   assert.deepEqual(
-    after.blocks.approved.entries.slice(0, 2).map((e) => e.text),
+    after.blocks.approved.entries.slice(-2).map((e) => e.text),
     ['later two', 'later one'],
   );
+  assert.match(after.blocks.approved.entries[0].text, /First/, 'already approved work is not jumped');
   assert.equal(after.blocks.backlog.entries.length, 0, 'the moved items leave the backlog');
   assert.ok(result.text.includes('### Backlog\n\n###') || result.text.includes('### Backlog\n'), 'the heading stays');
 });
@@ -181,6 +237,16 @@ test('approving numbers that do not exist changes nothing', () => {
   const result = approveBacklog(QUEUE, [7]);
   assert.equal(result.ok, false);
   assert.equal(result.text, QUEUE);
+});
+
+test('a finished task is written under the older ones and still reads as recent', () => {
+  const started = beginTask(QUEUE, { text: '**First.** alpha' }, 'Started today.');
+  const finished = finishTask(started.text, { text: '**First.** alpha' }, 'Done today.');
+  const entries = readQueue(finished.text).blocks.done.entries;
+  assert.equal(entries[0].text, 'old thing', 'the older record keeps its place');
+  assert.match(entries.at(-1).text, /Done today/);
+  const snapshot = queueSnapshot(finished.text);
+  assert.match(snapshot, /Done recently:\n1\. \*\*First\.\*\* alpha Started today\. Done today\./);
 });
 
 test('counts ignore the In Progress placeholder', () => {

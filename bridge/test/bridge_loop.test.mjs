@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createBridge } from '../src/bridge.mjs';
+import { ackText, createBridge } from '../src/bridge.mjs';
 
 // A telegram that records sends and answers from a script.
 function fakeTelegram(updates) {
@@ -26,6 +26,12 @@ const message = (text, chat = 4242) => {
   const id = nextId++;
   return { update_id: id, message: { message_id: id, chat: { id: chat, type: 'private' }, text, date: 1 } };
 };
+
+test('the ack does not clip a list so it looks like only the first task arrived', () => {
+  const text = 'Add task to approved section:\n1. Workflow for managed bridge.\n2. Workflow for full 1-time setup.';
+  assert.equal(ackText(text), 'On it: Add task to approved section:…');
+  assert.equal(ackText('start next'), 'On it: start next');
+});
 
 test('a task start does not block the poll: stop is reachable while it runs', async () => {
   const telegram = fakeTelegram([message('start next'), message('stop')]);

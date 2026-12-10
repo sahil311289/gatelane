@@ -1,6 +1,7 @@
 # Task queue
 
-Sole source of truth for what the agent builds. Four sections, nothing else.
+Sole source of truth for what the agent builds. Four sections, nothing else. A
+new task goes at the bottom of the section it is added to.
 
 ### Approved for Execution
 

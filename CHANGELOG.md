@@ -6,11 +6,22 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- "Work on 3", "do 2", and "run it" start that approved task. The phrase used to open a chat run, which never moved the task into In Progress.
+- Chat can change rules, code, and the queue, commit when asked, and look things up, the way the
+  direct agent chat did. The prompt no longer forbids those edits, and it does not tell the agent
+  to run the test suite unless you ask. A second message while one is running waits instead of
+  starting another agent.
+- "1 is done", "task 2 finished" and "i finished 3" move the task to Done from chat, like
+  "mark 1 as done" already did. "what's the status", "where are we", "what's left" and "how is
+  it going" answer with the status instead of waking the agent.
+- Talking to the bot returns the model's own reply again, with the queue and the recent conversation in front of it, so it can say what is done, what is waiting, and what is piling up.
+- Naming a queue in chat works again. "Add tasks to approved:" puts every numbered item in that section, and the same phrasing works for backlog, in progress, and done. The "On it" note no longer cuts the list off after the first item.
 - A task with blank lines stays one backlog entry. The next queue edit no longer drops every paragraph after the first blank line. "add this to approved …" approves the task, and a wrapping quote is not part of the brief.
 - Every task is stored as one title line and a brief, in every section. Adding, approving, starting, shipping, and sorting all write that shape, so a paste cannot land as a raw block and a later edit cannot drop the brief.
 
 ### Changed
 
+- A new task goes to the bottom of the section it is added to. Approving a backlog item appends it to approved instead of putting it first, so the oldest approved task stays at the head and `start next` does not jump the queue. Done is written newest-last, and the queue summary reads it from the newest record up.
 - The wizard asks whether a separate queue stays on this machine or is pushed to origin. `QUEUE_PUSH=false` commits the queue locally. `QUEUE_PUSH=true` pushes it, and creates a private GitHub repo when origin is missing. A missing remote is reported in one line.
 - A finished task replies with what was done, the gate, and the queue counts. The agent log, including token counts, stays in the run log and comes back only when you ask for `logs`.
 - The extra-bridge price is published: $50 per extra bridge per month. The quantity on the link is how many extra bridges.
@@ -19,6 +30,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Added
 
+- `done 1` (or "mark 1 as done") moves approved task 1 to Done without starting a run, so a task that is already built can be closed from chat. The bridge writes the record; the agent still does not touch the queue.
 - A picked task is estimated before any edit. One that is too big for the run is split into chunks named A., B., C., and the agent does those chunks in order.
 - The wizard names the OpenRouter routing when it asks for the key: cost tier Medium, cheapest provider, service tier default, allowed tiers default flex priority, and the DeepSeek default model. An optional USD budget is saved and checked against the key's credit limit.
 - **gatelane.net.** The public site states the free software and the three paid services. Search engines get HTML, a sitemap, and robots.txt. Answer engines also get `/llms.txt` and `/index.md`.
