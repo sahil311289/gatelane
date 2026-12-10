@@ -37,7 +37,7 @@ Two shapes. The quantity on either link is the number of bridges (one bot, one r
 
 A second bridge on your own machine is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04). The quantity is how many extra bridges. `make wizard` asks before it creates one. The first bot token registered for the machine stays free, and [gatelane.net](https://gatelane.net) is what records that and how many bridges the machine may run.
 
-**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first. What managed includes is on [gatelane.net](https://gatelane.net).
+**[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first. Email [support@zelo.chat](mailto:support@zelo.chat). What managed includes is on [gatelane.net](https://gatelane.net).
 
 ## Start here: the wizard
 

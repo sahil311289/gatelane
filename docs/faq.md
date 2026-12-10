@@ -73,7 +73,7 @@ and Zelo LLC runs it, or **[$600 once per bridge](https://buy.stripe.com/aFacN79
 and you run it after Zelo LLC sets it up. Your repo and model account stay yours, and
 nothing is locked if you stop. What a bridge includes is on [gatelane.net](https://gatelane.net). You can
 [book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) if you want
-to talk it through first.
+to talk it through first, or email [support@zelo.chat](mailto:support@zelo.chat).
 
 **Can I run a second bridge myself?**
 The first one is free. Another bot, on another repo, is [$50 a month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04).

@@ -72,7 +72,7 @@ there is a managed option:
 [$200 per bridge per month](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02), or
 [$600 once per bridge](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03) if you want
 setup and will run it yourself.
-[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39) or read [gatelane.net](https://gatelane.net) first.
+[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39), email [support@zelo.chat](mailto:support@zelo.chat), or read [gatelane.net](https://gatelane.net) first.
 
 ## 6. Make it yours
 

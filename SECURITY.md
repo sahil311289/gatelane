@@ -7,7 +7,7 @@ chat itself, and prompt injection from the content the agent reads.
 ## Reporting a problem
 
 Open a private security advisory on the repository (Security -> Report a
-vulnerability) for Zelo LLC, with a description and, if you can, a reproduction. Please do not open a public
+vulnerability) for Zelo LLC, with a description and, if you can, a reproduction. You can also email [support@zelo.chat](mailto:support@zelo.chat). Please do not open a public
 issue for a token leak, a way to reach the bot from another chat, or a path that
 commits a secret. Aim to answer within three days.
 
