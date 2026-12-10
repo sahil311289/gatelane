@@ -25,6 +25,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Changed
 
+- A conversation is the message, the recent chat, and the queue. The chat prompt no longer adds a rule list. A dirty work tree no longer stops `start`; set `ALLOW_DIRTY_TREE=false` to refuse that start.
+- A chat reply is only the answer to that message. The waiting, done, and backlog lists stay on `status`.
 - A new task goes to the bottom of the section it is added to. Approving a backlog item appends it to approved instead of putting it first, so the oldest approved task stays at the head and `start next` does not jump the queue. Done is written newest-last, and the queue summary reads it from the newest record up.
 - The wizard asks whether a separate queue stays on this machine or is pushed to origin. `QUEUE_PUSH=false` commits the queue locally. `QUEUE_PUSH=true` pushes it, and creates a private GitHub repo when origin is missing. A missing remote is reported in one line.
 - A finished task replies with what was done, the gate, and the queue counts. The agent log, including token counts, stays in the run log and comes back only when you ask for `logs`.

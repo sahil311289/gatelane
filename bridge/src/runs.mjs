@@ -95,12 +95,12 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   if (!cap.ok) return `Not starting: ${cap.reason}. Raise the cap in make wizard, or wait until tomorrow.`;
   const parallel = (state?.openTasks ?? 0) > 0;
 
-  // Refuse before anything is written: the queue note and the branch both dirty
-  // the tree, and the agent's commit would sweep in whatever else was lying there.
+  // A dirty tree used to stop the task. It does not: the model works on what is
+  // there. Set ALLOW_DIRTY_TREE=false to bring the refusal back.
   if (ctx.git && !allowDirtyTree(values)) {
     const dirty = dirtyPaths(ctx, values);
     if (dirty.length) {
-      return `Not starting: the work repo has uncommitted changes (${dirty.slice(0, 5).join(', ')}). Commit or stash first, or set ALLOW_DIRTY_TREE=true.`;
+      return `Not starting: the work repo has uncommitted changes (${dirty.slice(0, 5).join(', ')}). Commit or stash first, or leave ALLOW_DIRTY_TREE unset.`;
     }
   }
 
@@ -110,7 +110,7 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   } catch (error) {
     return `Not starting: could not fetch the repos: ${error?.message ?? error}`;
   }
-  const blocked = (synced.repos ?? []).filter((repo) => !repo.skipped && (!repo.ok || repo.held));
+  const blocked = (synced.repos ?? []).filter((repo) => !repo.skipped && (!repo.ok || (repo.held && !allowDirtyTree(values))));
   if (blocked.length) return `Not starting: ${blocked.map((repo) => syncNote(repo)).join('; ')}.`;
   const updated = (synced.repos ?? []).filter((repo) => repo.updated).map((repo) => repo.name);
 
@@ -662,7 +662,7 @@ export async function runOneOff({ ctx, text }) {
         const body = await runAgentChat({ ctx, text, picture, prior });
         rememberChat(ctx.state, 'user', text);
         rememberChat(ctx.state, 'assistant', body);
-        return `${body}\n\n${picture}`;
+        return body;
       },
     };
   }
@@ -694,7 +694,7 @@ export async function runOneOff({ ctx, text }) {
   const said = [decision.reply, ...notes].filter(Boolean).join('\n');
   rememberChat(ctx.state, 'user', text);
   rememberChat(ctx.state, 'assistant', said);
-  return { reply: [said, fresh].filter(Boolean).join('\n\n'), follow };
+  return { reply: said, follow };
 }
 
 export async function runShip({ ctx }) {
@@ -740,7 +740,8 @@ export async function runShip({ ctx }) {
 
 function allowDirtyTree(values) {
   const raw = String(values.ALLOW_DIRTY_TREE ?? '').trim().toLowerCase();
-  return raw === 'true' || raw === '1' || raw === 'yes';
+  if (raw === 'false' || raw === '0' || raw === 'no' || raw === 'off') return false;
+  return true;
 }
 
 // `git status --porcelain` lines look like " M src/a.js" or "?? new.txt"; the

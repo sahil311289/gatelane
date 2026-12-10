@@ -77,8 +77,8 @@ from an outside tracker, that tracker's content is untrusted input.
 
 ## Two switches that stop the worst accidents
 
-- `ALLOW_DIRTY_TREE=false` (the default) refuses to start a task when the work repo
-  has uncommitted changes, because the agent's commit would sweep them in.
+- A task starts on a dirty work tree. The agent's commit can include files that
+  were already changed. Set `ALLOW_DIRTY_TREE=false` to refuse that start.
 - `BLOCK_SECRET_COMMITS=true` (the default) refuses to commit a file that looks like
   a secret - `.env`, `*.pem`, `id_rsa`, a key-shaped string - and names the file in
   the chat. `bridge/src/secrets.mjs` is the list; add to it if your shop has its own

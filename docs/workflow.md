@@ -95,8 +95,7 @@ answers in the chat and decides whether the message is talk or work. It can
 start an approved task, or change the list: add, remove, edit, reorder, or
 move any item between approved, in progress, done, and backlog. Marking a
 task done does not merge. It can also hand a code change, a commit, or a
-lookup to the coding agent. Nothing in that path waits for a keyword. A new task goes at the bottom of its section. The coding agent is not
-told to run the test suite unless the request asks for tests.
+lookup to the coding agent. Nothing in that path waits for a keyword. A new task goes at the bottom of its section. The conversation itself is not given a rule list.
 
 `start` and `rework` still run a task directly, with a branch and the gate.
 A second piece of work does not start while one agent is running. Say `stop`

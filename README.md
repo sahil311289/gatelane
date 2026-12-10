@@ -242,13 +242,13 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
 
-Anything else is a conversation. The model sees the queue and decides whether
-to talk, start an approved task, or change the repo. It does not wait for a
-keyword. On the list it can add, remove, edit, reorder, or move any item
-between approved, in progress, done, and backlog. Marking a task done closes
-it and does not merge the branch. A new task goes at the bottom of its section
-unless you name a spot. Repo work does not run the test suite unless you ask.
-`start` and `rework` remain the direct task runs.
+Anything else is a conversation. It goes to the model with the message, the
+recent chat, and the queue. No rule list is added in front of it. The model
+decides whether to talk, start an approved task, or change the repo. On the
+list it can add, remove, edit, reorder, or move any item between approved, in
+progress, done, and backlog. Marking a task done closes it and does not merge
+the branch. A new task goes at the bottom of its section unless you name a
+spot. `start` and `rework` remain the direct task runs.
 
 ## Test it before you trust it
 

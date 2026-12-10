@@ -378,8 +378,9 @@ test('an unknown command explains itself, and free text runs the agent', async (
   assert.match(await say('start banana'), /start takes a number/);
   const chat = await say('tidy up the tests');
   assert.match(chat, /agent says hi/);
-  assert.match(chat, /Waiting/);
-  assert.match(chat, /Fix login/);
+  assert.doesNotMatch(chat, /Waiting/);
+  assert.doesNotMatch(chat, /Done recently/);
+  assert.doesNotMatch(chat, /Backlog/);
 });
 
 test('a chat prompt names the queue file and lets the agent change the repo', async () => {
@@ -398,9 +399,10 @@ test('a chat prompt names the queue file and lets the agent change the repo', as
   assert.match(await say('what about the login'), /login task is still waiting/);
   assert.match(prompts[0], /The queue file is `QUEUE\.md`/);
   assert.doesNotMatch(prompts[0], /README\.md/);
-  assert.match(prompts[0], /Look it up online/);
-  assert.match(prompts[0], /Commit only when they asked/);
-  assert.match(prompts[0], /bottom of its section/);
+  assert.match(prompts[0], /Do what they asked/);
+  assert.doesNotMatch(prompts[0], /Look it up online/);
+  assert.doesNotMatch(prompts[0], /Commit only when they asked/);
+  assert.doesNotMatch(prompts[0], /bottom of its section/);
   assert.match(prompts[0], /Fix login/);
   assert.doesNotMatch(prompts[0], /Before you finish, run/);
   assert.match(prompts[1], /User: clear the backlog/);
@@ -424,11 +426,14 @@ test('a question runs the agent without the task rulebook or the gate', async ()
   const reply = await say('why is it taking so long?');
   assert.match(reply, /waiting on the test suite/);
   assert.equal(ruleReads, 0);
-  assert.match(prompts[0], /unless they asked for tests/);
+  assert.match(prompts[0], /Do what they asked/);
+  assert.doesNotMatch(prompts[0], /unless they asked for tests/);
   assert.doesNotMatch(prompts[0], /the long task rulebook/);
   assert.doesNotMatch(prompts[0], /Before you finish, run/);
   assert.match(prompts[0], /# Queue right now/);
-  assert.match(reply, /approved 2 · in progress 0 · done 0 · backlog 2/);
+  assert.doesNotMatch(reply, /Waiting:/);
+  assert.doesNotMatch(reply, /Done recently:/);
+  assert.doesNotMatch(reply, /approved 2 · in progress 0 · done 0 · backlog 2/);
 });
 
 test('the model talks without a keyword and starts work only when it says so', async () => {
@@ -501,7 +506,7 @@ test('the model can mark the in-progress task done without touching approved', a
   });
   const reply = await say('Mark 1 in progress as done');
   assert.match(reply, /Marked in-progress task 1 done/);
-  assert.match(reply, /in progress 0/);
+  assert.doesNotMatch(reply, /Waiting:/);
   assert.equal(agentRuns, 0);
   const after = readQueue(await queueText());
   assert.equal(after.blocks.inProgress.entries.length, 0);
@@ -834,17 +839,35 @@ test('with the file as the source, the commands still edit the queue', async () 
   assert.match(await say('approve 1'), /Approved 1/);
 });
 
-test('a dirty work tree stops a start before the agent touches anything', async () => {
+test('a dirty work tree does not stop a start', async () => {
+  let branched = false;
+  const git = {
+    changedFiles: () => [' M src/app.js', '?? notes.txt'],
+    ensureBranch: () => {
+      branched = true;
+      return { ok: true };
+    },
+    commit: () => ({ ok: true }),
+    push: () => ({ ok: true }),
+  };
+  const { say } = await harness({ git });
+  const reply = await say('start next');
+  assert.equal(branched, true);
+  assert.match(reply, /Finished/);
+  assert.doesNotMatch(reply, /Not starting/);
+});
+
+test('ALLOW_DIRTY_TREE=false still refuses to start on a dirty tree', async () => {
   const git = {
     changedFiles: () => [' M src/app.js', '?? notes.txt'],
     ensureBranch: () => {
       throw new Error('must not be reached');
     },
   };
-  const { say } = await harness({ git });
+  const { say } = await harness({ git, values: { ALLOW_DIRTY_TREE: 'false' } });
   const reply = await say('start next');
   assert.match(reply, /uncommitted changes \(src\/app\.js, notes\.txt\)/);
-  assert.match(reply, /ALLOW_DIRTY_TREE=true/);
+  assert.match(reply, /ALLOW_DIRTY_TREE unset/);
 });
 
 test('a task gates only the selected repos that changed', async () => {

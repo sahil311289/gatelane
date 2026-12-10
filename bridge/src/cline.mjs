@@ -4,19 +4,8 @@
 
 import { spawn } from 'node:child_process';
 
-export const CHAT_RULES = [
-  'You are talking with the user in Telegram, the way you did when this was a direct chat. You can change this repository, commit when they ask, and look things up. Reply in plain text they can read on a phone.',
-  '',
-  '# How to answer',
-  '- Do the thing they asked. A question gets an answer. A request to change rules, code, or the queue gets that change.',
-  '- Look it up online when the answer is not in the repository.',
-  '- Edit the queue file when they ask to add, move, or finish a task. Put a new task at the bottom of its section.',
-  '- Change rules and code in this repository when they ask. Commit only when they asked you to commit.',
-  '- Do not run the project test suite unless they asked for tests. A question, a lookup, or a queue edit is not a build.',
-  '- Name what is already done, what is still waiting, and what is piling up, when that bears on what they said.',
-  '- Do not repeat the queue counts; the bridge appends them.',
-  '- The message you finish with is the reply they will see, so say what you did and what is still open.',
-].join('\n');
+// A conversation is the user's message. No workflow rulebook in front of it.
+export const CHAT_RULES = 'You are talking with the user in Telegram. Do what they asked. Reply in plain text they can read on a phone.';
 
 export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task' }) {
   const chat = mode === 'chat';
@@ -38,7 +27,7 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
       '',
       '# The task queue',
       chat
-        ? `The queue file is \`${queueFile}\`. Edit it when they ask to add, move, or finish a task. A new task goes at the bottom of its section. Sections are Approved for Execution, In Progress, Done, and Backlog.`
+        ? `The queue file is \`${queueFile}\`.`
         : `The queue file is \`${queueFile}\`. It has four sections: Approved for Execution, In Progress, Done, Backlog. Do not reorder it by hand; the bridge does that.`,
     );
   }

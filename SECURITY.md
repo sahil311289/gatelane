@@ -17,7 +17,7 @@ commits a secret. Aim to answer within three days.
 |---|---|
 | Someone else's chat driving your agent | only `TELEGRAM_CHAT_ID` is obeyed; every other chat is logged and dropped before parsing |
 | A secret riding along in the agent's commit | `BLOCK_SECRET_COMMITS=true` refuses to commit `.env`, `*.pem`, key-shaped strings, and names the file |
-| Your uncommitted work swept into a commit | the bridge refuses to start on a dirty tree unless `ALLOW_DIRTY_TREE=true` |
+| Your uncommitted work swept into a commit | a task commit includes files already in the work tree. Set `ALLOW_DIRTY_TREE=false` to refuse a start until the tree is clean |
 | A hung or hostile agent run | one task per run, a timeout that kills the process group, `stop` in the chat |
 | Anything merging itself | `MERGE_REQUIRES_APPROVAL=true` by default; Done only on `ship it` |
 | Tokens in logs | the wizard masks them, doctor never prints them, `.env` is `0600` and gitignored |

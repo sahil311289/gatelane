@@ -37,10 +37,11 @@ test('a conversation prompt is short: no rulebook, branch, gate or split', () =>
     ],
   });
   assert.match(prompt, /talking with the user in Telegram/);
-  assert.match(prompt, /Look it up online/);
-  assert.match(prompt, /Commit only when they asked/);
-  assert.match(prompt, /bottom of its section/);
-  assert.match(prompt, /unless they asked for tests/);
+  assert.match(prompt, /Do what they asked/);
+  assert.match(prompt, /The queue file is `QUEUE\.md`/);
+  assert.doesNotMatch(prompt, /Look it up online/);
+  assert.doesNotMatch(prompt, /Commit only when they asked/);
+  assert.doesNotMatch(prompt, /unless they asked for tests/);
   assert.match(prompt, /# Queue right now\napproved 1/);
   assert.match(prompt, /# Recent conversation\nUser: Mark 1 as done\nYou: Marked approved task 1 done\./);
   assert.match(prompt, /# The task\nwhy is it taking so long\?/);
