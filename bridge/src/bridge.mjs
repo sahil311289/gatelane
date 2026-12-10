@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The process: load .env, build the pieces, and wait on Telegram. A message in
 // the chat is handled as soon as it arrives, and the reply is sent back to that
-// chat. Nothing runs on a clock.
+// chat. A restart resumes an unfinished task. Nothing else runs on a clock.
 
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -15,11 +15,11 @@ import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
-import { runGateCommand } from './runs.mjs';
+import { resumePrompt, runGateCommand, runOneOff, unfinishedOnRestart } from './runs.mjs';
 import { createSource } from './sources/index.mjs';
 import { createTelegram, readMessage } from './telegram.mjs';
 import { BOT_COMMANDS, parseCommand } from './commands.mjs';
-import { alreadyHandled, readState, remember, saveState } from './state.mjs';
+import { alreadyHandled, readState, remember, saveState, stateSnapshot } from './state.mjs';
 import { CHAT_ID_RE } from './validate.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -155,12 +155,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         }
         handled += 1;
       }
-      await saveState(values, {
-        offset: state.offset ?? 0,
-        seen: state.seen ?? [],
-        chat: state.chat ?? [],
-        sessions: state.sessions ?? {},
-      }).catch((error) =>
+      await saveState(values, stateSnapshot(state)).catch((error) =>
         log(`could not save state: ${error?.message ?? error}`),
       );
       return { ok: true, handled };
@@ -186,8 +181,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.seen = saved.seen ?? [];
       state.chat = saved.chat ?? state.chat ?? [];
       state.sessions = saved.sessions ?? state.sessions ?? {};
+      state.active = saved.active ?? null;
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();
+      await this.resumeUnfinished();
       let failures = 0;
       for (;;) {
         if (shouldStop()) return;
@@ -214,6 +211,40 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       }
     },
 
+    // Once, when the process comes up. An in-progress task, or a turn that was
+    // still running, is handed to the model. The poll keeps going while it works.
+    async resumeUnfinished() {
+      let pending = null;
+      try {
+        pending = await unfinishedOnRestart(ctx);
+      } catch (error) {
+        log(`could not look for an unfinished task: ${error?.message ?? error}`);
+        return;
+      }
+      if (!pending) return;
+      ctx.chatId = pending.chatId || String(values.TELEGRAM_CHAT_ID || '').trim();
+      const prompt = resumePrompt(pending);
+      log(`resuming unfinished work: ${clipText(pending.lastRequest || pending.tasks?.[0] || 'the open task', 80)}`);
+      await telegram.send('Back up. Looking at the unfinished task.').catch(() => {});
+      let result;
+      try {
+        result = await (ctx.startTurn ?? runOneOff)({ ctx, text: prompt });
+      } catch (error) {
+        log(`could not resume: ${error?.message ?? error}`);
+        await telegram.send(`Could not resume the unfinished task: ${error?.message ?? error}`).catch(() => {});
+        return;
+      }
+      if (typeof result?.follow === 'function') {
+        void Promise.resolve(result.follow())
+          .then((more) => {
+            if (more) return telegram.send(more);
+          })
+          .catch((error) => telegram.send(`That failed: ${error?.message ?? error}`));
+        return;
+      }
+      if (result?.reply) await telegram.send(result.reply);
+    },
+
     async publishCommands() {
       if (!telegram.setCommands) return;
       const registered = await telegram.setCommands(BOT_COMMANDS);
@@ -238,6 +269,9 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
       }
     }
     if (bridge?.state) {
+      // Set before the agent is killed, so its cleanup leaves the unfinished
+      // turn on disk for the next start.
+      bridge.state.stopping = true;
       bridge.state.running = '';
       try {
         bridge.state.childKill?.();
@@ -245,12 +279,7 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
         // the agent was already gone
       }
       bridge.state.childKill = null;
-      await saveState(bridge.values ?? {}, {
-        offset: bridge.state.offset ?? 0,
-        seen: bridge.state.seen ?? [],
-        chat: bridge.state.chat ?? [],
-        sessions: bridge.state.sessions ?? {},
-      }).catch(() => {});
+      await saveState(bridge.values ?? {}, stateSnapshot(bridge.state)).catch(() => {});
     }
     exit(0);
   };

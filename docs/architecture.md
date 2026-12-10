@@ -84,5 +84,6 @@ so a restart is not sitting on a stale `main`.
 | screenshots and logs | `EVIDENCE_DIR`, `logs/` |
 | the poll offset and last-run times | memory of the running process; a restart re-reads Telegram from the top |
 
-Nothing is in a database, so a restart is always safe: the worst case is that a
-message that arrived while the process was down is handled when it comes back.
+Nothing is in a database, so a restart is always safe: a message that arrived
+while the process was down is handled when it comes back. If a task was
+unfinished, the model looks at it and resumes on its own.

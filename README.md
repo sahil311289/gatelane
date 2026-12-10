@@ -177,7 +177,8 @@ Reply `sort now`. The sorting model reads the approved tasks, re-orders them by
 value, risk and what blocks what, rewrites the list and stamps
 `<!-- gatelane:sorted ... -->` into the queue. A model answer that is partial or
 nonsense can only re-order: nothing is ever dropped. The bridge does not wake up
-to sort, or to start a task, on its own.
+to sort, or to start a task, on its own. On a restart it asks the model to look
+at the current unfinished task and resume it.
 
 ## Integrations: Jira, GitHub, or the file
 

@@ -16,11 +16,11 @@ import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, sessionCwd, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, readQueue, taskParts } from './queue.mjs';
+import { approvedAt, beginTask, finishTask, inProgressEntries, nextApproved, queueCounts, readQueue, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { queuePaths, readQueueFile, writeQueueFile } from './handlers.mjs';
-import { saveState } from './state.mjs';
+import { saveState, stateSnapshot } from './state.mjs';
 import { chunkText } from './telegram.mjs';
 
 export async function readRules(values, ctx) {
@@ -80,7 +80,106 @@ export async function runStart(args) {
     return await runStartWork(args);
   } finally {
     if (args.ctx?.state) args.ctx.state.agentBusy = false;
+    if (args.ctx?.state?.clearActiveOnDone) {
+      args.ctx.state.clearActiveOnDone = false;
+      await persistTurn(args.ctx, null);
+    }
   }
+}
+
+// The words the model gets when the process comes back with work still open.
+export function resumePrompt({ tasks = [], lastRequest = '', queueFile = '' } = {}) {
+  const lines = ['The bridge restarted. Look at the current unfinished task and resume it.'];
+  const file = String(queueFile ?? '').trim();
+  if (file) lines.push('', `The queue file is ${file}.`);
+  const titles = [];
+  for (const task of tasks) {
+    const title = taskParts(typeof task === 'string' ? task : '').short;
+    if (title) titles.push(title);
+  }
+  if (titles.length === 1) lines.push('', `In progress: ${titles[0]}`);
+  else if (titles.length > 1) {
+    lines.push('', 'In progress:');
+    titles.forEach((title, index) => lines.push(`${index + 1}. ${title}`));
+  }
+  const last = String(lastRequest ?? '').trim();
+  if (last) lines.push('', `The last request was: ${last}`);
+  lines.push(
+    '',
+    'Continue that work from where it stopped. If it is already finished and only waiting for the user, say so and stop. Leave every other task where it is, and leave this one in progress until the user marks it done.',
+  );
+  return lines.join('\n');
+}
+
+// What a fresh process should hand the model. An in-progress queue task counts,
+// and so does a turn that was still running when the process stopped. Jira's
+// list is the approved search, so an interrupted turn is what resumes there.
+export async function unfinishedOnRestart(ctx) {
+  const active = ctx.state?.active && typeof ctx.state.active === 'object' ? ctx.state.active : null;
+  const tasks = await inProgressTasks(ctx);
+  const lastRequest = String(active?.text ?? '').trim();
+  if (!tasks.length && !active) return null;
+  return {
+    tasks,
+    lastRequest,
+    chatId: String(ctx.values?.TELEGRAM_CHAT_ID || active?.chatId || '').trim(),
+    queueFile: queueFileOf(ctx.values),
+  };
+}
+
+function queueFileOf(values = {}) {
+  const root = String(values?.QUEUE_REPO || '').trim() || String(values?.AGENT_REPO || '').trim();
+  if (!root) return '';
+  return queuePaths(values).file || '';
+}
+
+async function inProgressTasks(ctx) {
+  const source = ctx.source;
+  if (source?.name === 'github' && source.list) {
+    try {
+      const listed = await source.list({ status: 'inProgress' });
+      if (!listed?.ok) {
+        ctx.log?.(`could not read in-progress issues: ${listed?.error ?? 'unknown'}`);
+        return [];
+      }
+      return (listed.tasks ?? []).map((task) => String(task.title || task.id || '').trim()).filter(Boolean);
+    } catch (error) {
+      ctx.log?.(`could not read in-progress issues: ${error?.message ?? error}`);
+      return [];
+    }
+  }
+  if (source?.name === 'jira') return [];
+  try {
+    const queue = await readQueueFile(ctx.values, ctx);
+    if (!queue.ok) return [];
+    const running = inProgressEntries(queue.text);
+    if (!running.ok) return [];
+    return running.entries.map((entry) => entry.text);
+  } catch (error) {
+    ctx.log?.(`could not read the queue: ${error?.message ?? error}`);
+    return [];
+  }
+}
+
+// Remember a turn that has not finished, so a restart can hand it back to the
+// model. A shutdown sets `stopping` first: the turn's own cleanup must not
+// wipe that record on the way down.
+async function persistTurn(ctx, active) {
+  if (!ctx?.state) return;
+  if (active == null && ctx.state.stopping) return;
+  if (active == null) {
+    ctx.state.active = null;
+  } else {
+    const text = String(active.text ?? '').trim().slice(0, 500);
+    const chatId = String(active.chatId ?? '').trim();
+    ctx.state.active = text || chatId
+      ? { chatId, kind: active.kind === 'task' ? 'task' : 'chat', text }
+      : null;
+  }
+  if (!ctx.values) return;
+  await saveState(ctx.values, stateSnapshot(ctx.state)).catch((error) => {
+    ctx.log?.(`could not save state: ${error?.message ?? error}`);
+  });
 }
 
 async function runStartWork({ ctx, target, note = '', rework = false, automatic = false }) {
@@ -175,6 +274,13 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
       return `Could not create \`${branch}\`: ${branchResult.error}`;
     }
   }
+
+  await persistTurn(ctx, {
+    chatId: chatKey(ctx),
+    kind: 'task',
+    text: (parts.short || entry.text).split('\n')[0],
+  });
+  if (state) state.clearActiveOnDone = true;
 
   const run = await (ctx.runCline ?? runCline)({
     args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt)),
@@ -448,12 +554,7 @@ async function ensureSession(ctx, client) {
     if (!sessionId) throw new Error('hub session create returned no session id');
     sessions[key] = sessionId;
     if (ctx.values) {
-      saveState(ctx.values, {
-        offset: ctx.state?.offset ?? 0,
-        seen: ctx.state?.seen ?? [],
-        chat: ctx.state?.chat ?? [],
-        sessions,
-      }).catch(() => {});
+      saveState(ctx.values, { ...stateSnapshot(ctx.state), sessions }).catch(() => {});
     }
   }
   if (ctx.state) {
@@ -535,12 +636,16 @@ export async function runOneOff({ ctx, text }) {
     reply: '',
     follow: async () => {
       try {
+        if (!ctx.state?.active) {
+          await persistTurn(ctx, { chatId: chatKey(ctx), kind: 'chat', text: said });
+        }
         return await runConversation(ctx, said);
       } finally {
         if (ctx.state) {
           ctx.state.agentBusy = false;
           ctx.state.childKill = null;
         }
+        await persistTurn(ctx, null);
       }
     },
   };

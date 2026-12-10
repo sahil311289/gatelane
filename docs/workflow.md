@@ -105,6 +105,11 @@ A task starts when you send `start` (or any other message the bot understands).
 The bridge is waiting on that chat the whole time, and the reply comes back in
 Telegram. It does not check in on a timer to start the next task.
 
+A restart is the exception. If a task is in progress, or a turn was still
+running when the process stopped, the bridge asks the model to look at that
+work and resume it. The reply comes back in the chat. A task that is already
+finished and only waiting on you stays waiting.
+
 The agent estimates the picked task before editing. A task that fits in the run
 is done whole. A task that does not is split into chunks named A., B., C. in
 its brief, and those chunks are done in order, one at a time. A chunk that does

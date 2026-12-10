@@ -431,7 +431,9 @@ test('a second message steers the running turn and is the next prompt', async ()
     },
   });
   const first = say('fix the login form');
-  await new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 20 && agentRuns === 0; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
   assert.equal(agentRuns, 1);
   assert.match(await say('also rename the button'), /Steering current task/);
   assert.equal(agentRuns, 1);

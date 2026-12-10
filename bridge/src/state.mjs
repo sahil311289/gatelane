@@ -1,6 +1,7 @@
-// What has to survive a restart: the Telegram offset, and which messages were
-// already handled. Without the second one a crash mid-poll means the same
-// instruction runs twice.
+// What has to survive a restart: the Telegram offset, which messages were
+// already handled, and a turn that had not finished. Without the second one a
+// crash mid-poll means the same instruction runs twice. Without the third, a
+// restart forgets that the model was still on a task.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -13,7 +14,7 @@ export function statePath(values = {}) {
 
 export async function readState(values, { read = readFile } = {}) {
   const path = statePath(values);
-  if (!path) return { ok: true, offset: 0, seen: [], chat: [], sessions: {} };
+  if (!path) return emptyState();
   try {
     const parsed = JSON.parse(await read(path, 'utf8'));
     return {
@@ -22,13 +23,29 @@ export async function readState(values, { read = readFile } = {}) {
       seen: Array.isArray(parsed.seen) ? parsed.seen.map(String) : [],
       chat: cleanChat(parsed.chat),
       sessions: cleanSessions(parsed.sessions),
+      active: cleanActive(parsed.active),
     };
   } catch {
-    return { ok: true, offset: 0, seen: [], chat: [], sessions: {} };
+    return emptyState();
   }
 }
 
-export async function saveState(values, { offset = 0, seen = [], chat = [], sessions = {} } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
+function emptyState() {
+  return { ok: true, offset: 0, seen: [], chat: [], sessions: {}, active: null };
+}
+
+// The fields every save writes, taken from the live process state.
+export function stateSnapshot(state = {}) {
+  return {
+    offset: state.offset ?? 0,
+    seen: state.seen ?? [],
+    chat: state.chat ?? [],
+    sessions: state.sessions ?? {},
+    active: state.active ?? null,
+  };
+}
+
+export async function saveState(values, { offset = 0, seen = [], chat = [], sessions = {}, active = null } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
   const path = statePath(values);
   if (!path) return { ok: false, error: 'no queue repo to keep state in' };
   await mkdirImpl(dirname(path), { recursive: true });
@@ -37,9 +54,22 @@ export async function saveState(values, { offset = 0, seen = [], chat = [], sess
     seen: seen.slice(-200),
     chat: cleanChat(chat),
     sessions: cleanSessions(sessions),
+    active: cleanActive(active),
   };
   await write(path, `${JSON.stringify(payload, null, 2)}\n`);
   return { ok: true, path };
+}
+
+function cleanActive(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const text = String(value.text ?? '').trim().slice(0, 500);
+  const chatId = String(value.chatId ?? '').trim();
+  if (!text && !chatId) return null;
+  return {
+    chatId,
+    kind: value.kind === 'task' ? 'task' : 'chat',
+    text,
+  };
 }
 
 function cleanSessions(value) {

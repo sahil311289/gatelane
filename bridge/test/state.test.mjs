@@ -25,7 +25,14 @@ test('state lives under the queue repo', () => {
 });
 
 test('a missing or corrupt file is a clean start', async () => {
-  assert.deepEqual(await readState({ QUEUE_REPO: '/nope/nowhere' }), { ok: true, offset: 0, seen: [], chat: [], sessions: {} });
+  assert.deepEqual(await readState({ QUEUE_REPO: '/nope/nowhere' }), {
+    ok: true,
+    offset: 0,
+    seen: [],
+    chat: [],
+    sessions: {},
+    active: null,
+  });
 });
 
 test('the offset and seen list survive a save', async () => {
@@ -40,6 +47,7 @@ test('the offset and seen list survive a save', async () => {
       { role: 'assistant', text: 'Fix login is still approved.' },
     ],
     sessions: { '4242': 'sess-a', '': 'drop', '99': '' },
+    active: { chatId: '4242', kind: 'task', text: '  fix the login  ', extra: 'no' },
   });
   const back = await readState(values);
   assert.equal(back.offset, 17);
@@ -49,6 +57,7 @@ test('the offset and seen list survive a save', async () => {
     { role: 'assistant', text: 'Fix login is still approved.' },
   ]);
   assert.deepEqual(back.sessions, { 4242: 'sess-a' });
+  assert.deepEqual(back.active, { chatId: '4242', kind: 'task', text: 'fix the login' });
 });
 
 test('a message is remembered by update id and chat+message id', () => {

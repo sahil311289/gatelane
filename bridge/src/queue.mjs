@@ -378,6 +378,12 @@ export function queueCounts(text) {
   };
 }
 
+export function inProgressEntries(text) {
+  const parsed = readQueue(text);
+  if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, entries: [] };
+  return { ok: true, entries: runningEntries(parsed.blocks.inProgress.entries) };
+}
+
 function runningEntries(entries) {
   return entries.filter((e) => e.text.trim() && e.text.trim() !== 'Nothing in progress.');
 }
