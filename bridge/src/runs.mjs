@@ -21,6 +21,7 @@ import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { queuePaths, readQueueFile, writeQueueFile } from './handlers.mjs';
 import { saveState } from './state.mjs';
+import { chunkText } from './telegram.mjs';
 
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
@@ -317,7 +318,10 @@ function liveReply(telegram) {
       const body = text.trim();
       if (!body) return;
       if (!messageId) {
-        const sent = await telegram.send(body);
+        // The bubble holds one message. Anything past the first goes out at
+        // finish, so the same words are never sent twice.
+        const [first] = chunkText(body);
+        const sent = await telegram.send(first ?? body);
         messageId = sent?.result?.message_id ?? null;
         return;
       }
@@ -347,7 +351,15 @@ function liveReply(telegram) {
         timer = null;
       }
       await flush();
-      return Boolean(messageId);
+      if (!messageId) return false;
+      // A long answer is the whole answer: the bubble keeps the first message and
+      // the rest follows as its own messages, in order.
+      const chunks = chunkText(text.trim());
+      if (chunks.length > 1) {
+        if (telegram.edit) await telegram.edit(messageId, chunks[0]);
+        for (const chunk of chunks.slice(1)) await telegram.send(chunk);
+      }
+      return true;
     },
   };
 }

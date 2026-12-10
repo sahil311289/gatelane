@@ -157,9 +157,11 @@ export function tailOutput(output, lines = 40) {
   return [`… ${all.length - lines} earlier lines …`, ...all.slice(-lines)].join('\n');
 }
 
-// The words the user should read. Cline's `--json` stream mixes tool traces with
-// the message; partial lines are the same message growing, so only the last copy
-// of each one is kept. Plain text, when that is all there is, is kept as-is.
+// The words the user should read, all of them. Nothing is cut here: the chat
+// splits a long answer into as many messages as it needs. Cline's `--json` stream
+// mixes tool traces with the message; partial lines are the same message growing,
+// so only the last copy of each one is kept. Plain text, when that is all there
+// is, is kept as-is.
 function pushSpeech(said, text) {
   const clean = String(text ?? '').trim();
   if (!clean || said.at(-1) === clean) return;
@@ -188,7 +190,7 @@ function takeAgentEvent(event, said, pending) {
   return pending;
 }
 
-export function agentSpeech(output, { maxChars = 3500 } = {}) {
+export function agentSpeech(output) {
   const events = readJsonLines(output);
   const said = [];
   let pending = { text: '', saw: false, summary: '' };
@@ -229,8 +231,7 @@ export function agentSpeech(output, { maxChars = 3500 } = {}) {
   if (pending.summary && !speech.includes(pending.summary.slice(0, 80))) {
     speech = [speech, pending.summary].filter(Boolean).join('\n\n');
   }
-  if (speech.length <= maxChars) return speech;
-  return `${speech.slice(0, maxChars).trimEnd()}\n… (logs has the rest)`;
+  return speech;
 }
 
 // `--json` prints one JSON object per line; pull out the human-readable text.
