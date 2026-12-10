@@ -15,7 +15,7 @@ import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { addToSection, approveBacklog, approvedAt, beginTask, completeApproved, finishTask, nextApproved, queueCounts, queueSnapshot, readQueue, removeFromSection, taskParts } from './queue.mjs';
+import { addToSection, approveBacklog, approvedAt, beginTask, finishTask, moveTasks, nextApproved, queueCounts, queueListing, queueSnapshot, readQueue, removeFromSection, replaceTask, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { readQueueFile, writeQueueFile } from './handlers.mjs';
@@ -308,14 +308,17 @@ const TALK_SYSTEM = [
   'You are Gatelane, in a Telegram conversation. You decide whether the user is talking or asking for work.',
   'Reply with one JSON object and nothing else: {"reply":"plain text for the phone","actions":[]}.',
   'The reply is the conversation. Name the task they mean, what is in progress, what is waiting, and what is related or piling up, when that bears on what they said.',
-  'actions is empty when a reply is enough. Otherwise each action is one of:',
+  'actions is empty when a reply is enough. Any change to the list is an action. No section is off limits: you can add, remove, clear, edit, reorder, or move any item between approved, in progress, done, and backlog.',
   '{"op":"start","number":3} or {"op":"start","number":"next"} runs that approved task.',
-  '{"op":"done","numbers":[1]} marks those approved numbers done.',
+  '{"op":"move","from":"done","to":"approved","numbers":[1],"at":1} moves those items. Omit "at" and they go to the bottom. from and to are any sections.',
+  '{"op":"reorder","section":"approved","numbers":[2,1]} puts the listed items in that order. Items you leave out stay after them.',
+  '{"op":"edit","section":"backlog","number":1,"task":"the new text"} replaces that item.',
+  '{"op":"done","section":"backlog","numbers":[1]} moves those items to done from the section you name. It does not merge.',
   '{"op":"approve","numbers":[1]} moves those backlog numbers to the bottom of approved.',
-  '{"op":"add","section":"approved"|"backlog"|"inProgress"|"done","tasks":["one task"]} adds at the bottom of that section.',
-  '{"op":"clear","section":"backlog"} removes every item in that section. {"op":"remove","section":"backlog","numbers":[1,2]} removes those numbers.',
-  '{"op":"code","task":"what to change or look up"} when they want rules, code, a commit, or something looked up. Never use code to edit the queue.',
-  'Do not claim an action already happened. The bridge does it after your reply.',
+  '{"op":"add","section":"approved","tasks":["one task"]} adds at the bottom. Set "at" to place them somewhere else.',
+  '{"op":"clear","section":"backlog"} removes every item in that section. {"op":"remove","section":"done","numbers":[1,2]} removes those numbers.',
+  '{"op":"code","task":"what to change or look up"} is for the repository: rules, code, a commit, or a lookup. A list change is one of the actions above.',
+  'Numbers are positions in the file listing, top to bottom. Always name the section. Describe what you are about to do. Do not say the list already changed.',
 ].join(' ');
 
 const SECTION_ALIASES = new Map([
@@ -336,6 +339,8 @@ const SECTION_LABEL = {
   done: 'done',
 };
 
+const LIST_OPS = new Set(['add', 'done', 'complete', 'approve', 'clear', 'remove', 'move', 'reorder', 'edit']);
+
 export function parseDecision(text) {
   const original = String(text ?? '').trim();
   const raw = original.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
@@ -346,7 +351,7 @@ export function parseDecision(text) {
     const parsed = JSON.parse(raw.slice(start, end + 1));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { reply: original, actions: [] };
     const reply = String(parsed.reply ?? '').trim();
-    const actions = Array.isArray(parsed.actions) ? parsed.actions.slice(0, 8) : [];
+    const actions = Array.isArray(parsed.actions) ? parsed.actions.slice(0, 40) : [];
     return { reply: reply || original, actions };
   } catch {
     return { reply: original, actions: [] };
@@ -355,6 +360,11 @@ export function parseDecision(text) {
 
 function sectionOf(value) {
   return SECTION_ALIASES.get(String(value ?? '').toLowerCase().replace(/[_-]+/g, ' ').trim()) || '';
+}
+
+function positionOf(action) {
+  const raw = Number(action?.at ?? action?.index ?? 0);
+  return Number.isInteger(raw) && raw > 0 ? raw : 0;
 }
 
 function numbersOf(action) {
@@ -376,9 +386,42 @@ function startTarget(action) {
   return Number.isInteger(number) && number > 0 ? number : 'next';
 }
 
+function replyClosesRunning(reply) {
+  const text = String(reply ?? '');
+  return /mark(?:ing)? the in[-\s]?progress/i.test(text)
+    || /in[-\s]?progress task(?: \d+)? (?:as |is )?done/i.test(text);
+}
+
+function replyClosesApproved(reply) {
+  return /mark(?:ing)? (?:the )?approved/i.test(String(reply ?? ''));
+}
+
+function runningNumber(reply) {
+  const match = /in[-\s]?progress task (\d+)/i.exec(reply) || /mark(?:ing)? (\d+) in[-\s]?progress/i.exec(reply);
+  const number = Number(match?.[1]);
+  return Number.isInteger(number) && number > 0 ? number : 1;
+}
+
+// The model sometimes narrates the in-progress task and emits a done action
+// aimed at the approved list, because that used to be the only done action.
+function alignDone(decision) {
+  const actions = (decision.actions ?? []).map((action) => ({ ...action }));
+  if (!replyClosesRunning(decision.reply) || replyClosesApproved(decision.reply)) return actions;
+  let seen = false;
+  const aligned = actions.map((action) => {
+    const op = String(action?.op ?? '').toLowerCase();
+    if (op !== 'done' && op !== 'complete') return action;
+    seen = true;
+    if (sectionOf(action.section)) return action;
+    return { ...action, section: 'inProgress' };
+  });
+  if (!seen) aligned.push({ op: 'done', section: 'inProgress', numbers: [runningNumber(decision.reply)] });
+  return aligned;
+}
+
 async function applyImmediate(ctx, actions) {
   const notes = [];
-  const immediate = (actions ?? []).filter((action) => ['add', 'done', 'complete', 'approve', 'clear', 'remove'].includes(String(action?.op ?? '').toLowerCase()));
+  const immediate = (actions ?? []).filter((action) => LIST_OPS.has(String(action?.op ?? '').toLowerCase()));
   if (!immediate.length) return { notes, changed: false };
   if (String(ctx.values?.TASK_SOURCE || 'file').trim().toLowerCase() !== 'file') {
     return { notes: ['The queue lives in the tracker, so this chat did not edit it.'], changed: false };
@@ -387,6 +430,7 @@ async function applyImmediate(ctx, actions) {
   if (!queue.ok) return { notes: [queue.error], changed: false };
   let text = queue.text;
   const stamp = stampOf(new Date());
+  let stopRunning = false;
   for (const action of immediate) {
     const op = String(action.op).toLowerCase();
     if (op === 'add') {
@@ -396,23 +440,69 @@ async function applyImmediate(ctx, actions) {
         notes.push('Skipped an add with no section.');
         continue;
       }
-      const added = addToSection(text, section, tasks);
+      const added = addToSection(text, section, tasks, positionOf(action));
       if (!added.ok) {
         notes.push(added.error);
         continue;
       }
       text = added.text;
-      notes.push(`Added ${tasks.length} to the bottom of ${SECTION_LABEL[section]}.`);
+      const place = positionOf(action);
+      notes.push(place
+        ? `Added ${tasks.length} to ${SECTION_LABEL[section]} at ${place}.`
+        : `Added ${tasks.length} to the bottom of ${SECTION_LABEL[section]}.`);
     } else if (op === 'done' || op === 'complete') {
-      for (const number of numbersOf(action).sort((a, b) => b - a)) {
-        const marked = completeApproved(text, number, `Done ${stamp}: marked done from chat.`);
-        if (!marked.ok) {
-          notes.push(marked.error);
-          continue;
-        }
-        text = marked.text;
-        notes.push(`Marked approved task ${number} done.`);
+      const section = sectionOf(action.section) || 'approved';
+      if (section === 'done') {
+        notes.push('That task is already in done.');
+        continue;
       }
+      const numbers = numbersOf(action);
+      const list = !numbers.length && section === 'inProgress' ? [1] : numbers;
+      if (!list.length) {
+        notes.push(`Name the ${SECTION_LABEL[section]} numbers to mark done.`);
+        continue;
+      }
+      const marked = moveTasks(text, section, 'done', list, { note: `Done ${stamp}: marked done from chat.` });
+      if (!marked.ok) {
+        notes.push(marked.error);
+        continue;
+      }
+      text = marked.text;
+      if (section === 'inProgress') stopRunning = true;
+      const label = section === 'inProgress' ? 'in-progress' : SECTION_LABEL[section];
+      for (const number of list) notes.push(`Marked ${label} task ${number} done.`);
+    } else if (op === 'move' || op === 'reorder') {
+      const from = sectionOf(action.from ?? action.section);
+      const to = op === 'reorder' ? from : sectionOf(action.to ?? action.section);
+      if (!from || !to) {
+        notes.push('Skipped a move with no section.');
+        continue;
+      }
+      const moved = moveTasks(text, from, to, numbersOf(action), { at: positionOf(action) });
+      if (!moved.ok) {
+        notes.push(moved.error);
+        continue;
+      }
+      text = moved.text;
+      if (from === 'inProgress' && to !== 'inProgress') stopRunning = true;
+      notes.push(from === to
+        ? `Reordered ${SECTION_LABEL[from]}.`
+        : `Moved ${moved.moved} from ${SECTION_LABEL[from]} to ${SECTION_LABEL[to]}.`);
+    } else if (op === 'edit') {
+      const section = sectionOf(action.section);
+      const number = numbersOf(action)[0];
+      const task = tasksOf(action)[0] || String(action.text ?? '').trim();
+      if (!section || !number || !task) {
+        notes.push('Skipped an edit with no section, number, or text.');
+        continue;
+      }
+      const edited = replaceTask(text, section, number, task);
+      if (!edited.ok) {
+        notes.push(edited.error);
+        continue;
+      }
+      text = edited.text;
+      notes.push(`Rewrote ${SECTION_LABEL[section]} task ${number}.`);
     } else if (op === 'approve') {
       const numbers = numbersOf(action);
       const moved = approveBacklog(text, numbers);
@@ -444,6 +534,17 @@ async function applyImmediate(ctx, actions) {
   const saved = await writeQueueFile(ctx.values, text, { commitMessage: 'queue: chat' });
   const pushed = queueNote(saved.published);
   if (pushed) notes.push(pushed.trim());
+  if (stopRunning && ctx.state?.running) {
+    const kill = ctx.state.childKill;
+    ctx.state.running = '';
+    ctx.state.agentBusy = false;
+    ctx.state.childKill = null;
+    try {
+      kill?.();
+    } catch {
+      // The task process is already gone.
+    }
+  }
   return { notes, changed: true };
 }
 
@@ -459,19 +560,31 @@ async function askTalk({ ctx, text, picture, prior }) {
     running,
     `Queue right now:\n${picture}`,
     history ? `Recent conversation:\n${history}` : '',
+    'File order, top to bottom. Action numbers use this list. Done on the phone is newest-first and is not these numbers.',
+    await fileListing(ctx),
     `The user says: ${text}`,
   ].filter(Boolean).join('\n\n');
+  const messages = [
+    { role: 'system', content: TALK_SYSTEM },
+    { role: 'user', content },
+  ];
   try {
-    const answer = await ctx.llm.chat({
-      maxTokens: 500,
+    let answer = await ctx.llm.chat({
+      maxTokens: 900,
       temperature: 0.2,
-      timeoutMs: 20_000,
-      messages: [
-        { role: 'system', content: TALK_SYSTEM },
-        { role: 'user', content },
-      ],
+      timeoutMs: 25_000,
+      messages,
     });
-    const said = answer?.ok ? String(answer.text ?? '').trim() : '';
+    let said = answer?.ok ? String(answer.text ?? '').trim() : '';
+    if (!said) {
+      answer = await ctx.llm.chat({
+        maxTokens: 900,
+        temperature: 0,
+        timeoutMs: 25_000,
+        messages,
+      });
+      said = answer?.ok ? String(answer.text ?? '').trim() : '';
+    }
     if (!said) return { ok: false, error: answer?.error || 'empty reply' };
     return { ok: true, text: said };
   } catch (error) {
@@ -492,6 +605,12 @@ async function queuePicture(ctx) {
   if (!queue.ok) return queue.error;
   const cap = readWorkflowRules(ctx.values).maxConcurrentTasks;
   return queueSnapshot(queue.text, { cap });
+}
+
+async function fileListing(ctx) {
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return queue.error;
+  return queueListing(queue.text);
 }
 
 async function runAgentChat({ ctx, text, picture, prior }) {
@@ -556,13 +675,14 @@ export async function runOneOff({ ctx, text }) {
     };
   }
   const decision = parseDecision(asked.text);
+  decision.actions = alignDone(decision);
   const applied = await applyImmediate(ctx, decision.actions);
   const fresh = applied.changed ? await queuePicture(ctx) : picture;
   const notes = [...applied.notes];
   let follow = null;
   const start = (decision.actions ?? []).find((action) => String(action?.op ?? '').toLowerCase() === 'start');
   const code = (decision.actions ?? []).find((action) => String(action?.op ?? '').toLowerCase() === 'code');
-  const queueEdit = (decision.actions ?? []).some((action) => ['add', 'done', 'complete', 'approve', 'clear', 'remove'].includes(String(action?.op ?? '').toLowerCase()));
+  const queueEdit = (decision.actions ?? []).some((action) => LIST_OPS.has(String(action?.op ?? '').toLowerCase()));
   if (start) {
     if (ctx.state?.agentBusy) notes.push(BUSY);
     else follow = () => runStart({ ctx, target: startTarget(start) });

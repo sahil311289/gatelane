@@ -29,9 +29,9 @@ const QUEUE = [
   '',
 ].join('\n');
 
-async function harness({ values = {}, state = {}, llm, git, runCline, runGate, readRules, listBridges, startBridge } = {}) {
+async function harness({ values = {}, state = {}, llm, git, runCline, runGate, readRules, listBridges, startBridge, queue = QUEUE } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-bridge-'));
-  await writeFile(join(dir, 'QUEUE.md'), QUEUE);
+  await writeFile(join(dir, 'QUEUE.md'), queue);
   const ctx = {
     values: {
       AGENT_REPO: dir,
@@ -461,6 +461,182 @@ test('the model talks without a keyword and starts work only when it says so', a
   assert.equal(agentRuns, 1);
   const after = readQueue(await queueText());
   assert.match(after.blocks.inProgress.entries[0].text, /Fix login/);
+});
+
+const WITH_RUNNING = [
+  '# Tasks',
+  '',
+  '### Approved for Execution',
+  '',
+  '1. **Work on the managed bridge.** the workflow',
+  '',
+  '### In Progress',
+  '',
+  '1. **Enable all 3 bridges.** for yourself',
+  '   Started 2026-12-09 on `agent/enable-all-3-bridges`.',
+  '',
+  '### Done',
+  '',
+  '### Backlog',
+  '',
+].join('\n');
+
+test('the model can mark the in-progress task done without touching approved', async () => {
+  let agentRuns = 0;
+  const { say, queueText } = await harness({
+    queue: WITH_RUNNING,
+    llm: {
+      async chat() {
+        return {
+          ok: true,
+          text: '{"reply":"Closing the in-progress bridge task. The managed-bridge task stays approved.","actions":[{"op":"done","section":"inProgress","numbers":[1]}]}',
+          model: 'test',
+        };
+      },
+    },
+    runCline: async () => {
+      agentRuns += 1;
+      return { ok: true, exitCode: 0, output: 'should not run', timedOut: false };
+    },
+  });
+  const reply = await say('Mark 1 in progress as done');
+  assert.match(reply, /Marked in-progress task 1 done/);
+  assert.match(reply, /in progress 0/);
+  assert.equal(agentRuns, 0);
+  const after = readQueue(await queueText());
+  assert.equal(after.blocks.inProgress.entries.length, 0);
+  assert.match(after.blocks.approved.entries[0].text, /managed bridge/);
+  assert.match(after.blocks.done.entries.at(-1).text, /Enable all 3 bridges/);
+});
+
+test('a done action aimed at approved is retargeted when the reply is closing the in-progress task', async () => {
+  const { say, queueText } = await harness({
+    queue: WITH_RUNNING,
+    llm: {
+      async chat() {
+        return {
+          ok: true,
+          text: '{"reply":"Marking the in-progress task done. The approved tasks stay waiting.","actions":[{"op":"done","numbers":[1]}]}',
+          model: 'test',
+        };
+      },
+    },
+  });
+  const reply = await say('Mark 1 in progress as done');
+  assert.match(reply, /Marked in-progress task 1 done/);
+  assert.doesNotMatch(reply, /Marked approved task/);
+  const after = readQueue(await queueText());
+  assert.equal(after.blocks.inProgress.entries.length, 0);
+  assert.match(after.blocks.approved.entries[0].text, /managed bridge/);
+});
+
+test('the model can move a done item back and rewrite another item', async () => {
+  let agentRuns = 0;
+  const { say, queueText } = await harness({
+    queue: [
+      '# Tasks',
+      '',
+      '### Approved for Execution',
+      '',
+      '1. **Add export.** csv please',
+      '',
+      '### In Progress',
+      '',
+      'Nothing in progress.',
+      '',
+      '### Done',
+      '',
+      '- old thing',
+      '',
+      '### Backlog',
+      '',
+      '1. later one',
+      '2. later two',
+      '',
+    ].join('\n'),
+    llm: {
+      async chat() {
+        return {
+          ok: true,
+          text: '{"reply":"Putting the finished item back on the approved list and rewriting the first backlog line.","actions":[{"op":"move","from":"done","to":"approved","numbers":[1]},{"op":"edit","section":"backlog","number":1,"task":"a rewritten backlog item"}]}',
+          model: 'test',
+        };
+      },
+    },
+    runCline: async () => {
+      agentRuns += 1;
+      return { ok: true, exitCode: 0, output: 'should not run', timedOut: false };
+    },
+  });
+  const reply = await say('put the done item back on approved and rewrite backlog 1');
+  assert.match(reply, /Moved 1 from done to approved/);
+  assert.match(reply, /Rewrote backlog task 1/);
+  assert.equal(agentRuns, 0);
+  const after = readQueue(await queueText());
+  assert.match(after.blocks.approved.entries.at(-1).text, /old thing/);
+  assert.equal(after.blocks.done.entries.length, 0);
+  assert.equal(after.blocks.backlog.entries[0].text, 'a rewritten backlog item');
+});
+
+test('the model can mark a backlog item done', async () => {
+  const { say, queueText } = await harness({
+    llm: {
+      async chat() {
+        return {
+          ok: true,
+          text: '{"reply":"Closing the first backlog item.","actions":[{"op":"done","section":"backlog","numbers":[1]}]}',
+          model: 'test',
+        };
+      },
+    },
+  });
+  const reply = await say('mark backlog 1 done');
+  assert.match(reply, /Marked backlog task 1 done/);
+  const after = readQueue(await queueText());
+  assert.match(after.blocks.backlog.entries[0].text, /later two/);
+  assert.match(after.blocks.done.entries.at(-1).text, /later one/);
+});
+
+test('an explicit section is what gets changed', async () => {
+  const { say, queueText } = await harness({
+    queue: WITH_RUNNING,
+    llm: {
+      async chat() {
+        return {
+          ok: true,
+          text: '{"reply":"Marking the in-progress task done.","actions":[{"op":"done","section":"approved","numbers":[1]}]}',
+          model: 'test',
+        };
+      },
+    },
+  });
+  const reply = await say('close the approved one');
+  assert.match(reply, /Marked approved task 1 done/);
+  const after = readQueue(await queueText());
+  assert.match(after.blocks.inProgress.entries[0].text, /Enable all 3 bridges/);
+  assert.equal(after.blocks.approved.entries.length, 0);
+});
+
+test('an empty model reply is asked again before a coding run starts', async () => {
+  let calls = 0;
+  let agentRuns = 0;
+  const { say } = await harness({
+    llm: {
+      async chat() {
+        calls += 1;
+        if (calls === 1) return { ok: true, text: '', model: 'test' };
+        return { ok: true, text: '{"reply":"The export is still waiting.","actions":[]}', model: 'test' };
+      },
+    },
+    runCline: async () => {
+      agentRuns += 1;
+      return { ok: true, exitCode: 0, output: 'should not run', timedOut: false };
+    },
+  });
+  const reply = await say('why is the export still waiting');
+  assert.match(reply, /still waiting/);
+  assert.equal(calls, 2);
+  assert.equal(agentRuns, 0);
 });
 
 test('clearing the backlog is a queue edit and does not start the coding agent', async () => {

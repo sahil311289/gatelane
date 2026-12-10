@@ -244,8 +244,11 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 
 Anything else is a conversation. The model sees the queue and decides whether
 to talk, start an approved task, or change the repo. It does not wait for a
-keyword. A new task goes at the bottom of its section. Repo work does not run
-the test suite unless you ask. `start` and `rework` remain the direct task runs.
+keyword. On the list it can add, remove, edit, reorder, or move any item
+between approved, in progress, done, and backlog. Marking a task done closes
+it and does not merge the branch. A new task goes at the bottom of its section
+unless you name a spot. Repo work does not run the test suite unless you ask.
+`start` and `rework` remain the direct task runs.
 
 ## Test it before you trust it
 

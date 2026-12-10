@@ -5,10 +5,13 @@ import {
   addBacklog,
   addToSection,
   approveBacklog,
+  moveTasks,
   removeFromSection,
+  replaceTask,
   approvedAt,
   beginTask,
   completeApproved,
+  completeRunning,
   finishTask,
   formatTask,
   FULL_MARK,
@@ -102,6 +105,20 @@ test('marking an approved task done moves only that task and keeps its brief', (
 
   assert.equal(completeApproved(QUEUE, 9, 'Done.').ok, false);
   assert.match(completeApproved(QUEUE, 9, 'Done.').error, /no approved task 9/);
+});
+
+test('marking an in-progress task done clears that slot and leaves approved', () => {
+  const started = beginTask(QUEUE, { text: '**First.** alpha' }, 'Started today.');
+  const result = completeRunning(started.text, 1, 'Done 2026-12-09: marked done from chat.');
+  assert.equal(result.ok, true);
+  const after = readQueue(result.text);
+  assert.equal(after.blocks.inProgress.entries.length, 0);
+  assert.match(result.text, /Nothing in progress\./);
+  assert.match(after.blocks.approved.entries[0].text, /Second/);
+  assert.match(after.blocks.done.entries.at(-1).text, /First/);
+  assert.match(after.blocks.done.entries.at(-1).text, /marked done from chat/);
+  assert.equal(completeRunning(started.text, 2, 'Done.').ok, false);
+  assert.match(completeRunning(started.text, 2, 'Done.').error, /no in-progress task 2/);
 });
 
 test('a stored title stays one line and the full text stays under it', () => {
@@ -244,6 +261,35 @@ test('clearing a section drops every item, and a number drops only that one', ()
   assert.equal(one.removed, 1);
   assert.match(readQueue(one.text).blocks.approved.entries[0].text, /First/);
   assert.equal(removeFromSection(QUEUE, 'backlog', [9]).ok, false);
+});
+
+test('any item can move to any section, including back out of done', () => {
+  const parked = moveTasks(QUEUE, 'backlog', 'approved', [2], { at: 1 });
+  assert.equal(parked.ok, true);
+  const parkedQueue = readQueue(parked.text);
+  assert.match(parkedQueue.blocks.approved.entries[0].text, /later two/);
+  assert.match(parkedQueue.blocks.approved.entries[1].text, /First/);
+  assert.equal(parkedQueue.blocks.backlog.entries.length, 1);
+
+  const back = moveTasks(QUEUE, 'done', 'backlog', [1]);
+  assert.equal(back.ok, true);
+  const restored = readQueue(back.text);
+  assert.equal(restored.blocks.done.entries.length, 0);
+  assert.match(restored.blocks.backlog.entries.at(-1).text, /old thing/);
+
+  const order = moveTasks(QUEUE, 'approved', 'approved', [2, 1]);
+  const ordered = readQueue(order.text);
+  assert.match(ordered.blocks.approved.entries[0].text, /Second/);
+  assert.match(ordered.blocks.approved.entries[1].text, /First/);
+});
+
+test('an item can be rewritten in place', () => {
+  const result = replaceTask(QUEUE, 'backlog', 1, 'a rewritten backlog item');
+  assert.equal(result.ok, true);
+  const after = readQueue(result.text);
+  assert.equal(after.blocks.backlog.entries[0].text, 'a rewritten backlog item');
+  assert.match(after.blocks.backlog.entries[1].text, /later two/);
+  assert.equal(replaceTask(QUEUE, 'backlog', 9, 'nope').ok, false);
 });
 
 test('approving numbers that do not exist changes nothing', () => {

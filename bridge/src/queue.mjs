@@ -143,6 +143,17 @@ export function finishTask(text, entry, record) {
   return replaceBlock(cleared.text, 'done', done, { empty: '' });
 }
 
+// Closes one in-progress task without merging. The number is its place in that
+// section, the same place the chat snapshot shows.
+export function completeRunning(text, number, note) {
+  const parsed = readQueue(text);
+  if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
+  const running = runningEntries(parsed.blocks.inProgress.entries);
+  const entry = running[Number(number) - 1];
+  if (!entry) return { ok: false, error: `there is no in-progress task ${number}`, text };
+  return finishTask(text, entry, note);
+}
+
 // `done 1` closes an approved task without running it. The task keeps its brief
 // and gets the same Done record a shipped task gets.
 export function completeApproved(text, number, note) {
@@ -166,7 +177,7 @@ export function addBacklog(text, task) {
 // Puts tasks in one section. A new task always goes to the bottom of that
 // section, in the order given, so an older task keeps its place and is not
 // jumped by something added later.
-export function addToSection(text, section, tasks) {
+export function addToSection(text, section, tasks, at = 0) {
   const key = SECTION_KEYS.has(section) ? section : 'backlog';
   const parsed = readQueue(text);
   if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
@@ -175,8 +186,9 @@ export function addToSection(text, section, tasks) {
     .filter(Boolean)
     .map((task) => ({ text: task, ...(key === 'done' ? { marker: '-' } : {}) }));
   if (!incoming.length) return { ok: false, error: 'nothing to add', text };
-  const existing = parsed.blocks[key].entries;
-  const entries = [...existing, ...incoming];
+  const existing = sectionEntries(parsed, key);
+  const index = at > 0 ? Math.min(existing.length, at - 1) : existing.length;
+  const entries = [...existing.slice(0, index), ...incoming, ...existing.slice(index)];
   return replaceBlock(text, key, entries);
 }
 
@@ -197,6 +209,91 @@ export function removeFromSection(text, section, numbers) {
   const replaced = replaceBlock(text, section, kept);
   if (!replaced.ok) return replaced;
   return { ...replaced, removed: entries.length - kept.length };
+}
+
+function sectionEntries(parsed, section) {
+  const entries = parsed.blocks[section].entries;
+  return section === 'inProgress' ? runningEntries(entries) : entries;
+}
+
+// Moves items from any section to any section, in the order given. `at` is a
+// 1-based spot in the destination; omit it and they go to the bottom. The same
+// section with no spot reorders: listed numbers come first, then the rest.
+export function moveTasks(text, from, to, numbers, { note = '', at = 0 } = {}) {
+  if (!SECTION_KEYS.has(from) || !SECTION_KEYS.has(to)) return { ok: false, error: 'no such section', text };
+  if (from === to && !(at > 0)) return reorderSection(text, from, numbers);
+  const parsed = readQueue(text);
+  if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
+  const source = sectionEntries(parsed, from);
+  const seen = new Set();
+  const picked = [];
+  for (const number of numbers ?? []) {
+    const n = Number(number);
+    if (!Number.isInteger(n) || n < 1 || seen.has(n)) continue;
+    const entry = source[n - 1];
+    if (!entry) continue;
+    seen.add(n);
+    picked.push(entry);
+  }
+  if (!picked.length) return { ok: false, error: 'none of those numbers exist', text };
+  const remaining = source.filter((_, i) => !seen.has(i + 1));
+  let current = text;
+  let destEntries = remaining;
+  if (from !== to) {
+    const cleared = replaceBlock(text, from, remaining);
+    if (!cleared.ok) return cleared;
+    current = cleared.text;
+    const again = readQueue(current);
+    if (!again.ok) return { ok: false, error: `queue is missing: ${again.missing.join(', ')}`, text };
+    destEntries = sectionEntries(again, to);
+  }
+  const carried = picked.map((entry) => {
+    const body = note ? withNote(entry.text, note) : entry.text;
+    return { text: body, ...(to === 'done' ? { marker: '-' } : {}) };
+  });
+  const index = at > 0 ? Math.min(destEntries.length, at - 1) : destEntries.length;
+  const next = [...destEntries.slice(0, index), ...carried, ...destEntries.slice(index)];
+  const replaced = replaceBlock(current, to, next);
+  return replaced.ok ? { ...replaced, moved: picked.length } : replaced;
+}
+
+export function reorderSection(text, section, numbers) {
+  if (!SECTION_KEYS.has(section)) return { ok: false, error: 'no such section', text };
+  const parsed = readQueue(text);
+  if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
+  const entries = sectionEntries(parsed, section);
+  const seen = new Set();
+  const picked = [];
+  for (const number of numbers ?? []) {
+    const n = Number(number);
+    if (!Number.isInteger(n) || n < 1 || seen.has(n)) continue;
+    const entry = entries[n - 1];
+    if (!entry) continue;
+    seen.add(n);
+    picked.push(entry);
+  }
+  if (!picked.length) return { ok: false, error: 'none of those numbers exist', text };
+  const rest = entries.filter((_, i) => !seen.has(i + 1));
+  const replaced = replaceBlock(text, section, [...picked, ...rest]);
+  return replaced.ok ? { ...replaced, moved: picked.length } : replaced;
+}
+
+export function replaceTask(text, section, number, task) {
+  if (!SECTION_KEYS.has(section)) return { ok: false, error: 'no such section', text };
+  const body = String(task ?? '').trim();
+  if (!body) return { ok: false, error: 'nothing to write', text };
+  const parsed = readQueue(text);
+  if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
+  const entries = sectionEntries(parsed, section);
+  const index = Number(number) - 1;
+  if (!entries[index]) {
+    const label = section === 'inProgress' ? 'in-progress' : section;
+    return { ok: false, error: `there is no ${label} task ${number}`, text };
+  }
+  const next = entries.map((entry, i) => (
+    i === index ? { text: body, ...(section === 'done' ? { marker: '-' } : {}) } : entry
+  ));
+  return replaceBlock(text, section, next);
 }
 
 // Moves the chosen backlog numbers to the bottom of the approved list, in the
@@ -248,6 +345,25 @@ export function queueSnapshot(text, { cap = 1 } = {}) {
     if (backlog.length > 4) lines.push(`and ${backlog.length - 4} more in the backlog`);
   }
   return lines.join('\n\n');
+}
+
+// Every item, in file order. Action numbers use this list, not the phone
+// snapshot, because Done on the phone is newest-first.
+export function queueListing(text) {
+  const parsed = readQueue(text);
+  if (!parsed.ok) return `queue is missing: ${parsed.missing.join(', ')}`;
+  const title = (entry) => taskParts(entry.text).short || String(entry.text).split('\n')[0];
+  const block = (label, entries) => (
+    entries.length
+      ? `${label}:\n${entries.map((entry, i) => `${i + 1}. ${title(entry)}`).join('\n')}`
+      : `${label}: (empty)`
+  );
+  return [
+    block('Approved', parsed.blocks.approved.entries),
+    block('In progress', runningEntries(parsed.blocks.inProgress.entries)),
+    block('Done', parsed.blocks.done.entries),
+    block('Backlog', parsed.blocks.backlog.entries),
+  ].join('\n\n');
 }
 
 export function queueCounts(text) {

@@ -4,6 +4,24 @@
 import { errorText, requestJson } from './http.mjs';
 import { normalizeBaseUrl } from './probe.mjs';
 
+function partsText(content) {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => (typeof part === 'string' ? part : String(part?.text ?? '')))
+    .join('')
+    .trim();
+}
+
+// Reasoning models sometimes spend the whole reply on a side field and leave
+// `content` empty. The JSON decision is still in that field when they did answer.
+export function completionText(message) {
+  const content = partsText(message?.content);
+  if (content) return content;
+  const reasoning = partsText(message?.reasoning ?? message?.reasoning_content ?? message?.reasoning_details);
+  return reasoning.includes('{') && reasoning.includes('}') ? reasoning : '';
+}
+
 export function createLlm({
   mode = 'openrouter',
   apiKey = '',
@@ -34,8 +52,7 @@ export function createLlm({
       timeoutMs,
     });
     if (!result.ok) return { ok: false, error: errorText(result, 'OpenRouter call failed') };
-    const text = result.body?.choices?.[0]?.message?.content ?? '';
-    return { ok: true, text: String(text).trim(), model };
+    return { ok: true, text: completionText(result.body?.choices?.[0]?.message), model };
   }
 
   async function callLocal({ messages, maxTokens, temperature, timeoutMs }) {
@@ -48,8 +65,7 @@ export function createLlm({
       timeoutMs,
     });
     if (!result.ok) return { ok: false, error: errorText(result, 'local model call failed') };
-    const text = result.body?.choices?.[0]?.message?.content ?? '';
-    return { ok: true, text: String(text).trim(), model };
+    return { ok: true, text: completionText(result.body?.choices?.[0]?.message), model };
   }
 
   return {

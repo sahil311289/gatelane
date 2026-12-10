@@ -6,6 +6,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- The conversation can change any item in any queue section: move it, reorder it, rewrite it, remove it, or mark it done. That includes backlog and done, and a move back out of done. Marking a task done still does not merge.
+- Marking the in-progress task done from chat closes that task and leaves the approved list alone. A done action used to apply only to approved numbers, so the reply could say the running task was done while a different task moved. An empty model reply is asked again before a coding run starts.
 - `bridges` and `enable N` answer with the bridge list and the pid again. The reply was wrapped twice, so the chat showed `[object Object]` and a bridge could not be started from the chat at all.
 - A sentence is a conversation. The model sees the queue and decides whether to talk, start a task, or change the repo. Phrases are no longer matched against a keyword list before the model is asked.
 - The model can clear a queue section or remove numbered items in the same reply. That is not handed to the coding agent.
