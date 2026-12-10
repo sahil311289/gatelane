@@ -10,7 +10,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
-import { assertExtraSeat, seatDirectory } from './license.mjs';
+import { assertExtraSeat, licenseStopMessage, recordLicenseOk, renewSeat, scheduleLicenseCheck, seatDirectory } from './license.mjs';
 import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand } from './handlers.mjs';
@@ -223,10 +223,12 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
     if (stopping) return;
     stopping = true;
     log(`received ${signal}, shutting down`);
-    try {
-      await telegram?.send(`Going down (${signal}). Nothing is lost: reply "status" when I am back.`);
-    } catch {
-      // the chat is unreachable; the log still has the reason
+    if (signal !== 'license') {
+      try {
+        await telegram?.send(`Going down (${signal}). Nothing is lost: reply "status" when I am back.`);
+      } catch {
+        // the chat is unreachable; the log still has the reason
+      }
     }
     if (bridge?.state) {
       bridge.state.running = '';
@@ -256,16 +258,20 @@ export async function main() {
     process.exitCode = 1;
     return;
   }
+  const seatDir = seatDirectory();
+  const seatClaim = !process.env.GATELANE_ENV;
   const seat = await assertExtraSeat({
     token: loaded.values.TELEGRAM_BOT_TOKEN,
-    seatDir: seatDirectory(),
-    claim: !process.env.GATELANE_ENV,
+    seatDir,
+    claim: seatClaim,
   });
   if (!seat.ok) {
     console.error(seat.error);
-    process.exitCode = 1;
+    // A missing seat stays down. A silence is a crash, so the service tries again.
+    process.exitCode = seat.reason === 'unreachable' ? 1 : 0;
     return;
   }
+  await recordLicenseOk(seatDir);
   const values = loaded.values;
   const problems = problemsWith(values);
   if (problems.length) {
@@ -299,7 +305,24 @@ export async function main() {
   bridge.ctx.enforceServerCap = true;
 
   const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
-  installShutdown({ bridge, telegram: bridge.ctx.telegram, log });
+  const stop = installShutdown({ bridge, telegram: bridge.ctx.telegram, log });
+  const stopChecking = scheduleLicenseCheck({
+    check: () => renewSeat({
+      token: values.TELEGRAM_BOT_TOKEN,
+      seatDir,
+      claim: seatClaim,
+    }),
+    onStop: async (result) => {
+      const message = licenseStopMessage(result);
+      log(message);
+      await Promise.race([
+        bridge.ctx.telegram.send(message).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
+      stopChecking();
+      await stop('license');
+    },
+  });
   const hello = await bridge.ctx.telegram.send('Gatelane online. Tap / or send help to see the commands.');
   if (!hello?.ok) log(`could not reach Telegram yet (${hello?.error ?? 'unknown'}); retrying`);
   await bridge.run();

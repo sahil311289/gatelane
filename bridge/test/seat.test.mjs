@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertExtraSeat, claimFreeMark, holdPaidSeat } from '../src/license.mjs';
+import { assertExtraSeat, claimFreeMark, holdPaidSeat, licenseStopMessage, recordLicenseOk, renewSeat, scheduleLicenseCheck } from '../src/license.mjs';
 
 function jsonResponse(body, status = 200) {
   return {
@@ -159,4 +159,89 @@ test('a second machine cannot mint a seat the server already gave out', async ()
   assert.equal(first.ok, true);
   assert.equal(stolen.ok, false);
   assert.equal(again.ok, true);
+});
+
+test('a daily check keeps a bridge whose seat is still good', async () => {
+  const seatDir = await mkdtemp(join(tmpdir(), 'gatelane-seat-'));
+  const result = await renewSeat({
+    token: '1:free',
+    seatDir,
+    licenseUrl: 'https://license.test',
+    now: 1_000,
+    fetchImpl: memorySeats(0),
+  });
+  assert.equal(result.action, 'stay');
+  const again = await renewSeat({
+    token: '1:free',
+    seatDir,
+    licenseUrl: 'https://license.test',
+    now: 1_000 + 24 * 60 * 60 * 1000,
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  assert.equal(again.action, 'grace');
+});
+
+test('a cancelled subscription stops the bridge on the daily check', async () => {
+  const seatDir = await mkdtemp(join(tmpdir(), 'gatelane-seat-'));
+  await recordLicenseOk(seatDir, Date.now());
+  const result = await renewSeat({
+    token: '2:paid',
+    seatDir,
+    claim: false,
+    licenseUrl: 'https://license.test',
+    fetchImpl: async (url) => {
+      if (String(url).includes('/v1/free')) {
+        return jsonResponse({ ok: true, free: false, allowedExtra: 0, maxBridges: 1, subscriptionStatus: 'canceled', blocked: false });
+      }
+      return jsonResponse({
+        ok: true,
+        held: false,
+        free: false,
+        allowedExtra: 0,
+        usedExtra: 1,
+        maxBridges: 1,
+        subscriptionStatus: 'canceled',
+        blocked: false,
+      });
+    },
+  });
+  assert.equal(result.action, 'stop');
+  assert.equal(result.subscriptionStatus, 'canceled');
+  assert.equal(licenseStopMessage(result), 'This bridge stopped. The subscription is cancelled.');
+});
+
+test('three days of silence stops the bridge, and a fresh answer does not', async () => {
+  const seatDir = await mkdtemp(join(tmpdir(), 'gatelane-seat-'));
+  const day = 24 * 60 * 60 * 1000;
+  await recordLicenseOk(seatDir, day);
+  const within = await renewSeat({
+    token: '1:free',
+    seatDir,
+    licenseUrl: 'https://license.test',
+    now: day + 2 * day,
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  const past = await renewSeat({
+    token: '1:free',
+    seatDir,
+    licenseUrl: 'https://license.test',
+    now: day + 4 * day,
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  assert.equal(within.action, 'grace');
+  assert.equal(past.action, 'stop');
+  assert.equal(past.reason, 'unreachable');
+  assert.match(licenseStopMessage(past), /more than 3 days/);
+});
+
+test('the daily timer stops the bridge when the check says stop', async () => {
+  let stopped = null;
+  const clear = scheduleLicenseCheck({
+    intervalMs: 15,
+    check: async () => ({ action: 'stop', reason: 'refused', subscriptionStatus: 'canceled' }),
+    onStop: (result) => { stopped = result; },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  clear();
+  assert.equal(stopped.subscriptionStatus, 'canceled');
 });

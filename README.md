@@ -261,9 +261,12 @@ runs the gate, commits, pushes, ships, merges, and checks the queue says Done.
 
 ## Run it forever
 
-Saying yes at the end of `make wizard` installs the bridge as a user service. On macOS that is a LaunchAgent, so a reboot starts it again at login. A plain `kill` comes back, because the service is set to stay up.
+Saying yes at the end of `make wizard` installs the bridge as a user service. On macOS that is a LaunchAgent, so a reboot starts it again at login. A crash comes back. A clean exit stays down, including when a cancelled seat stops the bridge.
 
 ```sh
+# which bridges are loaded, and which have a pid
+launchctl list | grep gatelane
+
 # restart it (picks up code changes)
 launchctl kickstart -k gui/$UID/dev.gatelane.bridge
 

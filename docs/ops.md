@@ -14,7 +14,7 @@ make dev        # foreground, Ctrl-C stops it (good for the first day)
 ```sh
 systemctl --user status gatelane.service
 tail -f ~/gatelane/logs/bridge.log
-# stop it (a plain kill comes back, because Restart=always is on)
+# stop it (a crash comes back; a clean exit, including a cancelled seat, stays down)
 systemctl --user disable --now gatelane.service
 ```
 
@@ -35,7 +35,11 @@ systemctl --user disable --now gatelane.service
   </array>
   <key>WorkingDirectory</key><string>/Users/youruser/gatelane</string>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key><false/>
+    <key>Crashed</key><true/>
+  </dict>
   <key>StandardOutPath</key><string>/Users/youruser/gatelane/logs/bridge.log</string>
   <key>StandardErrorPath</key><string>/Users/youruser/gatelane/logs/bridge.log</string>
   <key>EnvironmentVariables</key>
@@ -50,7 +54,7 @@ systemctl --user disable --now gatelane.service
 launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gatelane.bridge.plist
 launchctl list | grep gatelane
 tail -f ~/gatelane/logs/bridge.log
-# stop it (a plain kill comes back, because KeepAlive is on)
+# stop it (a crash comes back; a clean exit, including a cancelled seat, stays down)
 launchctl bootout gui/$UID/dev.gatelane.bridge
 ```
 

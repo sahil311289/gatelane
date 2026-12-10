@@ -80,7 +80,8 @@ test('macOS installs a launch agent that starts at login and stays up', async ()
   assert.ok(calls.some((line) => line.includes('launchctl enable')));
   const plist = await readFile(join(home, 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`), 'utf8');
   assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
-  assert.match(plist, /<key>KeepAlive<\/key><true\/>/);
+  assert.match(plist, /<key>SuccessfulExit<\/key><false\/>/);
+  assert.match(plist, /<key>Crashed<\/key><true\/>/);
   assert.match(plist, /bridge\/src\/bridge\.mjs/);
 
   const again = startBridge({
@@ -162,7 +163,7 @@ test('Linux installs a user service and leaves a running one alone', async () =>
   assert.equal(started.pid, 777);
   assert.equal(started.stop, 'systemctl --user disable --now gatelane.service');
   const unit = await readFile(join(home, '.config', 'systemd', 'user', 'gatelane.service'), 'utf8');
-  assert.match(unit, /Restart=always/);
+  assert.match(unit, /Restart=on-failure/);
   assert.match(unit, /WantedBy=default.target/);
 
   const again = startBridge({

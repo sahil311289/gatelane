@@ -62,7 +62,11 @@ export function launchdPlist({ label = SERVICE_LABEL, nodePath, script, cwd, log
   </array>
   <key>WorkingDirectory</key><string>${xml(cwd)}</string>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key><false/>
+    <key>Crashed</key><true/>
+  </dict>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>StandardOutPath</key><string>${xml(logPath)}</string>
   <key>StandardErrorPath</key><string>${xml(logPath)}</string>
@@ -87,7 +91,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=${cwd}
 ExecStart="${nodePath}" "${script}"
-Restart=always
+Restart=on-failure
 RestartSec=10
 Environment=PATH=${pathEnv}
 Environment=GATELANE_SERVICE=1${envLine}

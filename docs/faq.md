@@ -82,9 +82,11 @@ and it writes nothing until Stripe confirms the payment. The free bridge is the
 first bot token registered for this machine at gatelane.net. Another copy of the
 repo, another `.env`, a deleted local file, or a different home directory setting
 does not create a second free one. The license service also records each extra bot, so deleting the local seat files does not open a new one, and another computer that copies this machine's install id shares those seats instead of getting its own. Every bridge asks again when it starts, so a
-machine that cannot reach the license service does not start a bridge, and
-cancelling stops an extra bridge the next time it comes up. One that is already
-answering keeps going until then. `MAX_BRIDGES` can only lower the number the
+machine that cannot reach the license service does not start a bridge. A bridge
+that is already answering asks again once a day. Cancelling the subscription
+stops the extra bridge then. If the server cannot be reached, that bridge keeps
+going for three days after the last answer, and then it stops. The free bridge
+stays. `MAX_BRIDGES` can only lower the number the
 license service allows. Raising it does not skip the seat.
 Each extra bridge still needs its own bot token and its own repo. Reply `bridges`
 in the chat to see them and `enable all` to bring them all up. Details are on

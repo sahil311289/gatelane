@@ -10,7 +10,7 @@ everything else.
 |---|---|
 | `make doctor` says `.env` missing | `make wizard` |
 | `409 Conflict` in the log | a webhook is set: `curl "https://api.telegram.org/bot$TOKEN/deleteWebhook"` |
-| messages arrive twice | two bridges are polling. Stop the extra one with the command the wizard printed (`launchctl bootout …` on macOS). A plain kill comes back, because the service is set to stay up |
+| messages arrive twice | two bridges are polling. Stop the extra one with the command the wizard printed (`launchctl bootout …` on macOS). A crash comes back; `bootout` leaves it down |
 | nothing at all in the log | the process is not running: `make dev` |
 | you messaged a group | the bridge only answers `TELEGRAM_CHAT_ID`; check the id is yours |
 | it answers twice after a restart | should not happen since `.gatelane/state.json`; delete that file to reset the offset |
