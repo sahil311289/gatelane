@@ -35,7 +35,7 @@ Two shapes. The quantity on either link is the number of bridges (one bot, one r
 - **[Managed](https://buy.stripe.com/dRm4gB63gebJaMrb436sw02)** - $200 per bridge per month. Setup is included.
 - **[Setup only](https://buy.stripe.com/aFacN79fsaZx9In8VV6sw03)** - $600 once per bridge. You keep running it.
 
-A second bridge on your own machine is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04). The quantity is how many extra bridges. `make wizard` asks before it creates one, and the first bridge stays free. The site is [gatelane.net](https://gatelane.net).
+A second bridge on your own machine is [$50 per month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04). The quantity is how many extra bridges. `make wizard` asks before it creates one. The first bot token registered for the machine stays free, and [gatelane.net](https://gatelane.net) is what records that and how many bridges the machine may run.
 
 **[Book a 20-minute call](https://calendar.app.google/6YbMgQQ2rw7WRaS39)** if you want to talk it through first. What managed includes is on [gatelane.net](https://gatelane.net).
 
@@ -156,6 +156,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | Rule | Default | What it changes |
 |---|---|---|
 | `MAX_CONCURRENT_TASKS` | `1` | how many tasks may be open at once; above 1 they run in parallel on their own branches |
+| `MAX_BRIDGES` | `1` | how many bridges this machine may start. The license service decides the cap. This number can only lower it. |
 | `AUTO_START_NEXT` | `false` | start the next approved task when one finishes |
 | `AUTO_UPDATE_MINUTES` | `0` | kept at 0: a task starts when you message the bot, not on a timer |
 | `MERGE_REQUIRES_APPROVAL` | `true` | a finished branch waits for "ship it" |
@@ -236,6 +237,8 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `files` | list the files the last task changed |
 | `diff` | send the last task's diff as a file |
 | `sort now` | re-sort the approved queue |
+| `bridges` | every bridge on this machine, how many `MAX_BRIDGES` allows, and which are answering |
+| `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here (`start all bridges` works too) |
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
 

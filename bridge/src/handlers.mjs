@@ -14,7 +14,8 @@ import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
 import { describeUsage, todayUsage } from './usage.mjs';
 import { runOneOff, runShip, runStart } from './runs.mjs';
-import { gatelaneHome, listBridges } from './instances.mjs';
+import { ensureInstallId, gatelaneHome, listBridges } from './instances.mjs';
+import { getAllowance, licenseBase, seatDirectory } from './license.mjs';
 import { startBridge } from './daemon.mjs';
 
 export async function summarizeTask(llm, full) {
@@ -241,11 +242,10 @@ ${tailLines(read.text, 60)}
 \`\`\``;
 }
 
-// Every bridge on this machine, and the one you name started. `MAX_BRIDGES` is how
-// many may run: the free bridge always counts as one, and a larger number is the
-// self-hosted allowance, so the owner's own machine can hold three without a seat.
+// Every bridge on this machine, and the one you name started. The license service
+// says how many may run. `MAX_BRIDGES` can only lower that number.
 async function bridgesReply({ ctx, command }) {
-  const allowed = readWorkflowRules(ctx.values).maxBridges;
+  const allowed = await bridgeLimit(ctx);
   const read = ctx.listBridges ?? listBridges;
   let bridges;
   try {
@@ -254,28 +254,82 @@ async function bridgesReply({ ctx, command }) {
       freeEnvPath: ctx.freeEnvPath,
     });
   } catch (error) {
-    return { reply: `Could not list the bridges: ${error?.message ?? error}` };
+    return `Could not list the bridges: ${error?.message ?? error}`;
   }
-  if (!command.enable) return { reply: describeBridges(bridges, allowed) };
+  if (!command.enable) return describeBridges(bridges, allowed);
+
+  const start = ctx.startBridge ?? startBridge;
+  if (command.enable === 'all') return enableAllBridges({ bridges, allowed, start });
 
   const number = command.enable;
   const picked = bridges[number - 1];
-  if (!picked) return { reply: `There is no bridge ${number}.\n\n${describeBridges(bridges, allowed)}` };
+  if (!picked) return `There is no bridge ${number}.\n\n${describeBridges(bridges, allowed)}`;
   if (picked.running) {
     const pid = picked.pid ? ` (pid ${picked.pid})` : '';
-    return { reply: `Bridge ${number} (${picked.name}) is already running${pid}.` };
+    return `Bridge ${number} (${picked.name}) is already running${pid}.`;
   }
-  const start = ctx.startBridge ?? startBridge;
-  let started;
-  try {
-    started = start({ id: picked.id, envFile: picked.envPath });
-  } catch (error) {
-    started = { ok: false, error: error?.message ?? String(error) };
-  }
-  if (!started.ok) return { reply: `Could not start bridge ${number}: ${started.error}` };
+  const started = ensureStarted(start, picked);
+  if (!started.ok) return `Could not start bridge ${number}: ${started.error}`;
   const pid = started.pid ? ` (pid ${started.pid})` : '';
   const back = started.persistent ? ' It starts again at login.' : ' It will not come back after a restart.';
-  return { reply: `Bridge ${number} (${picked.name}) is up${pid}.${back}` };
+  return `Bridge ${number} (${picked.name}) is up${pid}.${back}`;
+}
+
+// "enable all" is one message instead of one per bridge: it starts every bridge
+// this machine is allowed to run and says what happened to each. A bridge above
+// MAX_BRIDGES is named and left down, never silently skipped.
+function enableAllBridges({ bridges, allowed, start }) {
+  const lines = [`${bridges.length} of ${allowed} bridges set up here; bringing them all up.`];
+  let startedCount = 0;
+  let runningCount = 0;
+  bridges.forEach((bridge, i) => {
+    const number = i + 1;
+    if (number > allowed) {
+      lines.push(`${number}. ${bridge.name} was left down: this machine may run ${allowed}.`);
+      return;
+    }
+    const started = ensureStarted(start, bridge);
+    if (!started.ok) {
+      lines.push(`${number}. ${bridge.name} could not start: ${started.error}`);
+      return;
+    }
+    const pid = started.pid ? ` (pid ${started.pid})` : '';
+    if (started.already) {
+      runningCount += 1;
+      lines.push(`${number}. ${bridge.name} was already running${pid}.`);
+      return;
+    }
+    startedCount += 1;
+    lines.push(`${number}. ${bridge.name} is up${pid}.`);
+    if (!started.persistent) lines.push('   It will not come back after a restart.');
+  });
+  if (startedCount) lines.push(`${startedCount} started; ${runningCount} already answering.`);
+  else if (runningCount) lines.push('Nothing had to start: every bridge this machine may run was already up.');
+  return lines.join('\n');
+}
+
+// The server cap is the permission. The local number cannot raise it. When the
+// server cannot be asked, only the free bridge may be started from chat.
+async function bridgeLimit(ctx) {
+  const local = readWorkflowRules(ctx.values).maxBridges;
+  if (!ctx.enforceServerCap) return local;
+  try {
+    const installId = await ensureInstallId(ctx.seatDir || seatDirectory());
+    const allowance = await getAllowance(licenseBase(ctx.values), installId, ctx.fetchImpl);
+    if (!allowance.ok) return 1;
+    return Math.min(local, allowance.maxBridges || 1 + allowance.allowedExtra);
+  } catch {
+    return 1;
+  }
+}
+
+function ensureStarted(start, bridge) {
+  if (bridge.running) return { ok: true, already: true, pid: bridge.pid };
+  try {
+    return start({ id: bridge.id, envFile: bridge.envPath }) ?? { ok: false, error: 'no answer from the starter' };
+  } catch (error) {
+    return { ok: false, error: error?.message ?? String(error) };
+  }
 }
 
 function describeBridges(bridges, allowed) {
@@ -292,9 +346,9 @@ function describeBridges(bridges, allowed) {
     lines.push(`Room for ${left} more: run make wizard and pick "Add another bridge".`);
   }
   if (bridges.length > allowed) {
-    lines.push(`That is more than the ${allowed} this machine may run: raise MAX_BRIDGES or drop one.`);
+    lines.push(`That is more than the ${allowed} this machine may run. Drop one, or add a seat.`);
   }
-  lines.push('Reply "enable N" to start one.');
+  lines.push('Reply "enable N" to start one, or "enable all" to start every one that is not running.');
   return lines.join('\n');
 }
 

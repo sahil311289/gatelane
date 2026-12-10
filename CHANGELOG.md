@@ -6,6 +6,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- `bridges` and `enable N` answer with the bridge list and the pid again. The reply was wrapped twice, so the chat showed `[object Object]` and a bridge could not be started from the chat at all.
 - A sentence is a conversation. The model sees the queue and decides whether to talk, start a task, or change the repo. Phrases are no longer matched against a keyword list before the model is asked.
 - The model can clear a queue section or remove numbered items in the same reply. That is not handed to the coding agent.
 - Chat can change rules, code, and the queue, commit when asked, and look things up, the way the
@@ -26,16 +27,18 @@ Newest first. Dates are the day the change landed on `main`.
 - The wizard asks whether a separate queue stays on this machine or is pushed to origin. `QUEUE_PUSH=false` commits the queue locally. `QUEUE_PUSH=true` pushes it, and creates a private GitHub repo when origin is missing. A missing remote is reported in one line.
 - A finished task replies with what was done, the gate, and the queue counts. The agent log, including token counts, stays in the run log and comes back only when you ask for `logs`.
 - The extra-bridge price is published: $50 per extra bridge per month. The quantity on the link is how many extra bridges.
+- One bot token is the free bridge for this machine, and the license service is what records it. Every other token is recorded there too. Deleting a local file, or copying the install id to another machine, does not mint another seat. An extra bridge cannot take the free slot. `MAX_BRIDGES` can only lower the server cap.
 - The website, the license service, and the client papers live in a private repo. This repo keeps the wizard client that asks gatelane.net before it writes a second bridge.
 - The docs state that Gatelane is owned by Zelo LLC. Copyright, the trademark, and the warranty disclaimer sit with Zelo LLC. Terms, privacy, the client agreement, the statement of work, and invoices name Zelo LLC, and payment goes to Zelo LLC.
 
 ### Added
 
 - `done 1` (or "mark 1 as done") moves approved task 1 to Done without starting a run, so a task that is already built can be closed from chat. The bridge writes the record; the agent still does not touch the queue.
+- `enable all` starts every bridge set up on the machine in one reply (`start all bridges` works too). Each one is named with its pid, a bridge that will not start says why, and one above `MAX_BRIDGES` is named and left down instead of being skipped silently. `enable 2` still starts one.
 - A picked task is estimated before any edit. One that is too big for the run is split into chunks named A., B., C., and the agent does those chunks in order.
 - The wizard names the OpenRouter routing when it asks for the key: cost tier Medium, cheapest provider, service tier default, allowed tiers default flex priority, and the DeepSeek default model. An optional USD budget is saved and checked against the key's credit limit.
 - **gatelane.net.** The public site states the free software and the three paid services. Search engines get HTML, a sitemap, and robots.txt. Answer engines also get `/llms.txt` and `/index.md`.
-- **Another bridge.** The first bridge stays free and never calls out. `make wizard` asks before it creates a second one, and writes it only after a $50/month seat is confirmed. Cancelling stops new bridges. Bridges already running keep running. The check is the license service at gatelane.net, not a second copy of the bridge.
+- **Another bridge.** The first bridge stays free. It registers its bot token with the license service and does not open checkout. `make wizard` asks before it creates a second one, and writes it only after a $50/month seat is confirmed. Cancelling stops an extra bridge the next time it starts. One that is already answering keeps going until then. The check is the license service at gatelane.net, not a second copy of the bridge.
 
 ## 0.1.0 - 2026-12-08
 

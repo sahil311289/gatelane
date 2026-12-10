@@ -78,8 +78,17 @@ to talk it through first.
 **Can I run a second bridge myself?**
 The first one is free. Another bot, on another repo, is [$50 a month](https://buy.stripe.com/6oU00lbnA0kTaMr7RR6sw04).
 The quantity is how many extra bridges. `make wizard` asks before it creates one,
-and it writes nothing until Stripe confirms the payment. A bridge you already have
-keeps running if you cancel. Details are on [gatelane.net](https://gatelane.net).
+and it writes nothing until Stripe confirms the payment. The free bridge is the
+first bot token registered for this machine at gatelane.net. Another copy of the
+repo, another `.env`, a deleted local file, or a different home directory setting
+does not create a second free one. The license service also records each extra bot, so deleting the local seat files does not open a new one, and another computer that copies this machine's install id shares those seats instead of getting its own. Every bridge asks again when it starts, so a
+machine that cannot reach the license service does not start a bridge, and
+cancelling stops an extra bridge the next time it comes up. One that is already
+answering keeps going until then. `MAX_BRIDGES` can only lower the number the
+license service allows. Raising it does not skip the seat.
+Each extra bridge still needs its own bot token and its own repo. Reply `bridges`
+in the chat to see them and `enable all` to bring them all up. Details are on
+[gatelane.net](https://gatelane.net).
 
 **What is not included?**
 No hosted service, no web UI, no database, no sandbox. See "What this is not" in the

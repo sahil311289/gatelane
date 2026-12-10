@@ -12,8 +12,12 @@ const BRIDGES = /^\/?(?:bridges|list bridges|bridge list)[.!]?$/i;
 // One machine may run more than one bridge. This starts the one you name, which is
 // the difference between "it exists" and "it is answering in Telegram". The word
 // "bridge" is required after start/run so "run 3" and "start 2" still mean a task.
-const ENABLE_BRIDGE = /^(?:enable|turn on)\s+(?:the\s+)?(?:bridge\s+)?#?(\d+)$/i;
-const START_BRIDGE = /^(?:start|run)\s+(?:the\s+)?bridge\s+#?(\d+)$/i;
+const ENABLE_BRIDGE = /^(?:enable|turn on)\s+(?:the\s+)?(?:bridge\s+)?#?(\d+|all)(?:\s+bridges?)?$/i;
+const START_BRIDGE = /^(?:start|run)\s+(?:the\s+)?bridge\s+#?(\d+|all)$/i;
+// "enable all 3 bridges", "turn on every bridge": every bridge this machine is
+// allowed to run comes up in one reply, which is how the owner's machine brings
+// its three up together.
+const ENABLE_ALL_BRIDGES = /^(?:enable|turn on|start|run)\s+(?:all|every)\s+(?:(?:the\s+)?(?:#?\d+\s+)?bridges?)$/i;
 const SHIP = /^(ship it|ship|merge it|done it)$/i;
 const MARK_DONE = /^(?:mark|set)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)\s+(?:as\s+)?(?:done|complete[d]?)[.!]?$/i;
 const DONE = /^(?:done|complete|close)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)[.!]?$/i;
@@ -72,8 +76,12 @@ export function parseCommand(raw) {
   if (/^\/?(rules|config|settings)$/i.test(text)) return { kind: 'rules' };
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
   if (BRIDGES.test(text)) return { kind: 'bridges' };
+  if (ENABLE_ALL_BRIDGES.test(text)) return { kind: 'bridges', enable: 'all' };
   const enableBridge = ENABLE_BRIDGE.exec(text) ?? START_BRIDGE.exec(text);
-  if (enableBridge) return { kind: 'bridges', enable: Number(enableBridge[1]) };
+  if (enableBridge) {
+    const which = String(enableBridge[1]).toLowerCase();
+    return { kind: 'bridges', enable: which === 'all' ? 'all' : Number(which) };
+  }
   if (SHIP.test(text)) return { kind: 'ship' };
 
   const markDone = MARK_DONE.exec(text) ?? DONE.exec(text);
@@ -232,6 +240,7 @@ export const HELP = [
   'status         queue counts, running task, last gate result',
   'bridges        every bridge on this machine, and how many may run',
   'enable 2       start bridge 2 in the background ("start bridge 2" works too)',
+  'enable all     start every bridge this machine may run ("start all bridges" works too)',
   'stop           kill the running task',
   'files, diff    what the last task changed',
   'logs           the tail of the newest run log ("logs file" sends it whole)',

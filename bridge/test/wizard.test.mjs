@@ -5,7 +5,15 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import { runWizard, DEFAULT_MODEL } from '../../scripts/wizard.mjs';
+import { runWizard as runWizardImpl, DEFAULT_MODEL } from '../../scripts/wizard.mjs';
+
+// Seat files stay in the test directory. The real home keeps the machine's free bridge.
+async function runWizard(opts = {}) {
+  const base = opts.envPath ? dirname(opts.envPath) : opts.home;
+  const seatDir = opts.seatDir || join(base || tmpdir(), 'seat');
+  await mkdir(seatDir, { recursive: true });
+  return runWizardImpl({ ...opts, seatDir });
+}
 import { readEnvFile, writeEnvFile } from '../src/env.mjs';
 
 // A prompter that answers from a table keyed by a substring of the question,
@@ -109,6 +117,9 @@ function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
     }
     if (string.includes('/models')) {
       return respond({ data: [{ id: 'qwen2.5-coder:7b' }] });
+    }
+    if (string.includes('/v1/free')) {
+      return respond({ ok: true, free: true, allowedExtra: 0, maxBridges: 1, blocked: false });
     }
     return respond({}, 404);
   };

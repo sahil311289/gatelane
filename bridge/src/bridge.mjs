@@ -10,6 +10,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
+import { assertExtraSeat, seatDirectory } from './license.mjs';
 import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand } from './handlers.mjs';
@@ -255,6 +256,16 @@ export async function main() {
     process.exitCode = 1;
     return;
   }
+  const seat = await assertExtraSeat({
+    token: loaded.values.TELEGRAM_BOT_TOKEN,
+    seatDir: seatDirectory(),
+    claim: !process.env.GATELANE_ENV,
+  });
+  if (!seat.ok) {
+    console.error(seat.error);
+    process.exitCode = 1;
+    return;
+  }
   const values = loaded.values;
   const problems = problemsWith(values);
   if (problems.length) {
@@ -285,6 +296,7 @@ export async function main() {
     source: built.source,
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
   });
+  bridge.ctx.enforceServerCap = true;
 
   const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
   installShutdown({ bridge, telegram: bridge.ctx.telegram, log });

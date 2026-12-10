@@ -47,8 +47,7 @@ export function readRules(values = {}) {
 }
 
 // How many bridges this machine may run. One is the free bridge. A larger number
-// is a self-hosted allowance: the wizard creates the extra ones without a seat,
-// which is what the owner's own machine uses to run three.
+// only raises the local ceiling. It does not grant a seat.
 export function maxBridges(values = {}) {
   return readRules(values).maxBridges;
 }

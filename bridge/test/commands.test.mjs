@@ -108,6 +108,23 @@ test('steps under a sentence stay one task, and a section mention inside the bri
   assert.match(mentioned.task, /^Add these three to the backlog and restart the service$/);
 });
 
+test('a bridge is enabled by number or all at once, and start 2 stays a task', () => {
+  assert.deepEqual(parseCommand('bridges'), { kind: 'bridges' });
+  assert.deepEqual(parseCommand('/bridges'), { kind: 'bridges' });
+  assert.deepEqual(parseCommand('enable 2'), { kind: 'bridges', enable: 2 });
+  assert.deepEqual(parseCommand('turn on bridge 3'), { kind: 'bridges', enable: 3 });
+  assert.deepEqual(parseCommand('start bridge 2'), { kind: 'bridges', enable: 2 });
+  assert.deepEqual(parseCommand('enable all'), { kind: 'bridges', enable: 'all' });
+  assert.deepEqual(parseCommand('enable all bridges'), { kind: 'bridges', enable: 'all' });
+  assert.deepEqual(parseCommand('enable all 3 bridges'), { kind: 'bridges', enable: 'all' });
+  assert.deepEqual(parseCommand('enable every bridge'), { kind: 'bridges', enable: 'all' });
+  assert.deepEqual(parseCommand('turn on all the bridges'), { kind: 'bridges', enable: 'all' });
+  assert.deepEqual(parseCommand('start all bridges'), { kind: 'bridges', enable: 'all' });
+  // A bridge is only meant when the sentence says so: "start 2" is a task.
+  assert.deepEqual(parseCommand('start 2'), { kind: 'start', target: 2 });
+  assert.equal(parseCommand('enable the charts').kind, 'message');
+});
+
 test('setMyCommands publishes the menu', async () => {
   const calls = [];
   const telegram = createTelegram({

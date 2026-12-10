@@ -29,7 +29,7 @@ const QUEUE = [
   '',
 ].join('\n');
 
-async function harness({ values = {}, state = {}, llm, git, runCline, runGate, readRules } = {}) {
+async function harness({ values = {}, state = {}, llm, git, runCline, runGate, readRules, listBridges, startBridge } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-bridge-'));
   await writeFile(join(dir, 'QUEUE.md'), QUEUE);
   const ctx = {
@@ -51,6 +51,8 @@ async function harness({ values = {}, state = {}, llm, git, runCline, runGate, r
     runCline: runCline ?? (async () => ({ ok: true, exitCode: 0, output: 'agent says hi', timedOut: false })),
     runGate: runGate ?? (async () => ({ ok: true, output: 'ok' })),
     readRules: readRules ?? (async () => 'never commit to main'),
+    listBridges,
+    startBridge,
   };
   const say = async (text) => {
     const result = await handleCommand({ text, ctx });
@@ -67,6 +69,114 @@ test('help and rules explain the bot', async () => {
   const rules = await say('rules');
   assert.match(rules, /tasks at a time: 1/);
   assert.match(rules, /make wizard/);
+});
+
+function bridgeFixture({ count = 3, running = 1, tokens = true } = {}) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: i === 0 ? '' : `b${i}`,
+    name: i === 0 ? 'main' : `b${i}`,
+    envPath: `/tmp/bridge-${i}/.env`,
+    token: tokens ? `123${i}:abc` : '',
+    bot: tokens ? `123${i}…abc` : '',
+    repo: `/work/repo-${i}`,
+    queue: `/work/repo-${i}`,
+    pid: i < running ? 1000 + i : 0,
+    running: i < running,
+  }));
+}
+
+test('bridges lists every bridge and how many may run', async () => {
+  const { say } = await harness({
+    values: { MAX_BRIDGES: '3' },
+    listBridges: async () => bridgeFixture(),
+  });
+  const reply = await say('bridges');
+  assert.match(reply, /3 of 3 bridges set up here; 1 answering/);
+  assert.match(reply, /1\. main · running \(pid 1000\)/);
+  assert.match(reply, /2\. b1 · not started · repo-1 · bot 1231…abc/);
+  assert.match(reply, /enable all/);
+});
+
+test('enable 2 starts one bridge and the chat gets the words, not an object', async () => {
+  const started = [];
+  const { say } = await harness({
+    values: { MAX_BRIDGES: '3' },
+    listBridges: async () => bridgeFixture({ running: 1 }),
+    startBridge: ({ id }) => {
+      started.push(id);
+      return { ok: true, pid: 5001, persistent: false };
+    },
+  });
+  const reply = await say('enable 2');
+  assert.deepEqual(started, ['b1']);
+  assert.equal(reply, 'Bridge 2 (b1) is up (pid 5001). It will not come back after a restart.');
+});
+
+test('enable all starts every bridge the machine may run', async () => {
+  const started = [];
+  const { say } = await harness({
+    values: { MAX_BRIDGES: '3' },
+    listBridges: async () => bridgeFixture(),
+    startBridge: ({ id, envFile }) => {
+      started.push({ id, envFile });
+      return { ok: true, pid: 2000 + started.length, persistent: true };
+    },
+  });
+  const reply = await say('enable all 3 bridges');
+  assert.deepEqual(started, [
+    { id: 'b1', envFile: '/tmp/bridge-1/.env' },
+    { id: 'b2', envFile: '/tmp/bridge-2/.env' },
+  ]);
+  assert.match(reply, /3 of 3 bridges set up here; bringing them all up/);
+  assert.match(reply, /1\. main was already running \(pid 1000\)/);
+  assert.match(reply, /2\. b1 is up \(pid 2001\)/);
+  assert.match(reply, /3\. b2 is up \(pid 2002\)/);
+  assert.match(reply, /2 started; 1 already answering/);
+});
+
+test('enable all leaves a bridge above MAX_BRIDGES down and says why', async () => {
+  const started = [];
+  const { say } = await harness({
+    values: { MAX_BRIDGES: '3' },
+    listBridges: async () => bridgeFixture({ count: 4, running: 0 }),
+    startBridge: ({ id }) => {
+      started.push(id);
+      return { ok: true, pid: 3000, persistent: false };
+    },
+  });
+  const reply = await say('start all bridges');
+  assert.deepEqual(started, ['', 'b1', 'b2']);
+  assert.match(reply, /4\. b3 was left down: this machine may run 3/);
+  assert.match(reply, /It will not come back after a restart/);
+});
+
+test('enable all is quiet when every bridge is already up', async () => {
+  const started = [];
+  const { say } = await harness({
+    values: { MAX_BRIDGES: '3' },
+    listBridges: async () => bridgeFixture({ running: 3 }),
+    startBridge: ({ id }) => {
+      started.push(id);
+      return { ok: true, pid: 1 };
+    },
+  });
+  const reply = await say('enable all');
+  assert.deepEqual(started, []);
+  assert.match(reply, /Nothing had to start/);
+  assert.match(reply, /3\. b2 was already running/);
+});
+
+test('enable all reports the bridge that would not start', async () => {
+  const { say } = await harness({
+    values: { MAX_BRIDGES: '3' },
+    listBridges: async () => bridgeFixture({ running: 0 }),
+    startBridge: ({ id }) => (id === 'b2'
+      ? { ok: false, error: 'systemctl --user enable failed' }
+      : { ok: true, pid: 4000, persistent: true }),
+  });
+  const reply = await say('enable all');
+  assert.match(reply, /3\. b2 could not start: systemctl --user enable failed/);
+  assert.match(reply, /2 started; 0 already answering/);
 });
 
 test('adding a long task stores a one-line title from the model', async () => {

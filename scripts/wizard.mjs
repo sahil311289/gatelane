@@ -13,7 +13,7 @@ import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
-import { getAllowance, licenseBase, startCheckout } from '../bridge/src/license.mjs';
+import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
 import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import {
@@ -81,6 +81,7 @@ export async function runWizard({
   configEnv = process.env,
   licenseUrl,
   maxPolls = 200,
+  seatDir = seatDirectory(),
 } = {}) {
   if (!prompter) throw new Error('runWizard needs a prompter');
 
@@ -101,6 +102,7 @@ export async function runWizard({
       return addAnotherBridge({
         prompter, fetchImpl, cwd, runCommand, sleep, log, home, configEnv, licenseUrl, maxPolls,
         freeEnvPath: envPath,
+        seatDir,
       });
     }
   }
@@ -156,6 +158,18 @@ export async function runWizard({
     }
     prompter.ok(`This is @${me.username || me.name}.`);
     token = candidate;
+  }
+  if (!skipBridgeChoice) {
+    const registered = await registerFree({ token, seatDir, fetchImpl, licenseUrl, env: configEnv });
+    if (!registered.ok) {
+      prompter.fail(`${registered.error} Nothing was written.`);
+      return { written: false, reason: 'license-down' };
+    }
+    if (!registered.free) {
+      prompter.fail('This machine already has its free bridge. Another bot is $50 a month. Choose Add another bridge so it can be paid for.');
+      return { written: false, reason: 'free-taken' };
+    }
+    await rememberFreeMark(seatDir, token);
   }
   values.TELEGRAM_BOT_TOKEN = token;
 
@@ -679,7 +693,7 @@ export async function runWizard({
   });
   values.MAX_BRIDGES = await prompter.ask('How many bridges may this machine run', {
     defaultValue: String(currentRules.maxBridges),
-    help: '1 is the free bridge. 3 runs three here, and the extra two need no seat: this is your own machine.',
+    help: '1 is the free bridge. A higher number is only how many this machine may start. Each one after the first still needs a seat.',
     validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 20 ? null : 'A whole number from 1 to 20'),
   });
   values.AUTO_START_NEXT = String(
@@ -765,6 +779,19 @@ export async function runWizard({
     prompter.warn('Nothing written.');
     return { written: false, reason: 'cancelled' };
   }
+  if (skipBridgeChoice) {
+    const held = await holdPaidSeat({
+      token: values.TELEGRAM_BOT_TOKEN,
+      seatDir,
+      fetchImpl,
+      licenseUrl,
+      env: configEnv,
+    });
+    if (!held.ok) {
+      prompter.fail(held.error || 'This bridge needs a seat. Nothing was written.');
+      return { written: false, reason: 'unpaid' };
+    }
+  }
   await writeEnvFile(envPath, values, order);
   prompter.ok(`Saved ${envPath} (mode 0600).`);
   log(`gatelane: wrote ${envPath}`);
@@ -783,41 +810,78 @@ export async function addAnotherBridge({
   licenseUrl,
   maxPolls = 200,
   freeEnvPath = join(ROOT, '.env'),
+  seatDir = seatDirectory(),
 } = {}) {
   const dir = gatelaneHome(home, configEnv);
-  const installId = await ensureInstallId(dir);
+  const installId = await ensureInstallId(seatDir);
   const paid = (await listPaidBridges(dir)).filter((bridge) => bridge.token);
   const free = await readEnvFile(freeEnvPath);
+  if (free.values.TELEGRAM_BOT_TOKEN) {
+    const registered = await registerFree({
+      token: free.values.TELEGRAM_BOT_TOKEN,
+      seatDir,
+      fetchImpl,
+      licenseUrl,
+      env: configEnv,
+    });
+    if (!registered.ok) {
+      prompter.fail(`${registered.error} Nothing was created.`);
+      return { written: false, reason: 'license-down' };
+    }
+    if (!registered.free) {
+      prompter.fail('The bridge in this checkout is not the free bridge this machine registered. Nothing was created.');
+      return { written: false, reason: 'free-mismatch' };
+    }
+    await rememberFreeMark(seatDir, free.values.TELEGRAM_BOT_TOKEN);
+  }
   const taken = new Set(paid.map((bridge) => bridge.token));
   if (free.values.TELEGRAM_BOT_TOKEN) taken.add(free.values.TELEGRAM_BOT_TOKEN);
-  const needed = paid.length + 1;
-  // MAX_BRIDGES is how many bridges this machine may run. Above the free one, the
-  // wizard normally asks the license service for a seat; a machine whose .env says
-  // 3 gets bridges 2 and 3 without paying, which is the owner running his own.
-  const allowed = readWorkflowRules({ MAX_BRIDGES: free.values.MAX_BRIDGES ?? configEnv.MAX_BRIDGES }).maxBridges;
-  if (needed > allowed) {
-    const base = String(licenseUrl ?? licenseBase(configEnv)).replace(/\/$/, '');
-    if (!base) {
-      prompter.fail('A second bridge is $50 a month. The license service URL is not set, so nothing was created.');
-      return { written: false, reason: 'license-url' };
-    }
-    let allowance;
+  // `needed` is how many extra bridges this machine would have after this one, which
+  // is also the seat quantity. The free bridge is not one of them. Seat files in the
+  // real home count even when GATELANE_HOME points somewhere else. MAX_BRIDGES does
+  // not grant these.
+  let needed = Math.max(paid.length, await paidSeatCount(seatDir)) + 1;
+  const base = String(licenseUrl ?? licenseBase(configEnv)).replace(/\/$/, '');
+  if (!base) {
+    prompter.fail('A second bridge is $50 a month. The license service URL is not set, so nothing was created.');
+    return { written: false, reason: 'license-url' };
+  }
+  let allowance;
+  try {
+    allowance = await getAllowance(base, installId, fetchImpl);
+  } catch (error) {
+    prompter.fail(`Could not reach the license service (${error?.message || error}). Nothing was created.`);
+    return { written: false, reason: 'license-down' };
+  }
+  if (!allowance.ok) {
+    prompter.fail(allowance.error || 'The license service refused this machine. Nothing was created.');
+    return { written: false, reason: 'license-refused' };
+  }
+  needed = Math.max(needed, (Number(allowance.usedExtra) || 0) + 1);
+  if (allowance.blocked || allowance.allowedExtra < needed) {
+    const opened = await openSeatCheckout({ prompter, fetchImpl, base, installId, needed, sleep, maxPolls });
+    if (!opened) return { written: false, reason: 'unpaid' };
     try {
       allowance = await getAllowance(base, installId, fetchImpl);
     } catch (error) {
       prompter.fail(`Could not reach the license service (${error?.message || error}). Nothing was created.`);
       return { written: false, reason: 'license-down' };
     }
-    if (!allowance.ok) {
-      prompter.fail(allowance.error || 'The license service refused this machine. Nothing was created.');
-      return { written: false, reason: 'license-refused' };
+    if (!allowance.ok || allowance.blocked || allowance.allowedExtra < needed) {
+      prompter.fail('The seat is not on this machine yet. Nothing was created.');
+      return { written: false, reason: 'unpaid' };
     }
-    if (allowance.blocked || allowance.allowedExtra < needed) {
-      const opened = await openSeatCheckout({ prompter, fetchImpl, base, installId, needed, sleep, maxPolls });
-      if (!opened) return { written: false, reason: 'unpaid' };
-    }
-  } else {
-    prompter.info(`Bridge ${needed} of ${allowed} on this machine: no checkout needed.`);
+  }
+  const serverMax = allowance.maxBridges || 1 + allowance.allowedExtra;
+  const totalAfter = needed + 1;
+  if (totalAfter > serverMax) {
+    prompter.fail(`This machine may run ${serverMax} bridges. Nothing was created.`);
+    return { written: false, reason: 'cap' };
+  }
+  const allowed = readWorkflowRules({ MAX_BRIDGES: free.values.MAX_BRIDGES ?? configEnv.MAX_BRIDGES }).maxBridges;
+  if (totalAfter > allowed && existsSync(freeEnvPath)) {
+    await writeEnvFile(freeEnvPath, { ...free.values, MAX_BRIDGES: String(totalAfter) }, free.order);
+    prompter.info(`MAX_BRIDGES is now ${totalAfter} so this bridge can start. The seat is what allows it.`);
   }
   const id = newBridgeId();
   const envPath = bridgeEnvPath(dir, id);
@@ -836,6 +900,7 @@ export async function addAnotherBridge({
     configEnv,
     licenseUrl,
     maxPolls,
+    seatDir,
   });
   return result.written ? { ...result, instanceId: id } : result;
 }

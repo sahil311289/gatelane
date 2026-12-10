@@ -232,6 +232,7 @@ async function runMulti() {
   const { runWizard } = await import('./wizard.mjs');
   const envPath = join(root, '.env');
   const wizard = await runWizard({
+    seatDir: join(root, 'seat'),
     prompter: scripted([
       ['Token', '123:abc'],
       ['Path to the work repo', 'work'],
@@ -410,6 +411,9 @@ function fakeFetch() {
     }
     if (string.includes('/key')) return respond({ data: { label: 'smoke' } });
     if (string.includes('/models')) return respond({ data: [{ id: 'deepseek/deepseek-v4.1-flash-1017' }] });
+    if (string.includes('/v1/free')) {
+      return respond({ ok: true, free: true, allowedExtra: 0, maxBridges: 1, usedExtra: 0, blocked: false });
+    }
     return respond({}, 404);
   };
 }
