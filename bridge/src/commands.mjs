@@ -1,5 +1,5 @@
-// Slash commands and the exact menu words. A sentence is a conversation: the
-// model decides whether it is talk or work.
+// Slash commands and the exact menu words. Anything else is one Cline session
+// for this chat, with the instruction to edit the code.
 
 import { formatTask, parseAddRoute } from './queue.mjs';
 
@@ -245,6 +245,6 @@ export const HELP = [
   'files, diff    what the last task changed',
   'logs           the tail of the newest run log ("logs file" sends it whole)',
   '',
-  'Anything else is a conversation. The model decides whether to talk, start a',
-  'task, or change the repo. It does not wait for a keyword.',
+  'Anything else goes to one Cline session for this chat. The only instruction',
+  'is to edit the code. A message while it works steers that same session.',
 ].join('\n');

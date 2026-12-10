@@ -97,6 +97,17 @@ export function createTelegram({ token, chatId, fetchImpl = fetch, apiBase = API
       return last;
     },
 
+    // One message is edited as the answer grows, the way the Cline Telegram
+    // connector updates the same bubble while the turn is still running.
+    async edit(messageId, text) {
+      return call('editMessageText', {
+        chat_id: chat,
+        message_id: messageId,
+        text: String(text ?? '').slice(0, 4000),
+        disable_web_page_preview: true,
+      });
+    },
+
     async sendDocument({ filename, content, caption = '' }) {
       const form = new FormData();
       form.set('chat_id', chat);

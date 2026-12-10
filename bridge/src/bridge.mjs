@@ -54,7 +54,8 @@ export function problemsWith(values) {
 export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log }) {
   const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand };
 
-  async function handle(text) {
+  async function handle(text, { chatId } = {}) {
+    ctx.chatId = String(chatId || values.TELEGRAM_CHAT_ID || '').trim();
     const result = await handleCommand({ text, ctx });
     if (typeof result?.follow === 'function') {
       const startedAt = Date.now();
@@ -110,7 +111,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         if (kind === 'message') {
           // The model answers this. Do not send "On it" and wait on a keyword.
           try {
-            const reply = await this.handle(message.text);
+            const reply = await this.handle(message.text, { chatId: message.chatId });
             if (reply) await telegram.send(reply);
           } catch (error) {
             log(`command failed: ${error?.message ?? error}`);
@@ -132,7 +133,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
               }, HEARTBEAT_MS)
             : null;
           heartbeat?.unref?.();
-          void this.handle(message.text)
+          void this.handle(message.text, { chatId: message.chatId })
             .then((reply) => {
               if (heartbeat) clearInterval(heartbeat);
               return reply ? telegram.send(reply) : null;
@@ -146,7 +147,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         }
         await telegram.send(ackText(message.text)).catch(() => {});
         try {
-          const reply = await this.handle(message.text);
+          const reply = await this.handle(message.text, { chatId: message.chatId });
           if (reply) await telegram.send(reply);
         } catch (error) {
           log(`command failed: ${error?.message ?? error}`);
@@ -154,7 +155,12 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         }
         handled += 1;
       }
-      await saveState(values, { offset: state.offset ?? 0, seen: state.seen ?? [], chat: state.chat ?? [] }).catch((error) =>
+      await saveState(values, {
+        offset: state.offset ?? 0,
+        seen: state.seen ?? [],
+        chat: state.chat ?? [],
+        sessions: state.sessions ?? {},
+      }).catch((error) =>
         log(`could not save state: ${error?.message ?? error}`),
       );
       return { ok: true, handled };
@@ -179,6 +185,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.offset = saved.offset || state.offset || 0;
       state.seen = saved.seen ?? [];
       state.chat = saved.chat ?? state.chat ?? [];
+      state.sessions = saved.sessions ?? state.sessions ?? {};
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();
       let failures = 0;
@@ -242,6 +249,7 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
         offset: bridge.state.offset ?? 0,
         seen: bridge.state.seen ?? [],
         chat: bridge.state.chat ?? [],
+        sessions: bridge.state.sessions ?? {},
       }).catch(() => {});
     }
     exit(0);

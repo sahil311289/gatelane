@@ -6,26 +6,19 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
-- The conversation can change any item in any queue section: move it, reorder it, rewrite it, remove it, or mark it done. That includes backlog and done, and a move back out of done. Marking a task done still does not merge.
-- Marking the in-progress task done from chat closes that task and leaves the approved list alone. A done action used to apply only to approved numbers, so the reply could say the running task was done while a different task moved. An empty model reply is asked again before a coding run starts.
+- Queue changes stay on the commands: `add`, `approve`, `done`, and the rest. A sentence does not edit the queue on its own. Marking a task done still does not merge.
 - `bridges` and `enable N` answer with the bridge list and the pid again. The reply was wrapped twice, so the chat showed `[object Object]` and a bridge could not be started from the chat at all.
-- A sentence is a conversation. The model sees the queue and decides whether to talk, start a task, or change the repo. Phrases are no longer matched against a keyword list before the model is asked.
-- The model can clear a queue section or remove numbered items in the same reply. That is not handed to the coding agent.
-- Chat can change rules, code, and the queue, commit when asked, and look things up, the way the
-  direct agent chat did. The prompt no longer forbids those edits, and it does not tell the agent
-  to run the test suite unless you ask. A second message while one is running waits instead of
-  starting another agent.
-- "1 is done", "task 2 finished" and "i finished 3" move the task to Done from chat, like
-  "mark 1 as done" already did. "what's the status", "where are we", "what's left" and "how is
-  it going" answer with the status instead of waking the agent.
-- Talking to the bot returns the model's own reply again, with the queue and the recent conversation in front of it, so it can say what is done, what is waiting, and what is piling up.
+- Phrases are no longer matched against a keyword list before the model is asked. A sentence goes to the chat's Cline session.
+- A sentence can edit the code. A second message while one is running steers that same session.
+- Talking to the bot returns the model's own reply. The queue counts stay on `status`.
 - Naming a queue in chat works again. "Add tasks to approved:" puts every numbered item in that section, and the same phrasing works for backlog, in progress, and done. The "On it" note no longer cuts the list off after the first item.
 - A task with blank lines stays one backlog entry. The next queue edit no longer drops every paragraph after the first blank line. "add this to approved …" approves the task, and a wrapping quote is not part of the brief.
 - Every task is stored as one title line and a brief, in every section. Adding, approving, starting, shipping, and sorting all write that shape, so a paste cannot land as a raw block and a later edit cannot drop the brief.
 
 ### Changed
 
-- A conversation is the message, the recent chat, and the queue. The chat prompt no longer adds a rule list. A dirty work tree no longer stops `start`; set `ALLOW_DIRTY_TREE=false` to refuse that start.
+- A sentence is one Cline session for that Telegram chat, in act mode. Each chat keeps its own session. The only added instruction is to edit the code. A message while it works steers that session, and the reply is edited in place as it grows. `start` and `rework` are still the direct task runs.
+- A dirty work tree no longer stops `start`; set `ALLOW_DIRTY_TREE=false` to refuse that start.
 - A chat reply is only the answer to that message. The waiting, done, and backlog lists stay on `status`.
 - People can reach Zelo LLC at support@zelo.chat. The README, the quick start, the FAQ, and the security policy list it.
 - A new task goes to the bottom of the section it is added to. Approving a backlog item appends it to approved instead of putting it first, so the oldest approved task stays at the head and `start next` does not jump the queue. Done is written newest-last, and the queue summary reads it from the newest record up.

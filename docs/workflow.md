@@ -56,7 +56,7 @@ re-orders approved on purpose.
 | `bridges` | every bridge on this machine, how many the license service allows, and which are answering |
 | `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here, in one reply |
 | `files`, `diff` | what changed on the branch |
-| anything else | a conversation. The model decides whether to talk, start a task, or change the repo |
+| anything else | one Cline session for this chat. The only instruction is to edit the code. A message while it works steers that session |
 
 ## Pull requests, when you have a team
 
@@ -90,16 +90,15 @@ it, each task gets its own branch and the bridge runs them in parallel, telling 
 
 ## Talking to it
 
-A sentence goes to the model with the queue and the last few turns. The model
-answers in the chat and decides whether the message is talk or work. It can
-start an approved task, or change the list: add, remove, edit, reorder, or
-move any item between approved, in progress, done, and backlog. Marking a
-task done does not merge. It can also hand a code change, a commit, or a
-lookup to the coding agent. Nothing in that path waits for a keyword. A new task goes at the bottom of its section. The conversation itself is not given a rule list.
+A sentence goes to one Cline session for that Telegram chat, in act mode. The
+next sentence in the same chat continues it. A different chat gets its own
+session. The only instruction added to the session is to edit the code. A
+message that arrives while it is working is steered into that same turn, and
+the reply is edited in place as it grows.
 
 `start` and `rework` still run a task directly, with a branch and the gate.
-A second piece of work does not start while one agent is running. Say `stop`
-to end it. The conversation itself still answers.
+Say `stop` to end the run. The queue still changes through `add`, `approve`,
+`done`, and the other commands.
 
 ## When work starts
 

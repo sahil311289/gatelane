@@ -47,12 +47,13 @@ not want to be asked).
    branch when the checkout is clean. A diverged base stops the start.
 3. **Branch.** `agent/<slug-from-the-title>` is created from your base branch, or
    checked out if it already exists, so a rework continues where it stopped.
-4. **Prompt.** The task, the repo's `.clinerules`, the branch and the gate command
-   are assembled into one prompt (`cline.mjs: buildPrompt`). A conversation gets a
-   different, shorter prompt: the queue, the last few turns and a few answer rules,
-   with no rulebook, branch, gate, or split instruction.
-5. **Run.** `cline --cwd <repo> --model … --auto-approve true --json` runs with a
-   timeout that kills the whole process group if it hangs.
+4. **Prompt.** A picked task gets the repo's `.clinerules`, the branch and the
+   gate command in one prompt (`cline.mjs: buildPrompt`). A conversation is the
+   user's words on a hub session whose only added instruction is "Edit the code."
+5. **Run.** The conversation uses one act-mode hub session per Telegram chat.
+   When the hub is down, the same turn runs as `cline --act --auto-approve true --json`
+   with that one instruction. A picked task runs `cline --cwd <repo> --model … --auto-approve true --json`
+   with a timeout that kills the whole process group if it hangs.
 6. **Gate.** `GATE_COMMAND` runs in the repo. A red gate stops the task from
    committing when `REQUIRE_GATE=true` (the default).
 7. **Commit and push** on the task branch only — never on the base branch.

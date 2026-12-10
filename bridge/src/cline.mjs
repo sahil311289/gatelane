@@ -1,38 +1,32 @@
 // Runs the Cline CLI as a child process: the real one, with a timeout that
 // actually kills it, and a prompt that fits the job. A picked task gets the
-// rulebook, the branch and the gate; a conversation gets a short answer prompt.
+// rulebook, the branch and the gate. A conversation is only the user's words.
 
 import { spawn } from 'node:child_process';
 
-// A conversation is the user's message. No workflow rulebook in front of it.
-export const CHAT_RULES = 'You are talking with the user in Telegram. Do what they asked. Reply in plain text they can read on a phone.';
+// The only instruction a conversation carries. The session itself is the
+// Cline Telegram session: act mode, the user's words, no queue and no rulebook.
+export const CODE_RULE = 'Edit the code.';
 
 export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task' }) {
-  const chat = mode === 'chat';
+  if (mode === 'chat') return String(task ?? '').trim();
   const many = Array.isArray(repos) && repos.length > 1;
-  const parts = chat
-    ? [CHAT_RULES]
-    : [many
-      ? 'You are working across the repositories listed below. Stay inside those folders.'
-      : 'You are working in this repository. Follow the project rules exactly.'];
+  const parts = [many
+    ? 'You are working across the repositories listed below. Stay inside those folders.'
+    : 'You are working in this repository. Follow the project rules exactly.'];
   if (many) {
     parts.push('', '# Repositories', ...repos.map((repo) => `- \`${repo}\``));
   }
-  // A conversation does not carry the repo's task rulebook. That file is written
-  // for a picked task (branch, gate, report); in front of a question it only adds
-  // tokens and makes the agent behave as if every message were a build.
-  if (!chat && rules.trim()) parts.push('', '# Rules', rules.trim());
+  if (rules.trim()) parts.push('', '# Rules', rules.trim());
   if (queueFile) {
     parts.push(
       '',
       '# The task queue',
-      chat
-        ? `The queue file is \`${queueFile}\`.`
-        : `The queue file is \`${queueFile}\`. It has four sections: Approved for Execution, In Progress, Done, Backlog. Do not reorder it by hand; the bridge does that.`,
+      `The queue file is \`${queueFile}\`. It has four sections: Approved for Execution, In Progress, Done, Backlog. Do not reorder it by hand; the bridge does that.`,
     );
   }
-  if (!chat && branch) parts.push('', `Work on the branch \`${branch}\`. Never commit to the base branch.`);
-  if (!chat && gateCommand) {
+  if (branch) parts.push('', `Work on the branch \`${branch}\`. Never commit to the base branch.`);
+  if (gateCommand) {
     if (String(gateCommand).includes('\n')) {
       parts.push('', 'Before you finish, run the gate in each repository you change and make it pass. A red gate means the task is not done.', gateCommand);
     } else {
@@ -42,17 +36,14 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
   if (queueText && String(queueText).trim()) parts.push('', '# Queue right now', String(queueText).trim());
   if (Array.isArray(history) && history.length) {
     parts.push('', '# Recent conversation');
-    // A phone chat only needs the last few turns. Long assistant replies are
-    // clipped so yesterday's report cannot crowd out today's question.
-    const turns = chat ? history.slice(-4) : history;
-    for (const turn of turns) {
+    for (const turn of history) {
       const who = turn?.role === 'assistant' ? 'You' : 'User';
       const said = String(turn?.text ?? '').trim();
-      if (said) parts.push(`${who}: ${chat ? said.slice(0, 600) : said}`);
+      if (said) parts.push(`${who}: ${said}`);
     }
   }
   if (extra.trim()) parts.push('', '# Note from the user', extra.trim());
-  if (!chat && picked) {
+  if (picked) {
     parts.push(
       '',
       '# Estimate, then split',
@@ -74,6 +65,7 @@ export function buildClineArgs({
   timeoutSeconds = 0,
   json = true,
   autoApprove = true,
+  act = false,
   extraArgs = [],
 }) {
   const args = [];
@@ -83,6 +75,7 @@ export function buildClineArgs({
   if (apiKey) args.push('--key', apiKey);
   if (system) args.push('--system', system);
   args.push('--auto-approve', autoApprove ? 'true' : 'false');
+  if (act) args.push('--act');
   if (json) args.push('--json');
   if (timeoutSeconds > 0) args.push('--timeout', String(timeoutSeconds));
   args.push(...extraArgs);
@@ -168,12 +161,45 @@ export function tailOutput(output, lines = 40) {
 // The words the user should read. Cline's `--json` stream mixes tool traces with
 // the message; partial lines are the same message growing, so only the last copy
 // of each one is kept. Plain text, when that is all there is, is kept as-is.
+function pushSpeech(said, text) {
+  const clean = String(text ?? '').trim();
+  if (!clean || said.at(-1) === clean) return;
+  said.push(clean);
+}
+
+// Cline 3 prints `{type:"agent_event", event:{...}}`. The final answer is the
+// text event, or the summary passed to submit_and_exit when that is all there is.
+function takeAgentEvent(event, said, pending) {
+  const inner = event?.event;
+  if (!inner || typeof inner !== 'object') return pending;
+  const kind = String(inner.type ?? '');
+  const contentType = String(inner.contentType ?? '');
+  if (contentType === 'text' && (kind === 'content_start' || kind === 'content_end')) {
+    const text = String(inner.text ?? '').trim();
+    if (!text) return pending;
+    if (kind === 'content_start') return { ...pending, text, saw: true };
+    pushSpeech(said, text);
+    return { ...pending, text: '', saw: true };
+  }
+  const tool = String(inner.toolName ?? inner.name ?? '');
+  if (tool === 'submit_and_exit') {
+    const summary = String(inner.input?.summary ?? '').trim();
+    if (summary) pending.summary = summary;
+  }
+  return pending;
+}
+
 export function agentSpeech(output, { maxChars = 3500 } = {}) {
   const events = readJsonLines(output);
   const said = [];
-  let pending = '';
+  let pending = { text: '', saw: false, summary: '' };
   let sawSpeech = false;
   for (const event of events) {
+    if (event?.type === 'agent_event') {
+      pending = takeAgentEvent(event, said, pending);
+      if (pending.saw) sawSpeech = true;
+      continue;
+    }
     const say = String(event?.say ?? '').toLowerCase();
     const kind = say || (event?.type === 'say' ? 'text' : '');
     if (kind !== 'text' && kind !== 'completion_result') continue;
@@ -181,15 +207,16 @@ export function agentSpeech(output, { maxChars = 3500 } = {}) {
     if (!text) continue;
     sawSpeech = true;
     if (event.partial) {
-      pending = text;
+      pending = { ...pending, text, saw: true };
       continue;
     }
-    pending = '';
-    said.push(text);
+    pending = { ...pending, text: '' };
+    pushSpeech(said, text);
   }
-  if (pending) said.push(pending);
+  if (pending.text) pushSpeech(said, pending.text);
   let speech = '';
   if (sawSpeech) speech = said.join('\n\n').trim();
+  else if (pending.summary) speech = pending.summary;
   else {
     speech = String(output ?? '')
       .split('\n')
@@ -199,6 +226,9 @@ export function agentSpeech(output, { maxChars = 3500 } = {}) {
       })
       .join('\n')
       .trim();
+  }
+  if (pending.summary && !speech.includes(pending.summary.slice(0, 80))) {
+    speech = [speech, pending.summary].filter(Boolean).join('\n\n');
   }
   if (speech.length <= maxChars) return speech;
   return `${speech.slice(0, maxChars).trimEnd()}\n… (logs has the rest)`;

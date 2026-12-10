@@ -22,7 +22,7 @@ test('the prompt carries the rules, the branch, the gate and the task', () => {
   assert.doesNotMatch(prompt, /Estimate, then split/);
 });
 
-test('a conversation prompt is short: no rulebook, branch, gate or split', () => {
+test('a conversation prompt is only the user sentence', () => {
   const prompt = buildPrompt({
     mode: 'chat',
     task: 'why is it taking so long?',
@@ -36,34 +36,7 @@ test('a conversation prompt is short: no rulebook, branch, gate or split', () =>
       { role: 'assistant', text: 'Marked approved task 1 done.' },
     ],
   });
-  assert.match(prompt, /talking with the user in Telegram/);
-  assert.match(prompt, /Do what they asked/);
-  assert.match(prompt, /The queue file is `QUEUE\.md`/);
-  assert.doesNotMatch(prompt, /Look it up online/);
-  assert.doesNotMatch(prompt, /Commit only when they asked/);
-  assert.doesNotMatch(prompt, /unless they asked for tests/);
-  assert.match(prompt, /# Queue right now\napproved 1/);
-  assert.match(prompt, /# Recent conversation\nUser: Mark 1 as done\nYou: Marked approved task 1 done\./);
-  assert.match(prompt, /# The task\nwhy is it taking so long\?/);
-  assert.doesNotMatch(prompt, /Never commit to main/);
-  assert.doesNotMatch(prompt, /# Rules/);
-  assert.doesNotMatch(prompt, /agent\/never-used/);
-  assert.doesNotMatch(prompt, /Before you finish, run/);
-  assert.doesNotMatch(prompt, /# Estimate, then split/);
-  assert.doesNotMatch(prompt, /npm test/);
-});
-
-test('a conversation keeps only the last four turns, clipped for a phone', () => {
-  const history = Array.from({ length: 8 }, (_, i) => ({
-    role: i % 2 ? 'assistant' : 'user',
-    text: `turn ${i + 1} ${'x'.repeat(700)}`,
-  }));
-  const prompt = buildPrompt({ mode: 'chat', task: 'hello?', history });
-  assert.doesNotMatch(prompt, /turn 1 /);
-  assert.doesNotMatch(prompt, /turn 4 /);
-  assert.match(prompt, /turn 5 /);
-  assert.match(prompt, /turn 8 /);
-  assert.ok(!prompt.includes('x'.repeat(601)), 'a long turn is clipped before it reaches the model');
+  assert.equal(prompt, 'why is it taking so long?');
 });
 
 test('a picked task is estimated, and split into named chunks when it is too big', () => {
@@ -102,6 +75,10 @@ test('the args are the documented cline flags', () => {
     '--timeout', '600',
     'do it',
   ]);
+  const acting = buildClineArgs({ prompt: 'edit it', act: true, system: 'Edit the code.' });
+  assert.equal(acting[acting.indexOf('--system') + 1], 'Edit the code.');
+  assert.ok(acting.includes('--act'));
+  assert.ok(acting.indexOf('--act') < acting.indexOf('--json'));
 });
 
 test('a run that exits cleanly is ok and keeps its output', async () => {
@@ -172,4 +149,16 @@ test('chat keeps the model message and drops the tool trace', () => {
   assert.doesNotMatch(speech, /tokens/);
   assert.doesNotMatch(speech, /agent says hi/);
   assert.equal(agentSpeech('agent says hi'), 'agent says hi');
+});
+
+test('chat keeps a Cline 3 text event and a submit_and_exit summary', () => {
+  const output = [
+    JSON.stringify({ type: 'agent_event', event: { type: 'content_start', contentType: 'text', text: 'Looking.' } }),
+    JSON.stringify({ type: 'agent_event', event: { type: 'content_end', contentType: 'text', text: 'The login form now checks the empty email.' } }),
+    JSON.stringify({ type: 'agent_event', event: { type: 'tool', toolName: 'submit_and_exit', input: { summary: 'Checked the empty email and left the rest of the form alone.' } } }),
+  ].join('\n');
+  const speech = agentSpeech(output);
+  assert.match(speech, /empty email/);
+  assert.match(speech, /left the rest of the form alone/);
+  assert.doesNotMatch(speech, /^Looking\./m);
 });

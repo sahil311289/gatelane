@@ -13,7 +13,7 @@ export function statePath(values = {}) {
 
 export async function readState(values, { read = readFile } = {}) {
   const path = statePath(values);
-  if (!path) return { ok: true, offset: 0, seen: [], chat: [] };
+  if (!path) return { ok: true, offset: 0, seen: [], chat: [], sessions: {} };
   try {
     const parsed = JSON.parse(await read(path, 'utf8'));
     return {
@@ -21,19 +21,36 @@ export async function readState(values, { read = readFile } = {}) {
       offset: Number(parsed.offset ?? 0) || 0,
       seen: Array.isArray(parsed.seen) ? parsed.seen.map(String) : [],
       chat: cleanChat(parsed.chat),
+      sessions: cleanSessions(parsed.sessions),
     };
   } catch {
-    return { ok: true, offset: 0, seen: [], chat: [] };
+    return { ok: true, offset: 0, seen: [], chat: [], sessions: {} };
   }
 }
 
-export async function saveState(values, { offset = 0, seen = [], chat = [] } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
+export async function saveState(values, { offset = 0, seen = [], chat = [], sessions = {} } = {}, { write = writeFile, mkdirImpl = mkdir } = {}) {
   const path = statePath(values);
   if (!path) return { ok: false, error: 'no queue repo to keep state in' };
   await mkdirImpl(dirname(path), { recursive: true });
-  const payload = { offset: Number(offset) || 0, seen: seen.slice(-200), chat: cleanChat(chat) };
+  const payload = {
+    offset: Number(offset) || 0,
+    seen: seen.slice(-200),
+    chat: cleanChat(chat),
+    sessions: cleanSessions(sessions),
+  };
   await write(path, `${JSON.stringify(payload, null, 2)}\n`);
   return { ok: true, path };
+}
+
+function cleanSessions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const sessions = {};
+  for (const [key, id] of Object.entries(value)) {
+    const chat = String(key).trim();
+    const session = String(id ?? '').trim();
+    if (chat && session) sessions[chat] = session;
+  }
+  return sessions;
 }
 
 function cleanChat(value) {
