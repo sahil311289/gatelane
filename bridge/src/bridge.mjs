@@ -24,7 +24,7 @@ import { CHAT_ID_RE } from './validate.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Commands that run the agent: they must not block the poll loop.
-const LONG_RUNNING = new Set(['start', 'rework', 'message']);
+const LONG_RUNNING = new Set(['start', 'rework']);
 
 // How often a long run says it is still alive. 0 turns it off.
 const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MINUTES ?? 5) * 60_000;
@@ -55,6 +55,25 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
   async function handle(text) {
     const result = await handleCommand({ text, ctx });
+    if (typeof result?.follow === 'function') {
+      const startedAt = Date.now();
+      const heartbeat = HEARTBEAT_MS > 0
+        ? setInterval(() => {
+            const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
+            telegram.send(`Still working: ${clipText(text, 40)} (${minutes} min in).`).catch(() => {});
+          }, HEARTBEAT_MS)
+        : null;
+      heartbeat?.unref?.();
+      void Promise.resolve(result.follow())
+        .then((more) => {
+          if (heartbeat) clearInterval(heartbeat);
+          if (more) return telegram.send(more);
+        })
+        .catch((error) => {
+          if (heartbeat) clearInterval(heartbeat);
+          return telegram.send(`That failed: ${error?.message ?? error}`);
+        });
+    }
     return result?.reply ?? '';
   }
 
@@ -86,7 +105,20 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           log(`ignored a message from chat ${message.chatId}`);
           continue;
         }
-        const longRunning = LONG_RUNNING.has(parseCommand(message.text).kind);
+        const kind = parseCommand(message.text).kind;
+        if (kind === 'message') {
+          // The model answers this. Do not send "On it" and wait on a keyword.
+          try {
+            const reply = await this.handle(message.text);
+            if (reply) await telegram.send(reply);
+          } catch (error) {
+            log(`command failed: ${error?.message ?? error}`);
+            await telegram.send(`That failed: ${error?.message ?? error}`).catch(() => {});
+          }
+          handled += 1;
+          continue;
+        }
+        const longRunning = LONG_RUNNING.has(kind);
         if (longRunning) {
           // A task can run for minutes. Answer at once and keep polling, so
           // `stop` (and everything else) is still reachable while it works.
@@ -197,6 +229,11 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
     }
     if (bridge?.state) {
       bridge.state.running = '';
+      try {
+        bridge.state.childKill?.();
+      } catch {
+        // the agent was already gone
+      }
       bridge.state.childKill = null;
       await saveState(bridge.values ?? {}, {
         offset: bridge.state.offset ?? 0,

@@ -4,6 +4,7 @@
 
 export const RULE_DEFAULTS = {
   MAX_CONCURRENT_TASKS: '1',
+  MAX_BRIDGES: '1',
   AUTO_START_NEXT: 'false',
   AUTO_UPDATE_MINUTES: '0',
   AUTO_SHIP: 'false',
@@ -31,6 +32,7 @@ const asInt = (value, fallback, { min = 0 } = {}) => {
 export function readRules(values = {}) {
   return {
     maxConcurrentTasks: asInt(values.MAX_CONCURRENT_TASKS, 1, { min: 1 }),
+    maxBridges: asInt(values.MAX_BRIDGES, 1, { min: 1 }),
     autoStartNext: asBool(values.AUTO_START_NEXT, false),
     autoUpdateMinutes: asInt(values.AUTO_UPDATE_MINUTES, 0, { min: 0 }),
     autoShip: asBool(values.AUTO_SHIP, false),
@@ -42,6 +44,13 @@ export function readRules(values = {}) {
     maxTasksPerDay: asInt(values.MAX_TASKS_PER_DAY, 0, { min: 0 }),
     maxRunMinutesPerDay: asInt(values.MAX_RUN_MINUTES_PER_DAY, 0, { min: 0 }),
   };
+}
+
+// How many bridges this machine may run. One is the free bridge. A larger number
+// is a self-hosted allowance: the wizard creates the extra ones without a seat,
+// which is what the owner's own machine uses to run three.
+export function maxBridges(values = {}) {
+  return readRules(values).maxBridges;
 }
 
 // `start` asks before opening another task. One at a time is the default because

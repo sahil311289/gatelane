@@ -1,5 +1,5 @@
-// Commands the bot answers. Everything else goes to the agent, which can change
-// the repo, the queue, and look things up. start and rework are the gated runs.
+// Slash commands and the exact menu words. A sentence is a conversation: the
+// model decides whether it is talk or work.
 
 import { formatTask, parseAddRoute } from './queue.mjs';
 
@@ -7,19 +7,16 @@ const APPROVE = /^approve\s+(.+)$/i;
 const ADD_APPROVE = /^(?:please\s+)?add\+approve\s+([\s\S]+)$/i;
 const ADD = /^(?:please\s+)?add\s+([\s\S]+)$/i;
 const START = /^start(?:\s+(.+))?$/i;
-// "work on 3" is a start. It used to fall through to a chat run, which never
-// moves the approved task into In Progress, so the queue looked stuck.
-const WORK_ON = /^(?:please\s+)?(?:work on|start working on|run|do|pick|take)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+|item\s+)?(?:#?(\d+)|next|it|next one)[.!]?$/i;
 const REWORK = /^rework\s+([\s\S]+)$/i;
+const BRIDGES = /^\/?(?:bridges|list bridges|bridge list)[.!]?$/i;
+// One machine may run more than one bridge. This starts the one you name, which is
+// the difference between "it exists" and "it is answering in Telegram". The word
+// "bridge" is required after start/run so "run 3" and "start 2" still mean a task.
+const ENABLE_BRIDGE = /^(?:enable|turn on)\s+(?:the\s+)?(?:bridge\s+)?#?(\d+)$/i;
+const START_BRIDGE = /^(?:start|run)\s+(?:the\s+)?bridge\s+#?(\d+)$/i;
 const SHIP = /^(ship it|ship|merge it|done it)$/i;
 const MARK_DONE = /^(?:mark|set)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)\s+(?:as\s+)?(?:done|complete[d]?)[.!]?$/i;
 const DONE = /^(?:done|complete|close)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)[.!]?$/i;
-// "1 is done", "task 2 finished", "i finished 3" all mean the same thing and used
-// to spend a full coding run before the queue moved.
-const DONE_NATURAL = /^(?:task\s+|item\s+)?#?(\d+)\s+(?:is\s+)?(?:done|complete[d]?|finished|closed)[.!]?$/i;
-const FINISHED = /^(?:i\s+)?(?:finished|completed|closed)\s+(?:task\s+|item\s+)?#?(\d+)[.!]?$/i;
-const STATUS_ASK = /^(?:\/?status(?: of (?:task\s+|item\s+)?#?\d+)?|status now|what(?:'s| is|’s) (?:the )?status(?: of (?:task\s+|item\s+)?#?\d+)?|where are we|how(?:'s| is) it going|what(?:'s| is|’s) (?:going on|happening|left|next|waiting|in (?:the )?queue)|any updates?|what are you (?:doing|working on)|(?:show|list) (?:me )?(?:the )?queue|queue)[?.!]*$/i;
-const APPROVED_ASK = /^(?:what(?:'s| is|’s) approved|what(?:'s| is|’s) waiting|show (?:me )?approved|list approved)[?.!]*$/i;
 
 // Shown in the Telegram menu (the "/" button). Names have to be a single
 // lowercase word; the description is what the user reads before tapping.
@@ -33,6 +30,7 @@ export const BOT_COMMANDS = [
   { command: 'diff', description: 'Send the last task diff' },
   { command: 'rules', description: 'Show how the workflow is set' },
   { command: 'logs', description: 'Send the tail of the newest run log' },
+  { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
   { command: 'sort', description: 'Re-sort the approved queue' },
   { command: 'ship', description: 'Merge the finished branch and mark the task done' },
   { command: 'done', description: 'Mark an approved task done: /done 1' },
@@ -63,26 +61,23 @@ export function parseCommand(raw) {
 
   if (/^\/?help$/i.test(text)) return { kind: 'help' };
   if (/^(approved_long|approved long)$/i.test(text)) return { kind: 'approved', detail: 'long' };
-  if (/^(approved_short|approved short|approved|list)$/i.test(text) || APPROVED_ASK.test(text)) {
+  if (/^(approved_short|approved short|approved|list)$/i.test(text)) {
     return { kind: 'approved', detail: 'short' };
   }
-  if (STATUS_ASK.test(text)) return { kind: 'status' };
+  if (/^\/?status$/i.test(text)) return { kind: 'status' };
   if (/^\/?stop$/i.test(text)) return { kind: 'stop' };
   if (/^\/?files$/i.test(text)) return { kind: 'files' };
   if (/^\/?diff$/i.test(text)) return { kind: 'diff' };
   if (/^sort(\s+now)?$/i.test(text)) return { kind: 'sort' };
   if (/^\/?(rules|config|settings)$/i.test(text)) return { kind: 'rules' };
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
+  if (BRIDGES.test(text)) return { kind: 'bridges' };
+  const enableBridge = ENABLE_BRIDGE.exec(text) ?? START_BRIDGE.exec(text);
+  if (enableBridge) return { kind: 'bridges', enable: Number(enableBridge[1]) };
   if (SHIP.test(text)) return { kind: 'ship' };
 
-  const markDone = MARK_DONE.exec(text) ?? DONE.exec(text) ?? DONE_NATURAL.exec(text) ?? FINISHED.exec(text);
+  const markDone = MARK_DONE.exec(text) ?? DONE.exec(text);
   if (markDone) return { kind: 'done', number: Number(markDone[1]) };
-
-  const workOn = WORK_ON.exec(text);
-  if (workOn) {
-    const picked = String(workOn[1] ?? '').trim();
-    return { kind: 'start', target: picked ? Number(picked) : 'next' };
-  }
 
   const start = START.exec(text);
   if (start) {
@@ -224,7 +219,7 @@ export const HELP = [
   '',
   'Tap / in Telegram to pick one. The same words work typed out.',
   '',
-  'start N        run approved task N ("work on 3" and "start next" too)',
+  'start N        run approved task N (or "start next")',
   'approved short one-line titles (saved by the model when a task is added)',
   'approved long  the full task text from the queue',
   'approve 1,4    move backlog items into the approved list, in that order',
@@ -235,10 +230,12 @@ export const HELP = [
   'sort now       re-sort the approved queue',
   'rules          how the workflow is configured right now',
   'status         queue counts, running task, last gate result',
+  'bridges        every bridge on this machine, and how many may run',
+  'enable 2       start bridge 2 in the background ("start bridge 2" works too)',
   'stop           kill the running task',
   'files, diff    what the last task changed',
   'logs           the tail of the newest run log ("logs file" sends it whole)',
   '',
-  'Anything else goes to the agent. It can change rules, code, and the queue,',
-  'commit when you ask, and look things up. It does not run tests unless you ask.',
+  'Anything else is a conversation. The model decides whether to talk, start a',
+  'task, or change the repo. It does not wait for a keyword.',
 ].join('\n');

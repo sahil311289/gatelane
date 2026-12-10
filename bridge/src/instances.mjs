@@ -4,8 +4,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readEnvFile } from './env.mjs';
+import { bridgePaths, isAlive, readBridgePid } from './daemon.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const INSTALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -55,4 +59,36 @@ export async function listPaidBridges(dir) {
     }
   }
   return bridges;
+}
+
+// The free bridge is the checkout's own .env; every other one is a directory under
+// ~/.config/gatelane/bridges. `bridges` in the chat lists this, and the number it
+// reports is what the machine is allowed to run.
+export async function listBridges({ values = {}, dir = gatelaneHome(), freeEnvPath = join(ROOT, '.env') } = {}) {
+  const bridges = [];
+  const free = freeEnvPath ? (await readEnvFile(freeEnvPath)).values : {};
+  bridges.push(describeBridge({ id: '', envPath: freeEnvPath, values: { ...free, ...values } }));
+  for (const paid of await listPaidBridges(dir)) {
+    const read = await readEnvFile(paid.envPath);
+    bridges.push(describeBridge({ id: paid.id, envPath: paid.envPath, values: read.values }));
+  }
+  return bridges;
+}
+
+function describeBridge({ id, envPath, values }) {
+  const { pidPath } = bridgePaths(undefined, { id });
+  const pid = readBridgePid(pidPath);
+  const token = String(values.TELEGRAM_BOT_TOKEN || '');
+  return {
+    id,
+    // The free bridge has no id, and is the one started from this checkout.
+    name: id || 'main',
+    envPath,
+    token,
+    bot: token ? `${token.slice(0, 4)}…${token.slice(-4)}` : '',
+    repo: values.AGENT_REPO || '',
+    queue: values.QUEUE_REPO || values.AGENT_REPO || '',
+    pid,
+    running: isAlive(pid),
+  };
 }

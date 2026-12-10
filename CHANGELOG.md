@@ -6,7 +6,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
-- "Work on 3", "do 2", and "run it" start that approved task. The phrase used to open a chat run, which never moved the task into In Progress.
+- A sentence is a conversation. The model sees the queue and decides whether to talk, start a task, or change the repo. Phrases are no longer matched against a keyword list before the model is asked.
+- The model can clear a queue section or remove numbered items in the same reply. That is not handed to the coding agent.
 - Chat can change rules, code, and the queue, commit when asked, and look things up, the way the
   direct agent chat did. The prompt no longer forbids those edits, and it does not tell the agent
   to run the test suite unless you ask. A second message while one is running waits instead of

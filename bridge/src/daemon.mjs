@@ -33,7 +33,9 @@ export function isAlive(pid) {
   }
 }
 
-function readPid(pidPath) {
+// The pid a bridge wrote for itself when it started. An id-less bridge is the
+// free one in the checkout.
+export function readBridgePid(pidPath) {
   try {
     const pid = Number(String(readFileSync(pidPath, 'utf8')).trim());
     return Number.isInteger(pid) ? pid : 0;
@@ -198,7 +200,7 @@ function installSystemd({ root, home, execPath, runCommand, alive, signal, id = 
 }
 
 function retireOther(pidPath, servicePid, alive, signal) {
-  const old = readPid(pidPath);
+  const old = readBridgePid(pidPath);
   if (!old || old === servicePid || !alive(old)) return;
   try {
     signal(old, 'SIGTERM');
@@ -265,7 +267,7 @@ export function startBridge({
     return { ...detached, warning: installed.error };
   }
 
-  const existing = readPid(pidPath);
+  const existing = readBridgePid(pidPath);
   if (existing && alive(existing)) {
     return { ok: true, already: true, pid: existing, logPath, stop: `kill ${existing}`, persistent: false };
   }

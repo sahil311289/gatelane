@@ -182,6 +182,23 @@ export function addToSection(text, section, tasks) {
 
 const SECTION_KEYS = new Set(['approved', 'inProgress', 'done', 'backlog']);
 
+// Drops items from a section. No numbers means the whole section.
+export function removeFromSection(text, section, numbers) {
+  if (!SECTION_KEYS.has(section)) return { ok: false, error: 'no such section', text };
+  const parsed = readQueue(text);
+  if (!parsed.ok) return { ok: false, error: `queue is missing: ${parsed.missing.join(', ')}`, text };
+  const entries = section === 'inProgress'
+    ? runningEntries(parsed.blocks.inProgress.entries)
+    : parsed.blocks[section].entries;
+  if (!entries.length) return { ok: false, error: `nothing in ${section === 'inProgress' ? 'in progress' : section}`, text };
+  const drop = new Set((numbers ?? []).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0));
+  const kept = drop.size ? entries.filter((_, i) => !drop.has(i + 1)) : [];
+  if (drop.size && kept.length === entries.length) return { ok: false, error: 'none of those numbers exist', text };
+  const replaced = replaceBlock(text, section, kept);
+  if (!replaced.ok) return replaced;
+  return { ...replaced, removed: entries.length - kept.length };
+}
+
 // Moves the chosen backlog numbers to the bottom of the approved list, in the
 // order they were asked for, so nothing already approved is jumped.
 export function approveBacklog(text, numbers) {

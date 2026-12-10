@@ -14,6 +14,8 @@ import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
 import { describeUsage, todayUsage } from './usage.mjs';
 import { runOneOff, runShip, runStart } from './runs.mjs';
+import { gatelaneHome, listBridges } from './instances.mjs';
+import { startBridge } from './daemon.mjs';
 
 export async function summarizeTask(llm, full) {
   const text = String(full ?? '').trim();
@@ -187,6 +189,8 @@ export async function handleCommand({ text, ctx }) {
       return { reply: stopReply({ ctx }) };
     case 'logs':
       return { reply: await logsReply({ ctx, asFile: command.asFile }) };
+    case 'bridges':
+      return { reply: await bridgesReply({ ctx, command }) };
     case 'files': {
       const files = ctx.git?.changedFiles?.() ?? [];
       return { reply: files.length ? files.join('\n') : 'No changes on this branch.' };
@@ -199,7 +203,7 @@ export async function handleCommand({ text, ctx }) {
     case 'unknown':
       return { reply: `${command.hint}\n\n${HELP}` };
     default:
-      return { reply: await runOneOff({ ctx, text: command.text ?? text }) };
+      return runOneOff({ ctx, text: command.text ?? text });
   }
 }
 
@@ -235,6 +239,63 @@ async function logsReply({ ctx, asFile = false }) {
 \`\`\`
 ${tailLines(read.text, 60)}
 \`\`\``;
+}
+
+// Every bridge on this machine, and the one you name started. `MAX_BRIDGES` is how
+// many may run: the free bridge always counts as one, and a larger number is the
+// self-hosted allowance, so the owner's own machine can hold three without a seat.
+async function bridgesReply({ ctx, command }) {
+  const allowed = readWorkflowRules(ctx.values).maxBridges;
+  const read = ctx.listBridges ?? listBridges;
+  let bridges;
+  try {
+    bridges = await read({
+      dir: ctx.bridgesDir || gatelaneHome(),
+      freeEnvPath: ctx.freeEnvPath,
+    });
+  } catch (error) {
+    return { reply: `Could not list the bridges: ${error?.message ?? error}` };
+  }
+  if (!command.enable) return { reply: describeBridges(bridges, allowed) };
+
+  const number = command.enable;
+  const picked = bridges[number - 1];
+  if (!picked) return { reply: `There is no bridge ${number}.\n\n${describeBridges(bridges, allowed)}` };
+  if (picked.running) {
+    const pid = picked.pid ? ` (pid ${picked.pid})` : '';
+    return { reply: `Bridge ${number} (${picked.name}) is already running${pid}.` };
+  }
+  const start = ctx.startBridge ?? startBridge;
+  let started;
+  try {
+    started = start({ id: picked.id, envFile: picked.envPath });
+  } catch (error) {
+    started = { ok: false, error: error?.message ?? String(error) };
+  }
+  if (!started.ok) return { reply: `Could not start bridge ${number}: ${started.error}` };
+  const pid = started.pid ? ` (pid ${started.pid})` : '';
+  const back = started.persistent ? ' It starts again at login.' : ' It will not come back after a restart.';
+  return { reply: `Bridge ${number} (${picked.name}) is up${pid}.${back}` };
+}
+
+function describeBridges(bridges, allowed) {
+  const running = bridges.filter((bridge) => bridge.running).length;
+  const lines = [`${bridges.length} of ${allowed} bridges set up here; ${running} answering.`];
+  bridges.forEach((bridge, i) => {
+    const state = bridge.running ? `running${bridge.pid ? ` (pid ${bridge.pid})` : ''}` : 'not started';
+    const repo = bridge.repo ? ` · ${bridge.repo.split('/').filter(Boolean).pop()}` : '';
+    const bot = bridge.bot ? ` · bot ${bridge.bot}` : '';
+    lines.push(`${i + 1}. ${bridge.name} · ${state}${repo}${bot}`);
+  });
+  if (bridges.length < allowed) {
+    const left = allowed - bridges.length;
+    lines.push(`Room for ${left} more: run make wizard and pick "Add another bridge".`);
+  }
+  if (bridges.length > allowed) {
+    lines.push(`That is more than the ${allowed} this machine may run: raise MAX_BRIDGES or drop one.`);
+  }
+  lines.push('Reply "enable N" to start one.');
+  return lines.join('\n');
 }
 
 async function statusReply({ ctx }) {

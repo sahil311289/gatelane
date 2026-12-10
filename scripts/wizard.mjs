@@ -677,6 +677,11 @@ export async function runWizard({
     help: '1 is the safe default: two agents in one repo fight over the working tree.',
     validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 ? null : 'A whole number, 1 or more'),
   });
+  values.MAX_BRIDGES = await prompter.ask('How many bridges may this machine run', {
+    defaultValue: String(currentRules.maxBridges),
+    help: '1 is the free bridge. 3 runs three here, and the extra two need no seat: this is your own machine.',
+    validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 20 ? null : 'A whole number from 1 to 20'),
+  });
   values.AUTO_START_NEXT = String(
     await prompter.yesNo('Start the next approved task on its own when one finishes?', {
       defaultValue: currentRules.autoStartNext,
@@ -785,26 +790,34 @@ export async function addAnotherBridge({
   const free = await readEnvFile(freeEnvPath);
   const taken = new Set(paid.map((bridge) => bridge.token));
   if (free.values.TELEGRAM_BOT_TOKEN) taken.add(free.values.TELEGRAM_BOT_TOKEN);
-  const base = String(licenseUrl ?? licenseBase(configEnv)).replace(/\/$/, '');
-  if (!base) {
-    prompter.fail('A second bridge is $50 a month. The license service URL is not set, so nothing was created.');
-    return { written: false, reason: 'license-url' };
-  }
   const needed = paid.length + 1;
-  let allowance;
-  try {
-    allowance = await getAllowance(base, installId, fetchImpl);
-  } catch (error) {
-    prompter.fail(`Could not reach the license service (${error?.message || error}). Nothing was created.`);
-    return { written: false, reason: 'license-down' };
-  }
-  if (!allowance.ok) {
-    prompter.fail(allowance.error || 'The license service refused this machine. Nothing was created.');
-    return { written: false, reason: 'license-refused' };
-  }
-  if (allowance.blocked || allowance.allowedExtra < needed) {
-    const opened = await openSeatCheckout({ prompter, fetchImpl, base, installId, needed, sleep, maxPolls });
-    if (!opened) return { written: false, reason: 'unpaid' };
+  // MAX_BRIDGES is how many bridges this machine may run. Above the free one, the
+  // wizard normally asks the license service for a seat; a machine whose .env says
+  // 3 gets bridges 2 and 3 without paying, which is the owner running his own.
+  const allowed = readWorkflowRules({ MAX_BRIDGES: free.values.MAX_BRIDGES ?? configEnv.MAX_BRIDGES }).maxBridges;
+  if (needed > allowed) {
+    const base = String(licenseUrl ?? licenseBase(configEnv)).replace(/\/$/, '');
+    if (!base) {
+      prompter.fail('A second bridge is $50 a month. The license service URL is not set, so nothing was created.');
+      return { written: false, reason: 'license-url' };
+    }
+    let allowance;
+    try {
+      allowance = await getAllowance(base, installId, fetchImpl);
+    } catch (error) {
+      prompter.fail(`Could not reach the license service (${error?.message || error}). Nothing was created.`);
+      return { written: false, reason: 'license-down' };
+    }
+    if (!allowance.ok) {
+      prompter.fail(allowance.error || 'The license service refused this machine. Nothing was created.');
+      return { written: false, reason: 'license-refused' };
+    }
+    if (allowance.blocked || allowance.allowedExtra < needed) {
+      const opened = await openSeatCheckout({ prompter, fetchImpl, base, installId, needed, sleep, maxPolls });
+      if (!opened) return { written: false, reason: 'unpaid' };
+    }
+  } else {
+    prompter.info(`Bridge ${needed} of ${allowed} on this machine: no checkout needed.`);
   }
   const id = newBridgeId();
   const envPath = bridgeEnvPath(dir, id);

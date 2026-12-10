@@ -5,6 +5,7 @@ import {
   addBacklog,
   addToSection,
   approveBacklog,
+  removeFromSection,
   approvedAt,
   beginTask,
   completeApproved,
@@ -231,6 +232,18 @@ test('approving takes backlog items to the bottom of approved, in the order aske
   assert.match(after.blocks.approved.entries[0].text, /First/, 'already approved work is not jumped');
   assert.equal(after.blocks.backlog.entries.length, 0, 'the moved items leave the backlog');
   assert.ok(result.text.includes('### Backlog\n\n###') || result.text.includes('### Backlog\n'), 'the heading stays');
+});
+
+test('clearing a section drops every item, and a number drops only that one', () => {
+  const cleared = removeFromSection(QUEUE, 'backlog');
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.removed, 2);
+  assert.equal(readQueue(cleared.text).blocks.backlog.entries.length, 0);
+  assert.equal(readQueue(cleared.text).blocks.approved.entries.length, 2);
+  const one = removeFromSection(QUEUE, 'approved', [2]);
+  assert.equal(one.removed, 1);
+  assert.match(readQueue(one.text).blocks.approved.entries[0].text, /First/);
+  assert.equal(removeFromSection(QUEUE, 'backlog', [9]).ok, false);
 });
 
 test('approving numbers that do not exist changes nothing', () => {

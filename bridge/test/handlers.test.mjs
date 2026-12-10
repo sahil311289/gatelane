@@ -52,7 +52,11 @@ async function harness({ values = {}, state = {}, llm, git, runCline, runGate, r
     runGate: runGate ?? (async () => ({ ok: true, output: 'ok' })),
     readRules: readRules ?? (async () => 'never commit to main'),
   };
-  const say = async (text) => (await handleCommand({ text, ctx })).reply;
+  const say = async (text) => {
+    const result = await handleCommand({ text, ctx });
+    const more = typeof result?.follow === 'function' ? await result.follow() : '';
+    return [result?.reply, more].filter(Boolean).join('\n\n');
+  };
   const queueText = async () => readFile(join(dir, 'QUEUE.md'), 'utf8');
   return { dir, ctx, say, queueText };
 }
@@ -317,14 +321,20 @@ test('a question runs the agent without the task rulebook or the gate', async ()
   assert.match(reply, /approved 2 · in progress 0 · done 0 · backlog 2/);
 });
 
-test('a request to change code runs the agent', async () => {
-  let chatCalls = 0;
+test('the model talks without a keyword and starts work only when it says so', async () => {
   let agentRuns = 0;
-  const { say } = await harness({
+  const { say, queueText } = await harness({
     llm: {
-      async chat() {
-        chatCalls += 1;
-        return { ok: true, text: 'should not be used', model: 'test' };
+      async chat({ messages }) {
+        const said = messages.at(-1).content.split('The user says:').pop();
+        if (/Work on 2/.test(said)) {
+          return {
+            ok: true,
+            text: '{"reply":"Starting the login task. The export stays approved behind it.","actions":[{"op":"start","number":2}]}',
+            model: 'test',
+          };
+        }
+        return { ok: true, text: '{"reply":"The login task is still waiting. Nothing else is running.","actions":[]}', model: 'test' };
       },
     },
     runCline: async () => {
@@ -332,8 +342,62 @@ test('a request to change code runs the agent', async () => {
       return { ok: true, exitCode: 0, output: 'fixed the login', timedOut: false };
     },
   });
+  const talk = await say('what about the login');
+  assert.match(talk, /still waiting/);
+  assert.equal(agentRuns, 0);
+  const started = await say('Work on 2');
+  assert.match(started, /Starting the login task/);
+  assert.match(started, /Finished/);
+  assert.equal(agentRuns, 1);
+  const after = readQueue(await queueText());
+  assert.match(after.blocks.inProgress.entries[0].text, /Fix login/);
+});
+
+test('clearing the backlog is a queue edit and does not start the coding agent', async () => {
+  let agentRuns = 0;
+  const { say, queueText } = await harness({
+    llm: {
+      async chat() {
+        return {
+          ok: true,
+          text: '{"reply":"Removing both backlog items.","actions":[{"op":"clear","section":"backlog"},{"op":"code","task":"edit the queue file"}]}',
+          model: 'test',
+        };
+      },
+    },
+    runCline: async () => {
+      agentRuns += 1;
+      return { ok: true, exitCode: 0, output: 'should not run', timedOut: false };
+    },
+  });
+  const reply = await say('Remove all items from backlog.');
+  assert.match(reply, /Removing both backlog items/);
+  assert.match(reply, /Cleared backlog/);
+  assert.equal(agentRuns, 0);
+  assert.equal(readQueue(await queueText()).blocks.backlog.entries.length, 0);
+  assert.equal(readQueue(await queueText()).blocks.approved.entries.length, 2);
+});
+
+test('a code action still runs the agent, and a plain answer does not', async () => {
+  let agentRuns = 0;
+  const { say } = await harness({
+    llm: {
+      async chat({ messages }) {
+        const said = messages.at(-1).content.split('The user says:').pop();
+        if (/fix the login/.test(said)) {
+          return { ok: true, text: '{"reply":"I will change the login form.","actions":[{"op":"code","task":"fix the login form"}]}', model: 'test' };
+        }
+        return { ok: true, text: 'The queue is unchanged.', model: 'test' };
+      },
+    },
+    runCline: async () => {
+      agentRuns += 1;
+      return { ok: true, exitCode: 0, output: 'fixed the login', timedOut: false };
+    },
+  });
+  assert.match(await say('how is it going'), /queue is unchanged/);
+  assert.equal(agentRuns, 0);
   assert.match(await say('fix the login form'), /fixed the login/);
-  assert.equal(chatCalls, 0);
   assert.equal(agentRuns, 1);
 });
 

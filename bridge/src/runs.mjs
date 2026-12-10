@@ -15,7 +15,7 @@ import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
 import { applyOrder, readOrder } from './order.mjs';
-import { approvedAt, beginTask, finishTask, nextApproved, queueCounts, queueSnapshot, readQueue, taskParts } from './queue.mjs';
+import { addToSection, approveBacklog, approvedAt, beginTask, completeApproved, finishTask, nextApproved, queueCounts, queueSnapshot, readQueue, removeFromSection, taskParts } from './queue.mjs';
 import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { readQueueFile, writeQueueFile } from './handlers.mjs';
@@ -304,6 +304,181 @@ async function queueSummary(ctx) {
   return `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`;
 }
 
+const TALK_SYSTEM = [
+  'You are Gatelane, in a Telegram conversation. You decide whether the user is talking or asking for work.',
+  'Reply with one JSON object and nothing else: {"reply":"plain text for the phone","actions":[]}.',
+  'The reply is the conversation. Name the task they mean, what is in progress, what is waiting, and what is related or piling up, when that bears on what they said.',
+  'actions is empty when a reply is enough. Otherwise each action is one of:',
+  '{"op":"start","number":3} or {"op":"start","number":"next"} runs that approved task.',
+  '{"op":"done","numbers":[1]} marks those approved numbers done.',
+  '{"op":"approve","numbers":[1]} moves those backlog numbers to the bottom of approved.',
+  '{"op":"add","section":"approved"|"backlog"|"inProgress"|"done","tasks":["one task"]} adds at the bottom of that section.',
+  '{"op":"clear","section":"backlog"} removes every item in that section. {"op":"remove","section":"backlog","numbers":[1,2]} removes those numbers.',
+  '{"op":"code","task":"what to change or look up"} when they want rules, code, a commit, or something looked up. Never use code to edit the queue.',
+  'Do not claim an action already happened. The bridge does it after your reply.',
+].join(' ');
+
+const SECTION_ALIASES = new Map([
+  ['approved', 'approved'],
+  ['approve', 'approved'],
+  ['backlog', 'backlog'],
+  ['in progress', 'inProgress'],
+  ['inprogress', 'inProgress'],
+  ['done', 'done'],
+  ['complete', 'done'],
+  ['completed', 'done'],
+]);
+
+const SECTION_LABEL = {
+  approved: 'approved',
+  backlog: 'backlog',
+  inProgress: 'in progress',
+  done: 'done',
+};
+
+export function parseDecision(text) {
+  const original = String(text ?? '').trim();
+  const raw = original.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start === -1 || end <= start) return { reply: original, actions: [] };
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { reply: original, actions: [] };
+    const reply = String(parsed.reply ?? '').trim();
+    const actions = Array.isArray(parsed.actions) ? parsed.actions.slice(0, 8) : [];
+    return { reply: reply || original, actions };
+  } catch {
+    return { reply: original, actions: [] };
+  }
+}
+
+function sectionOf(value) {
+  return SECTION_ALIASES.get(String(value ?? '').toLowerCase().replace(/[_-]+/g, ' ').trim()) || '';
+}
+
+function numbersOf(action) {
+  const raw = action?.numbers ?? action?.number ?? [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return [...new Set(list.map((item) => Number(item)).filter((item) => Number.isInteger(item) && item > 0))];
+}
+
+function tasksOf(action) {
+  const raw = action?.tasks ?? action?.task ?? [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list.map((item) => String(item ?? '').trim()).filter(Boolean);
+}
+
+function startTarget(action) {
+  const raw = String(action?.number ?? action?.target ?? 'next').trim().toLowerCase();
+  if (!raw || raw === 'next' || raw === 'it') return 'next';
+  const number = Number(raw.replace(/^#/, ''));
+  return Number.isInteger(number) && number > 0 ? number : 'next';
+}
+
+async function applyImmediate(ctx, actions) {
+  const notes = [];
+  const immediate = (actions ?? []).filter((action) => ['add', 'done', 'complete', 'approve', 'clear', 'remove'].includes(String(action?.op ?? '').toLowerCase()));
+  if (!immediate.length) return { notes, changed: false };
+  if (String(ctx.values?.TASK_SOURCE || 'file').trim().toLowerCase() !== 'file') {
+    return { notes: ['The queue lives in the tracker, so this chat did not edit it.'], changed: false };
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return { notes: [queue.error], changed: false };
+  let text = queue.text;
+  const stamp = stampOf(new Date());
+  for (const action of immediate) {
+    const op = String(action.op).toLowerCase();
+    if (op === 'add') {
+      const section = sectionOf(action.section);
+      const tasks = tasksOf(action);
+      if (!section) {
+        notes.push('Skipped an add with no section.');
+        continue;
+      }
+      const added = addToSection(text, section, tasks);
+      if (!added.ok) {
+        notes.push(added.error);
+        continue;
+      }
+      text = added.text;
+      notes.push(`Added ${tasks.length} to the bottom of ${SECTION_LABEL[section]}.`);
+    } else if (op === 'done' || op === 'complete') {
+      for (const number of numbersOf(action).sort((a, b) => b - a)) {
+        const marked = completeApproved(text, number, `Done ${stamp}: marked done from chat.`);
+        if (!marked.ok) {
+          notes.push(marked.error);
+          continue;
+        }
+        text = marked.text;
+        notes.push(`Marked approved task ${number} done.`);
+      }
+    } else if (op === 'approve') {
+      const numbers = numbersOf(action);
+      const moved = approveBacklog(text, numbers);
+      if (!moved.ok) {
+        notes.push(moved.error);
+        continue;
+      }
+      text = moved.text;
+      notes.push(`Approved backlog ${numbers.join(', ')} onto the bottom of approved.`);
+    } else if (op === 'clear' || op === 'remove') {
+      const section = sectionOf(action.section);
+      if (!section) {
+        notes.push('Skipped a removal with no section.');
+        continue;
+      }
+      const numbers = op === 'clear' ? [] : numbersOf(action);
+      const removed = removeFromSection(text, section, numbers);
+      if (!removed.ok) {
+        notes.push(removed.error);
+        continue;
+      }
+      text = removed.text;
+      notes.push(numbers.length
+        ? `Removed ${removed.removed} from ${SECTION_LABEL[section]}.`
+        : `Cleared ${SECTION_LABEL[section]}.`);
+    }
+  }
+  if (text === queue.text) return { notes, changed: false };
+  const saved = await writeQueueFile(ctx.values, text, { commitMessage: 'queue: chat' });
+  const pushed = queueNote(saved.published);
+  if (pushed) notes.push(pushed.trim());
+  return { notes, changed: true };
+}
+
+async function askTalk({ ctx, text, picture, prior }) {
+  const history = (prior ?? [])
+    .slice(-4)
+    .map((turn) => `${turn?.role === 'assistant' ? 'You' : 'User'}: ${String(turn?.text ?? '').trim().slice(0, 600)}`)
+    .filter((line) => line.length > 4)
+    .join('\n');
+  const running = ctx.state?.running ? `Running now: ${ctx.state.running}` : 'Nothing is running.';
+  const content = [
+    `Queue file: ${ctx.values.QUEUE_FILE || 'README.md'}`,
+    running,
+    `Queue right now:\n${picture}`,
+    history ? `Recent conversation:\n${history}` : '',
+    `The user says: ${text}`,
+  ].filter(Boolean).join('\n\n');
+  try {
+    const answer = await ctx.llm.chat({
+      maxTokens: 500,
+      temperature: 0.2,
+      timeoutMs: 20_000,
+      messages: [
+        { role: 'system', content: TALK_SYSTEM },
+        { role: 'user', content },
+      ],
+    });
+    const said = answer?.ok ? String(answer.text ?? '').trim() : '';
+    if (!said) return { ok: false, error: answer?.error || 'empty reply' };
+    return { ok: true, text: said };
+  } catch (error) {
+    return { ok: false, error: error?.message || 'the model call failed' };
+  }
+}
+
 function rememberChat(state, role, text) {
   const said = String(text ?? '').trim();
   if (!state || !said) return;
@@ -319,13 +494,11 @@ async function queuePicture(ctx) {
   return queueSnapshot(queue.text, { cap });
 }
 
-export async function runOneOff({ ctx, text }) {
+async function runAgentChat({ ctx, text, picture, prior }) {
   if (ctx.state?.agentBusy) return BUSY;
   if (ctx.state) ctx.state.agentBusy = true;
   try {
     const { values } = ctx;
-    const picture = await queuePicture(ctx);
-    const prior = Array.isArray(ctx.state?.chat) ? ctx.state.chat.slice(-6) : [];
     const minutes = chatTimeoutMinutes(values);
     const prompt = buildPrompt({
       mode: 'chat',
@@ -345,18 +518,63 @@ export async function runOneOff({ ctx, text }) {
       },
     });
     const speech = agentSpeech(run.output);
-    const body = speech || (run.ok
+    return speech || (run.ok
       ? 'The model finished without a reply of its own.'
       : `Stopped before answering (${run.error || 'no exit code'}).`);
-    rememberChat(ctx.state, 'user', text);
-    rememberChat(ctx.state, 'assistant', speech || body);
-    return `${body}\n\n${picture}`;
   } finally {
     if (ctx.state) {
       ctx.state.agentBusy = false;
       ctx.state.childKill = null;
     }
   }
+}
+
+// A sentence is a conversation. The model answers from the queue and, when the
+// message is work, names the action. The bridge performs it. Repo work still
+// goes to the coding agent, after the reply, and only because the model asked.
+export async function runOneOff({ ctx, text }) {
+  const picture = await queuePicture(ctx);
+  const prior = Array.isArray(ctx.state?.chat) ? ctx.state.chat.slice(-6) : [];
+  if (!ctx.llm?.chat) {
+    if (ctx.state?.agentBusy) return { reply: BUSY };
+    return {
+      reply: '',
+      follow: async () => {
+        const body = await runAgentChat({ ctx, text, picture, prior });
+        rememberChat(ctx.state, 'user', text);
+        rememberChat(ctx.state, 'assistant', body);
+        return `${body}\n\n${picture}`;
+      },
+    };
+  }
+  const asked = await askTalk({ ctx, text, picture, prior });
+  if (!asked.ok) {
+    if (ctx.state?.agentBusy) return { reply: `The model did not answer (${asked.error}). ${BUSY}` };
+    return {
+      reply: `The model did not answer (${asked.error}). The coding agent will take it.`,
+      follow: () => runAgentChat({ ctx, text, picture, prior }),
+    };
+  }
+  const decision = parseDecision(asked.text);
+  const applied = await applyImmediate(ctx, decision.actions);
+  const fresh = applied.changed ? await queuePicture(ctx) : picture;
+  const notes = [...applied.notes];
+  let follow = null;
+  const start = (decision.actions ?? []).find((action) => String(action?.op ?? '').toLowerCase() === 'start');
+  const code = (decision.actions ?? []).find((action) => String(action?.op ?? '').toLowerCase() === 'code');
+  const queueEdit = (decision.actions ?? []).some((action) => ['add', 'done', 'complete', 'approve', 'clear', 'remove'].includes(String(action?.op ?? '').toLowerCase()));
+  if (start) {
+    if (ctx.state?.agentBusy) notes.push(BUSY);
+    else follow = () => runStart({ ctx, target: startTarget(start) });
+  } else if (code && !queueEdit) {
+    const task = String(code.task ?? code.text ?? text).trim() || text;
+    if (ctx.state?.agentBusy) notes.push(BUSY);
+    else follow = () => runAgentChat({ ctx, text: task, picture: fresh, prior });
+  }
+  const said = [decision.reply, ...notes].filter(Boolean).join('\n');
+  rememberChat(ctx.state, 'user', text);
+  rememberChat(ctx.state, 'assistant', said);
+  return { reply: [said, fresh].filter(Boolean).join('\n\n'), follow };
 }
 
 export async function runShip({ ctx }) {

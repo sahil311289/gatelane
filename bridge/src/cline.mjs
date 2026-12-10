@@ -156,7 +156,13 @@ export function runCline({
         exitCode: code,
         signal,
         timedOut,
-        error: timedOut ? `stopped after ${Math.round(timeoutMs / 60000)} min` : code === 0 ? '' : `cline exited ${code}`,
+        error: timedOut
+          ? `stopped after ${Math.round(timeoutMs / 60000)} min`
+          : code === 0
+            ? ''
+            : signal
+              ? `the agent was stopped (${signal})`
+              : `cline exited ${code ?? 'without a code'}`,
       });
     });
   });

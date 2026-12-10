@@ -42,7 +42,7 @@ re-orders approved on purpose.
 
 | You say | What happens |
 |---|---|
-| `start next` / `start 2` / `work on 3` | the head (or that number) of the approved list is branched, run, gated, committed |
+| `start next` / `start 2` | the head (or that number) of the approved list is branched, run, gated, committed |
 | `approve 1,4` | backlog items 1 and 4 move to the bottom of approved, in that order |
 | `done 1` | approved item 1 moves to Done without a run; `mark 1 as done` says the same |
 | `add <text>` | appends to the bottom of the named section, so a new task never jumps one already there. `add to approved`, `add to in progress`, and `add to done` name the section. A numbered list adds each item |
@@ -54,7 +54,7 @@ re-orders approved on purpose.
 | `sort now` | re-sort the approved list today |
 | `stop` | kill the running agent |
 | `files`, `diff` | what changed on the branch |
-| anything else | the agent does it: rules, code, the queue, a commit when you ask, or a lookup. It does not run the test suite unless you ask |
+| anything else | a conversation. The model decides whether to talk, start a task, or change the repo |
 
 ## Pull requests, when you have a team
 
@@ -88,16 +88,16 @@ it, each task gets its own branch and the bridge runs them in parallel, telling 
 
 ## Talking to it
 
-Any message that is not a command goes to the agent. It gets the queue and the
-last few turns, and it can change rules, code, and the queue, commit when you
-ask, and look things up online. A new task goes at the bottom of its section.
-The prompt does not tell it to run the test suite; a question or a queue edit
-is not a build. `CHAT_TIMEOUT_MINUTES` (default 10) caps that run, and is never
-longer than `TASK_TIMEOUT_MINUTES`.
+A sentence goes to the model with the queue and the last few turns. The model
+answers in the chat and decides whether the message is talk or work. It can
+start an approved task, mark one done, add one, or hand a code change, a
+commit, or a lookup to the coding agent. Nothing in that path waits for a
+keyword. A new task goes at the bottom of its section. The coding agent is not
+told to run the test suite unless the request asks for tests.
 
-`start` and `rework` are the other path: a branch, the task rulebook, and the
-gate. A second message while one agent is running does not start another one.
-Say `stop` to end the one that is running.
+`start` and `rework` still run a task directly, with a branch and the gate.
+A second piece of work does not start while one agent is running. Say `stop`
+to end it. The conversation itself still answers.
 
 ## When work starts
 

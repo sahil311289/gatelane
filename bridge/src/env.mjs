@@ -3,6 +3,7 @@
 
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { maxBridges } from './rules.mjs';
 
 export const ENV_KEYS = [
   'TELEGRAM_BOT_TOKEN',
@@ -30,6 +31,7 @@ export const ENV_KEYS = [
   'CHAT_TIMEOUT_MINUTES',
   'SORT_TIME',
   'MAX_CONCURRENT_TASKS',
+  'MAX_BRIDGES',
   'AUTO_START_NEXT',
   'AUTO_UPDATE_MINUTES',
   'AUTO_SHIP',
@@ -188,6 +190,7 @@ export function envSummary(values) {
     ['Sort', 'when you send sort now'],
     ['Tasks from', values.TASK_SOURCE || 'file'],
     ['Tasks at a time', values.MAX_CONCURRENT_TASKS || '1'],
+    ['Bridges here', `${maxBridges(values)} on this machine`],
     ['Auto updates', 'off'],
     ['Merging', values.PR_MODE === 'true' ? 'pull request' : 'local merge'],
     ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
