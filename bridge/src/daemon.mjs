@@ -1,5 +1,6 @@
 // Starts the bridge as a user service so a reboot brings it back, and so a crash
-// starts it again. The process itself retries Telegram when the network drops.
+// starts it again. The process itself retries Telegram and the Cline hub when
+// either drops.
 // Logs and the pid live under logs/, which is already gitignored.
 
 import { spawn, spawnSync } from 'node:child_process';

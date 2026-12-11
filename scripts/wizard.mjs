@@ -973,8 +973,8 @@ async function main() {
       );
       prompter.info(
         started.persistent
-          ? 'It starts again at login, and reconnects if the network drops.'
-          : `It reconnects if the network drops. It will not come back after a restart${started.warning ? `: ${started.warning}` : '.'}`,
+          ? 'It starts again at login, and reconnects if the network, hub, or session drops.'
+          : `It reconnects if the network, hub, or session drops. It will not come back after a restart${started.warning ? `: ${started.warning}` : '.'}`,
       );
       prompter.info(`Log: ${started.logPath}`);
       prompter.info(`Stop it with: ${started.stop}`);

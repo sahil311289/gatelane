@@ -178,7 +178,8 @@ value, risk and what blocks what, rewrites the list and stamps
 `<!-- gatelane:sorted ... -->` into the queue. A model answer that is partial or
 nonsense can only re-order: nothing is ever dropped. The bridge does not wake up
 to sort, or to start a task, on its own. On a restart it asks the model to look
-at the current unfinished task and resume it.
+at the current unfinished task and resume it. A dropped chat, session, or hub
+reconnects on its own.
 
 ## Integrations: Jira, GitHub, or the file
 
@@ -266,7 +267,7 @@ runs the gate, commits, pushes, ships, merges, and checks the queue says Done.
 
 ## Run it forever
 
-Saying yes at the end of `make wizard` installs the bridge as a user service. On macOS that is a LaunchAgent, so a reboot starts it again at login. A crash comes back. A clean exit stays down, including when a cancelled seat stops the bridge.
+Saying yes at the end of `make wizard` installs the bridge as a user service. On macOS that is a LaunchAgent, so a reboot starts it again at login. A crash comes back. A dropped chat, hub socket, or Cline session reconnects on its own, and an unfinished task is handed back to the model. A clean exit stays down, including when a cancelled seat stops the bridge.
 
 ```sh
 # which bridges are loaded, and which have a pid

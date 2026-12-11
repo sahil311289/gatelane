@@ -170,6 +170,11 @@ test('a dropped network is retried until Telegram answers again', async () => {
     source: null,
     log: (line) => logs.push(line),
   });
+  let hubClosed = false;
+  bridge.ctx.hubClient = {
+    isOpen: () => false,
+    close() { hubClosed = true; },
+  };
   await bridge.run({
     sleep: async (ms) => {
       waits.push(ms);
@@ -178,6 +183,9 @@ test('a dropped network is retried until Telegram answers again', async () => {
   });
   assert.deepEqual(waits, [1000, 2000]);
   assert.ok(logs.some((line) => /telegram reconnected/.test(line)));
+  assert.ok(logs.some((line) => /hub socket was dead/.test(line)));
+  assert.equal(bridge.ctx.hubClient, null);
+  assert.equal(hubClosed, true);
 });
 
 test('a shutdown tells the chat and clears the running marker', async () => {

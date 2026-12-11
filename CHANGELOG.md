@@ -11,6 +11,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- A dropped Telegram poll, Cline hub socket, or closed session reconnects on its own. The same message is carried out after the reconnect, including after sleep or a laptop restart. A hub that stays down still falls back to the CLI.
+- A closed Cline session is replaced. The next message opens a new session and is carried out, including when the queue calls that work finished or out of scope.
 - A task commit leaves `.gatelane` out, so shipping can check out the base branch after the bridge rewrites its state.
 - A sentence is not a queue command. `add`, `add to approved`, and `add to the top of approved` go to the model as typed. The model is told to do exactly that, and the session can see the queue file. The one-word menu commands stay: `start`, `approve 1,4`, `done 1`, `ship`, `status`, and the rest.
 - `bridges` and `enable N` answer with the bridge list and the pid again. The reply was wrapped twice, so the chat showed `[object Object]` and a bridge could not be started from the chat at all.

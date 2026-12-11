@@ -92,9 +92,13 @@ it, each task gets its own branch and the bridge runs them in parallel, telling 
 
 A sentence goes to that bot's Cline session, in act mode. This is the same for
 every bridge. The next sentence in the same chat continues it. Each bot keeps
-its own session. Every bot is told to do exactly what you wrote, including a
-change to that bot's queue file. A message that arrives while it is working
-is steered into that same turn, and the reply is edited in place as it grows.
+its own session. When that session has ended, the next message opens a new one
+and that message is the task. If the hub socket or the chat poll drops, the
+bridge reconnects and carries the same message out. The queue lists other work;
+it does not replace what was just written. Every bot is told to do exactly what
+you wrote, including a change to that bot's queue file, and to run the commands
+that produce it. A message that arrives while it is working is steered into that
+same turn, and the reply is edited in place as it grows.
 
 `start` and `rework` still run a task directly, with a branch and the gate.
 Say `stop` to end the run. `approve` and `done` still move items by number.
@@ -108,7 +112,8 @@ Telegram. It does not check in on a timer to start the next task.
 A restart is the exception. If a task is in progress, or a turn was still
 running when the process stopped, the bridge asks the model to look at that
 work and resume it. The reply comes back in the chat. A task that is already
-finished and only waiting on you stays waiting.
+finished and only waiting on you stays waiting. Sleep, a dropped hub, or a
+laptop restart uses the same path: reconnect, then continue.
 
 The agent estimates the picked task before editing. A task that fits in the run
 is done whole. A task that does not is split into chunks named A., B., C. in

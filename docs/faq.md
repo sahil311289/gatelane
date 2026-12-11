@@ -21,8 +21,9 @@ the queue file then becomes optional.
 **What happens if I stop the process mid-task?**
 The task stays In Progress and the branch keeps whatever was written. When the
 bridge comes back it asks the model to look at that unfinished task and resume
-it. `rework` still runs it again with a note, and `ship it` still merges a
-finished branch.
+it. Sleep, a dropped Telegram poll, a dropped Cline hub, or a laptop restart
+does the same: reconnect, then continue. `rework` still runs it again with a
+note, and `ship it` still merges a finished branch.
 
 **Two tasks at once?**
 `MAX_CONCURRENT_TASKS=2` and they run in parallel on their own branches, telling you

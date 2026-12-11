@@ -62,7 +62,7 @@ the gate, the commit and the merge.
 
 ## 4. Keep it running
 
-Saying yes at the end of `make wizard` installs the bridge as a user service and returns the shell. It starts again at login, and if the network drops it waits and reconnects on its own. `make dev` stays in the foreground, which is useful the first day. The service files are in `docs/ops.md`. Restarting is always safe.
+Saying yes at the end of `make wizard` installs the bridge as a user service and returns the shell. It starts again at login. A dropped network, hub, or session waits and reconnects on its own. `make dev` stays in the foreground, which is useful the first day. The service files are in `docs/ops.md`. Restarting is always safe.
 
 ## 5. Rather not run it yourself
 

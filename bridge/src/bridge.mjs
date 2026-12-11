@@ -15,7 +15,7 @@ import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
-import { resumePrompt, runGateCommand, runOneOff, unfinishedOnRestart } from './runs.mjs';
+import { dropStaleHub, resumePrompt, runGateCommand, runOneOff, unfinishedOnRestart } from './runs.mjs';
 import { createSource } from './sources/index.mjs';
 import { createTelegram, readMessage } from './telegram.mjs';
 import { BOT_COMMANDS, parseCommand } from './commands.mjs';
@@ -201,6 +201,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
             log('telegram reconnected');
             failures = 0;
             await this.publishCommands();
+            if (dropStaleHub(ctx)) log('hub socket was dead; it will reconnect on the next turn');
           }
         } catch (error) {
           failures += 1;

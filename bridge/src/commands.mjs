@@ -210,4 +210,5 @@ export const HELP = [
   'Anything else goes to the model as you typed it. The model does exactly that.',
   'A message while it works steers that same session.',
   'A restart looks at the unfinished task and the model resumes it.',
+  'A dropped chat, session, or hub reconnects on its own.',
 ].join('\n');

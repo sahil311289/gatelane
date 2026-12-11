@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, runCline } from './cline.mjs';
-import { actSessionConfig, connectHub, readHubLock, runHubTurn } from './hubchat.mjs';
+import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, readHubLock, runHubTurn } from './hubchat.mjs';
 import { evidenceDirFor, postEvidence } from './evidence.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
@@ -477,7 +477,11 @@ function liveReply(telegram) {
 export function chatInstruction(values = {}) {
   const repos = workRepos(values);
   const queue = queuePaths(values).file;
-  const parts = [CODE_RULE];
+  const parts = [
+    CODE_RULE,
+    'Their latest message is the task. Carry it out, including running the commands that produce the result they asked for.',
+    'The queue lists other work. It does not replace, postpone, or narrow what they just asked. If they ask for something the queue calls finished or out of scope, do that thing anyway.',
+  ];
   if (repos.length) parts.push(`The code is in ${repos.join(', ')}.`);
   if (queue) parts.push(`The queue file is ${queue}.`);
   return parts.join(' ');
@@ -507,11 +511,57 @@ async function runCliChat(ctx, text) {
     : `Stopped before answering (${run.error || 'no exit code'}).`;
 }
 
+function sleepOf(ctx) {
+  return ctx.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+}
+
+function sameLock(left, right) {
+  return Boolean(left && right && left.url === right.url && left.authToken === right.authToken);
+}
+
+function hubIsOpen(client) {
+  if (!client) return false;
+  if (typeof client.isOpen !== 'function') return true;
+  return client.isOpen();
+}
+
+function dropHubClient(ctx) {
+  const client = ctx.hubClient;
+  ctx.hubClient = null;
+  ctx.hubLock = null;
+  try {
+    client?.close?.();
+  } catch {
+    // already gone
+  }
+}
+
+// A live socket is kept. A closed one is dropped so the next turn opens a new
+// connection, including after sleep or a Cline hub restart.
+export function dropStaleHub(ctx) {
+  if (!ctx?.hubClient) return false;
+  if (typeof ctx.hubClient.isOpen === 'function' && !ctx.hubClient.isOpen()) {
+    dropHubClient(ctx);
+    return true;
+  }
+  return false;
+}
+
+function hubWaitAttempts(ctx) {
+  if (Number.isInteger(ctx.hubWaitAttempts) && ctx.hubWaitAttempts > 0) return ctx.hubWaitAttempts;
+  if (ctx.sawHubLock || ctx.state?.active) return 8;
+  return 3;
+}
+
 async function ensureHub(ctx) {
-  if (ctx.hubClient) return ctx.hubClient;
   const lock = await (ctx.readHubLock ?? readHubLock)();
   if (!lock) return null;
+  ctx.sawHubLock = true;
   const cwd = sessionCwd(ctx.values);
+  if (ctx.hubClient && hubIsOpen(ctx.hubClient) && sameLock(ctx.hubLock, lock)) {
+    return ctx.hubClient;
+  }
+  dropHubClient(ctx);
   const client = await (ctx.connectHub ?? connectHub)({
     ...lock,
     WebSocket: ctx.WebSocket,
@@ -519,11 +569,51 @@ async function ensureHub(ctx) {
     workspaceRoot: cwd,
   });
   ctx.hubClient = client;
+  ctx.hubLock = lock;
   return client;
+}
+
+async function ensureHubReady(ctx) {
+  const sleep = sleepOf(ctx);
+  const attempts = hubWaitAttempts(ctx);
+  for (let i = 0; i < attempts; i++) {
+    if (ctx.state?.hubCancel || ctx.state?.stopping) return null;
+    try {
+      const client = await ensureHub(ctx);
+      if (client) return client;
+    } catch (error) {
+      dropHubClient(ctx);
+      ctx.log?.(`hub connect failed: ${error?.message ?? error}`);
+      if (!hubDropped(error) && i === attempts - 1) throw error;
+    }
+    if (i === attempts - 1) return null;
+    const wait = hubRetryDelayMs(i + 1);
+    ctx.log?.(`hub not ready; retrying in ${Math.round(wait / 1000)}s`);
+    await sleep(wait);
+  }
+  return null;
 }
 
 function sessionIdFrom(reply) {
   return String(reply?.payload?.session?.sessionId ?? reply?.payload?.sessionId ?? '').trim();
+}
+
+const DEAD_SESSION = new Set(['failed', 'ended', 'closed', 'stopped', 'cancelled', 'canceled']);
+
+// A lookup can still return a session the hub will not accept a message for.
+// That is a closed session: the next message opens a new one.
+function liveSessionId(reply) {
+  const id = sessionIdFrom(reply);
+  if (!id) return '';
+  const record = reply?.payload?.session ?? reply?.payload ?? {};
+  const status = String(record?.status ?? '').trim().toLowerCase();
+  if (DEAD_SESSION.has(status)) return '';
+  if (record?.ended_at || record?.endedAt) return '';
+  return id;
+}
+
+function sessionMissing(error) {
+  return /session not found/i.test(String(error?.message ?? error ?? ''));
 }
 
 function chatKey(ctx) {
@@ -535,56 +625,147 @@ function chatSessions(state) {
   return state.sessions;
 }
 
-async function ensureSession(ctx, client) {
+function rememberSession(ctx, sessionId) {
+  const key = chatKey(ctx);
+  const sessions = ctx.state ? chatSessions(ctx.state) : {};
+  sessions[key] = sessionId;
+  if (ctx.state) {
+    ctx.state.clineSessionId = sessionId;
+    ctx.state.activeChatId = key;
+  }
+  if (ctx.values) {
+    saveState(ctx.values, { ...stateSnapshot(ctx.state), sessions }).catch(() => {});
+  }
+  return sessionId;
+}
+
+async function openSession(ctx, client) {
   const { values } = ctx;
   const cwd = sessionCwd(values);
+  const created = await client.command('session.create', actSessionConfig({
+    cwd,
+    workspaceRoot: cwd,
+    provider: values.CLINE_PROVIDER || 'openrouter',
+    model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
+    apiKey: values.OPENROUTER_API_KEY || '',
+    systemPrompt: chatInstruction(values),
+  }));
+  const sessionId = sessionIdFrom(created);
+  if (!sessionId) throw new Error('hub session create returned no session id');
+  return rememberSession(ctx, sessionId);
+}
+
+async function ensureSession(ctx, client) {
   const key = chatKey(ctx);
   const sessions = ctx.state ? chatSessions(ctx.state) : {};
   let sessionId = String(sessions[key] ?? '').trim();
   if (sessionId) {
-    const existing = await client.command('session.get', undefined, sessionId).catch(() => null);
-    if (!sessionIdFrom(existing)) sessionId = '';
-  }
-  if (!sessionId) {
-    const created = await client.command('session.create', actSessionConfig({
-      cwd,
-      workspaceRoot: cwd,
-      provider: values.CLINE_PROVIDER || 'openrouter',
-      model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
-      apiKey: values.OPENROUTER_API_KEY || '',
-      systemPrompt: chatInstruction(values),
-    }));
-    sessionId = sessionIdFrom(created);
-    if (!sessionId) throw new Error('hub session create returned no session id');
-    sessions[key] = sessionId;
-    if (ctx.values) {
-      saveState(ctx.values, { ...stateSnapshot(ctx.state), sessions }).catch(() => {});
+    let existing = null;
+    try {
+      existing = await client.command('session.get', undefined, sessionId);
+    } catch (error) {
+      if (hubDropped(error)) throw error;
+      existing = null;
+    }
+    const live = liveSessionId(existing);
+    if (!live) {
+      delete sessions[key];
+      sessionId = '';
+    } else {
+      sessionId = live;
     }
   }
-  if (ctx.state) {
+  if (!sessionId) sessionId = await openSession(ctx, client);
+  else if (ctx.state) {
     ctx.state.clineSessionId = sessionId;
     ctx.state.activeChatId = key;
   }
   return sessionId;
 }
 
-async function runHubChat(ctx, text, live) {
-  const client = await ensureHub(ctx);
-  if (!client) return null;
-  const sessionId = await ensureSession(ctx, client);
+async function speakOnSession(ctx, client, sessionId, text, live, delivery) {
+  const previous = ctx.state?.childKill;
   if (ctx.state) {
     ctx.state.childKill = () => {
+      ctx.state.hubCancel = true;
+      try {
+        previous?.();
+      } catch {
+        // the previous killer is gone
+      }
       client.command('run.abort', { sessionId }, sessionId, { timeoutMs: 5_000 }).catch(() => {});
     };
   }
-  const speech = await runHubTurn({
+  return runHubTurn({
     client,
     sessionId,
     prompt: text,
+    delivery,
     onText: (delta) => live.push(delta),
     onTool: (name) => live.tool(name),
   });
-  return speech;
+}
+
+export function continueAfterDrop(text) {
+  return `The previous session dropped. Continue this work from the repository as it is now.\n\n${text}`;
+}
+
+export function steerAfterDrop(text) {
+  const said = String(text ?? '').trim();
+  const lead = 'The connection dropped. Continue the current work and finish.';
+  return said ? `${lead}\n\n${said}` : lead;
+}
+
+async function runHubChat(ctx, text, live) {
+  const sleep = sleepOf(ctx);
+  const budget = Number.isFinite(Number(ctx.hubRetryBudgetMs)) ? Number(ctx.hubRetryBudgetMs) : 10 * 60 * 1000;
+  const started = Date.now();
+  let hubFailures = 0;
+  let replacedSession = false;
+  let droppedOnce = false;
+  if (ctx.state) {
+    ctx.state.hubCancel = false;
+    ctx.state.childKill = () => {
+      ctx.state.hubCancel = true;
+    };
+  }
+  for (;;) {
+    if (ctx.state?.hubCancel || ctx.state?.stopping) return '';
+    const client = await ensureHubReady(ctx);
+    if (!client) return null;
+    const key = chatKey(ctx);
+    const sessions = ctx.state ? chatSessions(ctx.state) : {};
+    const before = String(sessions[key] ?? '').trim();
+    try {
+      const sessionId = await ensureSession(ctx, client);
+      const reused = Boolean(before && before === sessionId);
+      const prompt = droppedOnce && !reused ? continueAfterDrop(text) : droppedOnce && reused ? steerAfterDrop(text) : text;
+      const delivery = droppedOnce && reused ? 'steer' : undefined;
+      return await speakOnSession(ctx, client, sessionId, prompt, live, delivery);
+    } catch (error) {
+      if (ctx.state?.hubCancel || ctx.state?.stopping) return '';
+      if (sessionMissing(error) && !replacedSession) {
+        replacedSession = true;
+        delete sessions[key];
+        ctx.log?.('hub session ended; opening a new one');
+        continue;
+      }
+      if (hubDropped(error)) {
+        droppedOnce = true;
+        dropHubClient(ctx);
+        hubFailures += 1;
+        if (Date.now() - started >= budget) {
+          ctx.log?.(`hub still down after ${hubFailures} reconnects; using the cli`);
+          return null;
+        }
+        const wait = hubRetryDelayMs(hubFailures);
+        ctx.log?.(`hub dropped; reconnecting in ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 // Every bridge uses this path. A sentence goes to that bot's Cline session, in
@@ -599,7 +780,7 @@ async function runConversation(ctx, text) {
   while (pending) {
     const current = pending;
     let speech = null;
-    if (!ctx.runCline) {
+    if (!(ctx.skipHub ?? Boolean(ctx.runCline))) {
       try {
         speech = await runHubChat(ctx, current, live);
       } catch (error) {
@@ -607,7 +788,8 @@ async function runConversation(ctx, text) {
         ctx.log?.(`hub chat failed: ${error?.message ?? error}`);
       }
     }
-    if (speech == null) last = await runCliChat(ctx, current);
+    if (ctx.state?.hubCancel || ctx.state?.stopping) last = '';
+    else if (speech == null) last = await runCliChat(ctx, current);
     else last = speech || 'The model finished without a reply of its own.';
     pending = String(ctx.state?.pendingSteer ?? '').trim();
     if (ctx.state) ctx.state.pendingSteer = '';
@@ -622,14 +804,27 @@ export async function runOneOff({ ctx, text }) {
   if (ctx.state?.agentBusy) {
     const key = chatKey(ctx);
     const sessionId = chatSessions(ctx.state)[key] || '';
+    const queueSteer = () => {
+      const prev = String(ctx.state.pendingSteer ?? '').trim();
+      ctx.state.pendingSteer = prev ? `${prev}\n${said}` : said;
+    };
     if (ctx.hubClient && sessionId && ctx.state.activeChatId === key) {
-      ctx.hubClient.command('session.send_input', {
-        prompt: said,
-        mode: 'act',
-        delivery: 'steer',
-      }, sessionId, { timeoutMs: null }).catch(() => {});
+      if (typeof ctx.hubClient.isOpen === 'function' && !ctx.hubClient.isOpen()) {
+        queueSteer();
+      } else {
+        try {
+          const sent = ctx.hubClient.command('session.send_input', {
+            prompt: said,
+            mode: 'act',
+            delivery: 'steer',
+          }, sessionId, { timeoutMs: null });
+          Promise.resolve(sent).catch(queueSteer);
+        } catch {
+          queueSteer();
+        }
+      }
     } else if (!ctx.state.activeChatId || ctx.state.activeChatId === key) {
-      ctx.state.pendingSteer = said;
+      queueSteer();
     } else {
       return { reply: 'Still working in another chat. Say stop to end it.' };
     }

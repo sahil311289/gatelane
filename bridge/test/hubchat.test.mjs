@@ -4,8 +4,8 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { actSessionConfig, connectHub, runHubTurn } from '../src/hubchat.mjs';
-import { runOneOff } from '../src/runs.mjs';
+import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, runHubTurn } from '../src/hubchat.mjs';
+import { continueAfterDrop, runOneOff, steerAfterDrop } from '../src/runs.mjs';
 import { createTelegram } from '../src/telegram.mjs';
 
 test('an act session carries the instruction to do exactly what was said', () => {
@@ -146,6 +146,73 @@ test('each telegram chat keeps its own session', async () => {
   assert.equal(ctx.state.sessions['222'], 's2');
 });
 
+test('a closed session is replaced and the same message runs on the new one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  let created = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: { sessions: { 111: 'dead' } },
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe() { return () => {}; },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') {
+          return { ok: true, payload: { session: { sessionId: 'dead', status: 'failed' } } };
+        }
+        if (name === 'session.create') {
+          created += 1;
+          return { ok: true, payload: { session: { sessionId: 's-new' } } };
+        }
+        if (name === 'session.send_input') {
+          sent.push([sessionId, payload.prompt]);
+          if (sessionId === 'dead') throw new Error('session not found: dead');
+          return { ok: true, payload: { result: { text: 'rendering the video' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'rendering the video');
+  assert.equal(created, 1);
+  assert.deepEqual(sent, [['s-new', 'generate the video']]);
+  assert.equal(ctx.state.sessions['111'], 's-new');
+});
+
+test('a session the hub rejects on send is dropped and the message is retried', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: { sessions: { 111: 'stale' } },
+    log() {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe() { return () => {}; },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get' && sessionId === 'stale') {
+          return { ok: true, payload: { session: { sessionId: 'stale' } } };
+        }
+        if (name === 'session.get') return { ok: true, payload: {} };
+        if (name === 'session.create') return { ok: true, payload: { session: { sessionId: 's-new' } } };
+        if (name === 'session.send_input') {
+          sent.push(sessionId);
+          if (sessionId === 'stale') throw new Error('session not found: stale');
+          return { ok: true, payload: { result: { text: 'done' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'done');
+  assert.deepEqual(sent, ['stale', 's-new']);
+  assert.equal(ctx.state.sessions['111'], 's-new');
+});
+
 test('a message in another chat does not steer the one that is working', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
   let release;
@@ -253,4 +320,270 @@ test('editMessageText updates the bubble already on screen', async () => {
   assert.equal(calls[0][1].chat_id, '42');
   assert.equal(calls[0][1].message_id, 3);
   assert.equal(calls[0][1].text, 'Hello');
+});
+
+test('hubDropped is a dead socket, not a closed session', () => {
+  assert.equal(hubDropped(new Error('hub connection closed')), true);
+  assert.equal(hubDropped(new Error('hub connection failed')), true);
+  assert.equal(hubDropped(new Error('hub session.get timed out')), true);
+  assert.equal(hubDropped(new Error('session not found: stale')), false);
+  assert.equal(hubRetryDelayMs(1), 1000);
+  assert.equal(hubRetryDelayMs(3), 4000);
+  assert.equal(hubRetryDelayMs(20), 60_000);
+});
+
+test('a closed hub socket fails the in-flight turn so the caller can reconnect', async () => {
+  class Socket {
+    constructor() {
+      this.readyState = 0;
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+
+    send(raw) {
+      const frame = JSON.parse(raw);
+      const env = frame.envelope;
+      if (!env) return;
+      if (env.command === 'session.send_input') {
+        queueMicrotask(() => {
+          this.readyState = 3;
+          this.onclose?.();
+        });
+        return;
+      }
+      queueMicrotask(() => {
+        this.onmessage?.({
+          data: JSON.stringify({ kind: 'reply', envelope: { ok: true, requestId: env.requestId, payload: {} } }),
+        });
+      });
+    }
+
+    close() {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  const client = await connectHub({
+    url: 'ws://127.0.0.1/hub',
+    authToken: 'tok',
+    WebSocket: Socket,
+    cwd: '/work',
+  });
+  await assert.rejects(
+    () => runHubTurn({ client, sessionId: 'sess-1', prompt: 'go' }),
+    /hub connection closed/,
+  );
+  assert.equal(client.isOpen(), false);
+});
+
+test('connect after a drop registers again', async () => {
+  let sockets = 0;
+  class Socket {
+    constructor() {
+      sockets += 1;
+      this.readyState = 0;
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+
+    send(raw) {
+      const frame = JSON.parse(raw);
+      const env = frame.envelope;
+      if (!env) return;
+      queueMicrotask(() => {
+        this.onmessage?.({
+          data: JSON.stringify({ kind: 'reply', envelope: { ok: true, requestId: env.requestId, payload: {} } }),
+        });
+      });
+    }
+
+    close() {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  const client = await connectHub({
+    url: 'ws://127.0.0.1/hub',
+    authToken: 'tok',
+    WebSocket: Socket,
+    cwd: '/work',
+  });
+  assert.equal(sockets, 1);
+  client.close();
+  assert.equal(client.isOpen(), false);
+  await client.connect({ cwd: '/work' });
+  assert.equal(client.isOpen(), true);
+  assert.equal(sockets, 2);
+});
+
+test('a dropped hub is reconnected and the same message still runs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  let connects = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: {},
+    log() {},
+    sleep: async () => {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => {
+      connects += 1;
+      const id = `s${connects}`;
+      return {
+        subscribe() { return () => {}; },
+        listen() {},
+        isOpen() { return true; },
+        close() {},
+        async command(name, payload, sessionId) {
+          if (name === 'session.get') return { ok: true, payload: {} };
+          if (name === 'session.create') return { ok: true, payload: { session: { sessionId: id } } };
+          if (name === 'session.send_input') {
+            sent.push([sessionId, payload.prompt, payload.delivery]);
+            if (connects === 1) throw new Error('hub connection closed');
+            return { ok: true, payload: { result: { text: 'done after reconnect' } } };
+          }
+          return { ok: true, payload: {} };
+        },
+      };
+    },
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'done after reconnect');
+  assert.equal(connects, 2);
+  assert.equal(sent[0][0], 's1');
+  assert.equal(sent[1][0], 's2');
+  assert.equal(sent[1][1], continueAfterDrop('generate the video'));
+});
+
+test('a reused session after a drop is steered to continue', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  let connects = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: { sessions: { 111: 'live' } },
+    log() {},
+    sleep: async () => {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => {
+      connects += 1;
+      return {
+        subscribe() { return () => {}; },
+        listen() {},
+        isOpen() { return true; },
+        close() {},
+        async command(name, payload, sessionId) {
+          if (name === 'session.get') {
+            return { ok: true, payload: { session: { sessionId: 'live' } } };
+          }
+          if (name === 'session.send_input') {
+            sent.push([sessionId, payload.prompt, payload.delivery]);
+            if (connects === 1) throw new Error('hub connection closed');
+            return { ok: true, payload: { result: { text: 'kept going' } } };
+          }
+          return { ok: true, payload: {} };
+        },
+      };
+    },
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'kept going');
+  assert.equal(connects, 2);
+  assert.equal(sent[1][1], steerAfterDrop('generate the video'));
+  assert.equal(sent[1][2], 'steer');
+});
+
+test('a steer on a closed hub is queued for the current turn', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: {
+      agentBusy: true,
+      activeChatId: '111',
+      sessions: { 111: 's1' },
+    },
+    hubClient: {
+      isOpen: () => false,
+      command() { throw new Error('should not send on a closed hub'); },
+    },
+  };
+  const result = await runOneOff({ ctx, text: 'also this' });
+  assert.match(result.reply, /Steering current task/);
+  assert.equal(ctx.state.pendingSteer, 'also this');
+});
+
+test('a failed steer is queued so the message is not lost', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: {
+      agentBusy: true,
+      activeChatId: '111',
+      sessions: { 111: 's1' },
+    },
+    hubClient: {
+      isOpen: () => true,
+      async command() { throw new Error('hub connection closed'); },
+    },
+  };
+  const result = await runOneOff({ ctx, text: 'also this' });
+  assert.match(result.reply, /Steering current task/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.state.pendingSteer, 'also this');
+});
+
+test('a missing hub lock is waited for then used', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  let reads = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: { active: { chatId: '111', kind: 'chat', text: 'go' } },
+    log() {},
+    sleep: async () => {},
+    readHubLock: async () => {
+      reads += 1;
+      if (reads < 3) return null;
+      return { url: 'ws://127.0.0.1/hub', authToken: 'tok' };
+    },
+    connectHub: async () => ({
+      subscribe() { return () => {}; },
+      listen() {},
+      async command(name) {
+        if (name === 'session.get') return { ok: true, payload: {} };
+        if (name === 'session.create') return { ok: true, payload: { session: { sessionId: 's1' } } };
+        if (name === 'session.send_input') return { ok: true, payload: { result: { text: 'resumed' } } };
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'keep going' })).follow(), 'resumed');
+  assert.equal(reads, 3);
+});
+
+test('a hub that stays down falls back to the cli', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: {},
+    log() {},
+    sleep: async () => {},
+    skipHub: false,
+    hubWaitAttempts: 2,
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => {
+      throw new Error('hub connection failed');
+    },
+    runCline: async () => ({ ok: true, output: 'cli finished' }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'hello' })).follow(), 'cli finished');
 });

@@ -1,6 +1,7 @@
 // The same session `cline connect telegram` keeps: one act-mode hub session
 // for the chat. A later message is sent into that session. The instruction is
-// to do exactly what the user says.
+// to do exactly what the user says. A dropped socket fails the in-flight turn
+// so the chat can open the hub again and continue.
 
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -21,6 +22,20 @@ export async function readHubLock(path = hubLockPath(), { read = readFile } = {}
   } catch {
     return null;
   }
+}
+
+// Same backoff Telegram uses: 1s, 2s, 4s, … capped at a minute.
+export function hubRetryDelayMs(failures) {
+  const n = Math.max(1, Number(failures) || 1);
+  return Math.min(60_000, 1000 * 2 ** Math.min(n - 1, 6));
+}
+
+// A dead socket, a timed-out command, or a reset. Not "session not found":
+// that is a live hub with a closed session, and the next message opens a new one.
+export function hubDropped(error) {
+  const msg = String(error?.message ?? error ?? '');
+  if (!msg || /session not found/i.test(msg)) return false;
+  return /hub connection (failed|closed)|hub \S+ timed out|not connected|CLOSING|CLOSED|ECONNRESET|EPIPE|socket hang up|websocket/i.test(msg);
 }
 
 export function actSessionConfig({
@@ -81,11 +96,24 @@ export function createHubClient({
     throw new Error('this Node has no WebSocket, so the hub session cannot open');
   }
   let socket;
+  let workspace = {};
+  let opening = null;
   const pending = new Map();
   const listeners = new Set();
-  let connected = null;
+
+  function isOpen() {
+    return socket?.readyState === 1;
+  }
+
+  function failPending(message) {
+    const reply = { ok: false, error: { message } };
+    const waiting = [...pending.values()];
+    pending.clear();
+    for (const done of waiting) done(reply);
+  }
 
   function send(frame) {
+    if (!isOpen()) throw new Error('hub connection closed');
     socket.send(JSON.stringify(frame));
   }
 
@@ -122,6 +150,10 @@ export function createHubClient({
       ...(payload !== undefined ? { payload } : {}),
     };
     return new Promise((resolve, reject) => {
+      if (!isOpen()) {
+        reject(new Error('hub connection closed'));
+        return;
+      }
       const timer = timeoutMs == null
         ? null
         : setTimeout(() => {
@@ -133,44 +165,84 @@ export function createHubClient({
         if (!reply?.ok) reject(new Error(reply?.error?.message || `hub ${name} failed`));
         else resolve(reply);
       });
-      send({ kind: 'command', envelope });
+      try {
+        send({ kind: 'command', envelope });
+      } catch (error) {
+        pending.delete(requestId);
+        if (timer) clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('hub connection closed'));
+      }
     });
   }
 
-  async function connect({ cwd, workspaceRoot } = {}) {
-    if (socket?.readyState === 1 && connected) return connected;
-    socket = new WebSocket(url, [`cline-hub-auth.${authToken}`]);
-    socket.onmessage = onFrame;
-    connected = new Promise((resolve, reject) => {
-      socket.onopen = () => resolve();
-      socket.onerror = () => reject(new Error('hub connection failed'));
-    }).then(() => command('client.register', {
-      clientId,
-      clientType: 'gatelane',
-      displayName: 'gatelane',
-      transport: 'native',
-      actorKind: 'client',
-      capabilities: [],
-      metadata: { pid: process.pid },
-      workspaceContext: { workspaceRoot: workspaceRoot || cwd, cwd },
-    }));
+  function openSocket() {
+    const ws = new WebSocket(url, [`cline-hub-auth.${authToken}`]);
+    socket = ws;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      ws.onmessage = onFrame;
+      ws.onopen = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const failOpen = () => {
+        if (settled) return;
+        settled = true;
+        reject(new Error('hub connection failed'));
+      };
+      ws.onerror = failOpen;
+      ws.onclose = () => {
+        if (socket !== ws) return;
+        failPending('hub connection closed');
+        if (!settled) failOpen();
+      };
+    });
+  }
+
+  async function openAndRegister() {
     try {
-      await connected;
+      await openSocket();
+      if (!isOpen()) throw new Error('hub connection failed');
+      await command('client.register', {
+        clientId,
+        clientType: 'gatelane',
+        displayName: 'gatelane',
+        transport: 'native',
+        actorKind: 'client',
+        capabilities: [],
+        metadata: { pid: process.pid },
+        workspaceContext: { workspaceRoot: workspace.workspaceRoot || workspace.cwd, cwd: workspace.cwd },
+      });
     } catch (error) {
-      connected = null;
+      const ws = socket;
+      socket = null;
       try {
-        socket.close();
+        ws?.close();
       } catch {
         // already closed
       }
       throw error;
     }
-    return connected;
+  }
+
+  async function connect({ cwd, workspaceRoot } = {}) {
+    if (cwd || workspaceRoot) {
+      workspace = { cwd, workspaceRoot: workspaceRoot || cwd };
+    }
+    if (isOpen()) return;
+    if (!opening) {
+      opening = openAndRegister().finally(() => {
+        opening = null;
+      });
+    }
+    return opening;
   }
 
   return {
     command,
     connect,
+    isOpen,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -179,8 +251,12 @@ export function createHubClient({
       send({ kind: 'stream.subscribe', clientId, sessionId });
     },
     close() {
+      failPending('hub connection closed');
+      const ws = socket;
+      socket = null;
+      opening = null;
       try {
-        socket?.close();
+        ws?.close();
       } catch {
         // already closed
       }

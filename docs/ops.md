@@ -1,6 +1,6 @@
 # Ops: keep it running
 
-One process. `make wizard` installs it as a user service (a LaunchAgent on macOS, a systemd user unit on Linux) so a reboot starts it again at login, and so a crash starts it again. The process itself waits out a network drop and resumes the Telegram poll when the network is back; it does not need to be restarted for that.
+One process. `make wizard` installs it as a user service (a LaunchAgent on macOS, a systemd user unit on Linux) so a reboot starts it again at login, and so a crash starts it again. A dropped Telegram poll, Cline hub socket, or closed session reconnects on its own. The process does not need to be restarted for that.
 
 ```sh
 make wizard     # the last question installs the service and starts it
@@ -86,7 +86,8 @@ branch when queue commits are pushed to origin, and fetches every selected work
 repo, fast-forwarding a clean base branch to match GitHub. It then looks at the
 current unfinished task, if there is one, and the model resumes it. A network
 drop does not restart the process: the poll waits and tries Telegram again,
-backing off up to a minute.
+backing off up to a minute, and the hub socket is opened again on the next turn.
+A laptop restart is the service coming back at login, then that same resume.
 
 ## What survives a restart
 

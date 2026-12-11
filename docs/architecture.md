@@ -51,7 +51,8 @@ not want to be asked).
    gate command in one prompt (`cline.mjs: buildPrompt`). A conversation is the
    user's words on a hub session. Every bridge uses the same instruction: do exactly what the user says. The session can see that bot's queue file.
 5. **Run.** The conversation uses one act-mode hub session per bot.
-   When the hub is down, the same turn runs as `cline --act --auto-approve true --json`
+   A dropped hub socket is reopened and the same message is sent again. When the
+   hub stays down, the same turn runs as `cline --act --auto-approve true --json`
    with that one instruction. A picked task runs `cline --cwd <repo> --model … --auto-approve true --json`
    with a timeout that kills the whole process group if it hangs.
 6. **Gate.** `GATE_COMMAND` runs in the repo. A red gate stops the task from
@@ -82,7 +83,7 @@ so a restart is not sitting on a stale `main`.
 | your answers | `.env`, mode `0600` |
 | agent sessions | `~/.cline` (Cline's own store) |
 | screenshots and logs | `EVIDENCE_DIR`, `logs/` |
-| the poll offset and last-run times | memory of the running process; a restart re-reads Telegram from the top |
+| the poll offset, seen messages, sessions, and unfinished turn | `.gatelane/state.json` in the queue repo |
 
 Nothing is in a database, so a restart is always safe: a message that arrived
 while the process was down is handled when it comes back. If a task was
