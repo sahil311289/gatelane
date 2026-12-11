@@ -70,6 +70,7 @@ gatelane: Finished: **Add CSV export to reports.**
         approved 0 · in progress 1 · done 0 · backlog 0
 ```
 
-Photos the agent produces in `EVIDENCE_DIR` are posted back with `sendPhoto`, so a
-UI change can be seen from your phone. Files (`diff`, logs) arrive with
+Photos and media the agent produces in `EVIDENCE_DIR` (the queue repo's `evidence/`
+folder, one subfolder per git branch) are posted back with `sendPhoto`, so a UI change
+can be seen from your phone without opening a folder on the laptop. Files (`diff`, logs) arrive with
 `sendDocument`.

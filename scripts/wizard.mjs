@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
+import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
 import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
 import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
@@ -756,9 +757,8 @@ export async function runWizard({
       defaultValue: (values.NOTIFY_DIFF ?? 'false') === 'true',
     }),
   );
-  values.EVIDENCE_DIR = await prompter.ask('Folder for screenshots the agent makes', {
-    defaultValue: values.EVIDENCE_DIR || './evidence',
-  });
+  values.EVIDENCE_DIR = 'evidence';
+  prompter.info('Screenshots and recordings go to evidence/ in the queue repo, one folder per branch, and it is gitignored.');
   values.LOG_LEVEL = await prompter.choice(
     'Log level',
     ['debug', 'info', 'warn', 'error'].map((v) => ({ value: v, label: v })),
@@ -794,8 +794,16 @@ export async function runWizard({
   }
   await writeEnvFile(envPath, values, order);
   prompter.ok(`Saved ${envPath} (mode 0600).`);
+  const evidence = await prepareEvidenceForBranch(values).catch((error) => ({ error: error?.message ?? String(error) }));
+  if (evidence.dir) {
+    prompter.ok(
+      `Evidence folder ready: ${evidence.dir}${evidence.added ? ' (added to .gitignore)' : ''}`,
+    );
+  } else {
+    prompter.warn(`Could not create the evidence folder: ${evidence.error}`);
+  }
   log(`gatelane: wrote ${envPath}`);
-  return { written: true, envPath, values };
+  return { written: true, envPath, values, evidenceDir: evidence.dir || '' };
 }
 
 export async function addAnotherBridge({

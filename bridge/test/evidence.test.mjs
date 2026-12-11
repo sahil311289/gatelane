@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import { collectEvidence, evidenceDirFor, postEvidence } from '../src/evidence.mjs';
+import {
+  branchDirName,
+  collectEvidence,
+  ensureEvidenceDir,
+  evidenceDirFor,
+  evidenceDirForBranch,
+  postEvidence,
+  prepareEvidenceForBranch,
+  queueRepoFor,
+} from '../src/evidence.mjs';
 
 async function dirWith(files) {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-evidence-'));
   for (const [name, body] of Object.entries(files)) {
-    await writeFile(join(dir, name), body);
+    const path = join(dir, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, body);
   }
   return dir;
 }
@@ -38,14 +49,64 @@ test('the limit keeps the newest', async () => {
   assert.deepEqual(images.map((i) => i.name), ['2.png', '3.png']);
 });
 
-test('the evidence folder is resolved inside the work repo', () => {
-  assert.equal(evidenceDirFor({ AGENT_REPO: '/repo', EVIDENCE_DIR: './evidence' }), '/repo/evidence');
-  assert.equal(evidenceDirFor({ AGENT_REPO: '/repo', EVIDENCE_DIR: '/tmp/pics' }), '/tmp/pics');
-  assert.equal(evidenceDirFor({ AGENT_REPO: '/repo', EVIDENCE_DIR: '' }), '');
+test('the evidence folder is always inside the queue repo', () => {
+  assert.equal(queueRepoFor({ QUEUE_REPO: '/queue', AGENT_REPO: '/code' }), '/queue');
+  assert.equal(queueRepoFor({ AGENT_REPO: '/code' }), '/code');
+
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: 'evidence' }), '/queue/evidence');
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '' }), '/queue/evidence');
+  // a path outside the queue repo is not used: the folder has to be gitignorable there
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '/tmp/pics' }), '/queue/evidence');
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: 'shots' }), '/queue/shots');
 });
 
-test('each image is posted with its name as the caption', async () => {
-  const dir = await dirWith({ 'shot.png': 'png-bytes' });
+test('media is stored under the git branch name', () => {
+  assert.equal(branchDirName('agent/add-login'), 'agent/add-login');
+  assert.equal(branchDirName('agent/../escape'), 'agent/escape');
+  assert.equal(branchDirName(''), '');
+  assert.equal(evidenceDirForBranch({ QUEUE_REPO: '/queue' }, 'agent/add-login'), '/queue/evidence/agent/add-login');
+  assert.equal(evidenceDirForBranch({ QUEUE_REPO: '/queue' }, ''), '/queue/evidence');
+});
+
+test('setup creates the folder in the queue repo and gitignores it once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-queue-'));
+  const first = await ensureEvidenceDir({ QUEUE_REPO: root });
+  assert.equal(first.dir, join(root, 'evidence'));
+  assert.equal(first.added, true);
+  assert.equal((await readFile(join(root, '.gitignore'), 'utf8')).trim(), 'evidence/');
+
+  const again = await ensureEvidenceDir({ QUEUE_REPO: root });
+  assert.equal(again.added, false);
+  assert.equal((await readFile(join(root, '.gitignore'), 'utf8')).trim(), 'evidence/');
+});
+
+test('a branch folder is created for the run', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-queue-'));
+  const prepared = await prepareEvidenceForBranch({ QUEUE_REPO: root }, 'agent/add-login');
+  assert.equal(prepared.dir, join(root, 'evidence', 'agent', 'add-login'));
+  await writeFile(join(prepared.dir, 'shot.png'), 'x');
+  assert.equal((await collectEvidence(prepared.dir)).length, 1);
+});
+
+test('images in branch subfolders are collected, and know their branch', async () => {
+  const dir = await dirWith({
+    'agent/add-login/one.png': 'x',
+    'agent/fix-copy/two.jpg': 'y',
+    'loose.png': 'z',
+  });
+  const images = await collectEvidence(dir);
+  assert.deepEqual(images.map((i) => i.rel).sort(), [
+    'agent/add-login/one.png',
+    'agent/fix-copy/two.jpg',
+    'loose.png',
+  ]);
+  const one = images.find((i) => i.name === 'one.png');
+  assert.equal(one.branch, 'agent/add-login');
+  assert.equal(images.find((i) => i.name === 'loose.png').branch, '');
+});
+
+test('each image is posted with its branch path as the caption', async () => {
+  const dir = await dirWith({ 'shot.png': 'png-bytes', 'agent/x/nested.png': 'nested' });
   const posted = [];
   const telegram = {
     async sendPhoto({ filename, content, caption }) {
@@ -54,10 +115,11 @@ test('each image is posted with its name as the caption', async () => {
     },
   };
   const count = await postEvidence({ dir, telegram, caption: 'the docs tab' });
-  assert.equal(count, 1);
+  assert.equal(count, 2);
   assert.equal(posted[0].filename, 'shot.png');
   assert.equal(posted[0].bytes, 9);
   assert.match(posted[0].caption, /the docs tab · shot\.png/);
+  assert.match(posted[1].caption, /the docs tab · agent\/x\/nested\.png/);
 });
 
 test('a chat without photo support is skipped quietly', async () => {

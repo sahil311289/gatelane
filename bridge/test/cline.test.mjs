@@ -22,6 +22,20 @@ test('the prompt carries the rules, the branch, the gate and the task', () => {
   assert.doesNotMatch(prompt, /Estimate, then split/);
 });
 
+test('the prompt names the branch evidence folder for screenshots and media', () => {
+  const prompt = buildPrompt({
+    task: 'Add a health endpoint.',
+    queueFile: 'QUEUE.md',
+    branch: 'agent/health',
+    evidenceDir: '/queue/evidence/agent/health',
+  });
+  assert.match(prompt, /# Screenshots and media/);
+  assert.match(prompt, /\/queue\/evidence\/agent\/health/);
+  assert.match(prompt, /Never leave media in \/tmp/);
+  const without = buildPrompt({ task: 'Add a health endpoint.', queueFile: 'QUEUE.md', branch: 'agent/health' });
+  assert.doesNotMatch(without, /# Screenshots and media/);
+});
+
 test('a conversation prompt is only the user sentence', () => {
   const prompt = buildPrompt({
     mode: 'chat',

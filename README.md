@@ -83,7 +83,8 @@ The wizard asks for, in this order, and verifies each one:
    automatically, whether a merge needs "ship it", whether the gate must pass,
    commit message style, branch prefix. A re-run shows what you picked last time.
 9. **Behaviour** - task timeout, the time each day the queue is sorted, gate
-   output in chat, evidence folder, log level.
+   output in chat, evidence folder (always `evidence/` in the queue repo), log
+   level.
 10. **A summary to confirm** - then it writes `.env` with `0600`, runs `doctor`,
    and asks whether to start the bridge now.
 

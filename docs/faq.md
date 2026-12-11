@@ -56,8 +56,10 @@ which case task text and results go there too. Telegram carries the conversation
 `docs/security.md` is honest about the rest.
 
 **How do I see screenshots the agent took?**
-Files it writes to `EVIDENCE_DIR` are posted back with `sendPhoto`. Ask for a UI
-walkthrough in the task and the images arrive in the chat.
+Everything it saves under `EVIDENCE_DIR` - a folder inside the queue repo, named after
+the branch, and gitignored there - is posted back with `sendPhoto`. Ask for a UI
+walkthrough in the task and the images arrive in the chat without opening a temp
+folder anywhere.
 
 **Can it work across several repos?**
 Yes. Point the wizard at one checkout, or at a folder of GitHub checkouts and pick

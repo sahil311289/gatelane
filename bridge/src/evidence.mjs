@@ -1,47 +1,137 @@
-// Screenshots the agent left behind, posted back to the chat. The agent writes
-// them wherever EVIDENCE_DIR says; the bridge only looks at images newer than the
-// run that just finished.
+// Screenshots and other media the agent produced, posted back to the chat.
+//
+// The folder always lives inside the queue repo, with one subfolder per git
+// branch, and it is gitignored there. The agent writes the files; the bridge only
+// looks at images newer than the run that just finished, then posts every one of
+// them to the chat so nobody has to open a temp folder on the laptop.
 
-import { readFile, readdir, stat } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { extname, join, relative, resolve, sep } from 'node:path';
 
-import { workspaceCwd } from './repo.mjs';
+import { workRepos, workspaceCwd } from './repo.mjs';
 
 export const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
 
-export function evidenceDirFor(values) {
-  const raw = String(values?.EVIDENCE_DIR ?? '').trim();
-  if (!raw) return '';
-  return resolve(workspaceCwd(values) || process.cwd(), raw);
+// The queue repo owns the evidence: the queue file and its screenshots travel
+// together, so the media never lands in a code repo.
+export function queueRepoFor(values) {
+  const queue = String(values?.QUEUE_REPO ?? '').trim();
+  if (queue && queue !== 'undefined') return resolve(queue);
+  const repos = workRepos(values);
+  if (repos.length) return resolve(repos[0]);
+  return resolve(workspaceCwd(values) || process.cwd());
 }
 
-export async function collectEvidence(dir, { sinceMs = 0, limit = 6 } = {}) {
-  if (!dir) return [];
-  let names;
+// Always a folder inside the queue repo. An absolute EVIDENCE_DIR pointing
+// somewhere else is not honoured, because the folder has to sit beside the queue
+// to be gitignored and to travel with it.
+export function evidenceDirFor(values) {
+  const root = queueRepoFor(values);
+  const raw = String(values?.EVIDENCE_DIR ?? '').trim() || 'evidence';
+  const wanted = resolve(root, raw);
+  if (wanted === root) return root;
+  if (!wanted.startsWith(`${root}${sep}`)) return join(root, 'evidence');
+  return wanted;
+}
+
+// A branch name is a path already (`agent/add-login`), so each segment becomes a
+// folder name with anything a filesystem would object to replaced.
+export function branchDirName(branch) {
+  return String(branch ?? '')
+    .trim()
+    .split('/')
+    .map((segment) => segment.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, ''))
+    .filter((segment) => segment && segment !== '.' && segment !== '..')
+    .join('/');
+}
+
+// Media for one branch lives in its own folder, named after the branch.
+export function evidenceDirForBranch(values, branch) {
+  const root = evidenceDirFor(values);
+  const name = branchDirName(branch);
+  return name ? join(root, name) : root;
+}
+
+// Creates the folder and adds it to the queue repo's .gitignore. Idempotent, so
+// setup and every run can call it.
+export async function ensureEvidenceDir(
+  values,
+  { mkdirImpl = mkdir, readFileImpl = readFile, writeFileImpl = writeFile } = {},
+) {
+  const root = queueRepoFor(values);
+  const dir = evidenceDirFor(values);
+  await mkdirImpl(dir, { recursive: true });
+  if (dir === root) return { ok: true, dir, gitignore: '', added: false };
+  const entry = `${relative(root, dir).split(sep).join('/')}/`;
+  const bare = entry.slice(0, -1);
+  const gitignore = join(root, '.gitignore');
+  const existing = await readFileImpl(gitignore, 'utf8').catch(() => '');
+  const covered = existing
+    .split('\n')
+    .map((line) => line.trim())
+    .some((line) => line === entry || line === `/${entry}` || line === bare || line === `/${bare}`);
+  if (covered) return { ok: true, dir, gitignore, added: false };
+  const joined = !existing ? '' : existing.endsWith('\n') ? existing : `${existing}\n`;
+  await writeFileImpl(gitignore, `${joined}${entry}\n`);
+  return { ok: true, dir, gitignore, added: true };
+}
+
+// The folder for one run: the queue repo's evidence folder for the branch the
+// task is running on, created and gitignored.
+export async function prepareEvidenceForBranch(values, branch = '', deps = {}) {
+  const ensured = await ensureEvidenceDir(values, deps);
+  const name = branchDirName(branch);
+  const dir = name ? join(ensured.dir, name) : ensured.dir;
+  if (dir !== ensured.dir) await (deps.mkdirImpl ?? mkdir)(dir, { recursive: true });
+  return { ...ensured, dir, branchDir: name };
+}
+
+async function walkImages(dir, rootDir, level, depth, sinceMs, found) {
+  let entries;
   try {
-    names = await readdir(dir);
+    entries = await readdir(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return;
   }
-  const found = [];
-  for (const name of names) {
-    if (!IMAGE_EXTENSIONS.includes(extname(name).toLowerCase())) continue;
-    const path = join(dir, name);
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (level < depth) await walkImages(path, rootDir, level + 1, depth, sinceMs, found);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    if (!IMAGE_EXTENSIONS.includes(extname(entry.name).toLowerCase())) continue;
     try {
       const info = await stat(path);
-      if (!info.isFile()) continue;
       if (sinceMs && info.mtimeMs < sinceMs) continue;
-      found.push({ path, name, bytes: info.size, mtimeMs: info.mtimeMs });
+      const rel = relative(rootDir, path).split(sep).join('/');
+      const cut = rel.lastIndexOf('/');
+      found.push({
+        path,
+        name: entry.name,
+        rel,
+        branch: cut > 0 ? rel.slice(0, cut) : '',
+        bytes: info.size,
+        mtimeMs: info.mtimeMs,
+      });
     } catch {
       // a file that vanished between readdir and stat is not worth a failure
     }
   }
+}
+
+// Every image under the folder, including the per-branch subfolders, newest last.
+export async function collectEvidence(dir, { sinceMs = 0, limit = 10, depth = 3 } = {}) {
+  if (!dir) return [];
+  const found = [];
+  await walkImages(dir, dir, 0, depth, sinceMs, found);
   found.sort((a, b) => a.mtimeMs - b.mtimeMs);
   return found.slice(-limit);
 }
 
-// Posts each image with a caption naming the file. Returns how many landed.
-export async function postEvidence({ dir, sinceMs = 0, limit = 6, telegram, caption = '' } = {}) {
+// Posts each image with a caption naming the branch folder and the file. Returns
+// how many landed.
+export async function postEvidence({ dir, sinceMs = 0, limit = 10, telegram, caption = '' } = {}) {
   if (!telegram?.sendPhoto) return 0;
   const images = await collectEvidence(dir, { sinceMs, limit });
   let posted = 0;
@@ -49,7 +139,7 @@ export async function postEvidence({ dir, sinceMs = 0, limit = 6, telegram, capt
     const result = await telegram.sendPhoto({
       filename: image.name,
       content: await readFile(image.path),
-      caption: caption ? `${caption} · ${image.name}` : image.name,
+      caption: caption ? `${caption} · ${image.rel}` : image.rel,
     });
     if (result?.ok) posted += 1;
   }

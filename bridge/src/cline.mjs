@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 // The instruction every bridge gives its chat session. The user's words are the task.
 export const CODE_RULE = 'Do exactly what the user says.';
 
-export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task' }) {
+export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task', evidenceDir = '' }) {
   if (mode === 'chat') return String(task ?? '').trim();
   const many = Array.isArray(repos) && repos.length > 1;
   const parts = [many
@@ -25,6 +25,13 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
     );
   }
   if (branch) parts.push('', `Work on the branch \`${branch}\`. Never commit to the base branch.`);
+  if (evidenceDir) {
+    parts.push(
+      '',
+      '# Screenshots and media',
+      `Save every screenshot, image, recording or other media file you make into \`${evidenceDir}\`. That folder is named after this branch, it is gitignored, and everything in it is posted to the chat when the run ends. Never leave media in /tmp, a home folder, or the system temp directory: nothing outside that folder reaches the chat.`,
+    );
+  }
   if (gateCommand) {
     if (String(gateCommand).includes('\n')) {
       parts.push('', 'Before you finish, run the gate in each repository you change and make it pass. A red gate means the task is not done.', gateCommand);

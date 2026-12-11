@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, runCline } from './cline.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, readHubLock, runHubTurn } from './hubchat.mjs';
-import { evidenceDirFor, postEvidence } from './evidence.mjs';
+import { evidenceDirFor, postEvidence, prepareEvidenceForBranch } from './evidence.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
@@ -256,11 +256,18 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
 
   const repos = workRepos(values);
   const ruleText = await readRules(values, ctx);
+  // Media for this run: the queue repo's evidence folder, named after the branch,
+  // created and gitignored before the agent starts so it has somewhere to write.
+  const evidence = await prepareEvidenceForBranch(values, branch).catch((error) => ({
+    dir: evidenceDirFor(values),
+    error: error?.message ?? String(error),
+  }));
   const prompt = buildPrompt({
     task: parts.summarized ? `${parts.short}\n\n${parts.full}` : entry.text,
     rules: ruleText,
     queueFile: values.QUEUE_FILE || 'README.md',
     branch,
+    evidenceDir: evidence.dir,
     gateCommand: gateSummary(values),
     repos,
     extra: note || (rework ? 'The user asked for a rework of this task.' : ''),
@@ -377,14 +384,13 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   });
   // The full agent log, including token counts, stays in the run log. `logs` sends it.
 
-  // Screenshots the agent left in EVIDENCE_DIR go back to the chat.
-  const evidence = evidenceDirFor(values);
-  if (evidence && ctx.telegram?.sendPhoto) {
+  // Screenshots the agent left in this branch's evidence folder go to the chat.
+  if (evidence.dir && ctx.telegram?.sendPhoto) {
     const posted = await postEvidence({
-      dir: evidence,
+      dir: evidence.dir,
       sinceMs: startedAt,
       telegram: ctx.telegram,
-      caption: entry.text.split('\n')[0].slice(0, 60),
+      caption: `${entry.text.split('\n')[0].slice(0, 60)} · ${branch}`,
     });
     if (posted) reply += `\n${posted} screenshot${posted === 1 ? '' : 's'} posted.`;
   }
@@ -772,7 +778,22 @@ async function runHubChat(ctx, text, live) {
 // act mode, and stays there. The next sentence continues it. A sentence that
 // arrives while it is working is steered into that same turn. The instruction
 // for every bot is to do exactly what the user wrote.
+// Media the agent saved under the queue repo's evidence folder goes to the chat,
+// so nobody has to open a temp folder on the laptop to see it.
+async function postRunMedia(ctx, { dir = '', sinceMs = 0, caption = '' } = {}) {
+  if (!ctx.telegram?.sendPhoto) return 0;
+  const target = dir || evidenceDirFor(ctx.values);
+  if (!target) return 0;
+  try {
+    return await postEvidence({ dir: target, sinceMs, telegram: ctx.telegram, caption });
+  } catch (error) {
+    ctx.log?.(`could not post the evidence: ${error?.message ?? error}`);
+    return 0;
+  }
+}
+
 async function runConversation(ctx, text) {
+  const startedAt = Date.now();
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
   const live = liveReply(ctx.telegram);
   let pending = String(text ?? '').trim();
@@ -795,7 +816,10 @@ async function runConversation(ctx, text) {
     if (ctx.state) ctx.state.pendingSteer = '';
   }
   const shown = await live.finish(last);
-  return shown ? '' : last;
+  const captured = await postRunMedia(ctx, { sinceMs: startedAt, caption: String(text ?? '').trim().slice(0, 40) });
+  const note = captured ? `${captured} screenshot${captured === 1 ? '' : 's'} posted.` : '';
+  if (shown) return note;
+  return note ? `${last}\n\n${note}` : last;
 }
 
 export async function runOneOff({ ctx, text }) {

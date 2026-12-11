@@ -197,6 +197,6 @@ export function envSummary(values) {
     ['Local model', values.LOCAL_LLM_MODEL || '(not set)'],
     ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
     ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
-    ['Evidence dir', values.EVIDENCE_DIR || './evidence'],
+    ['Evidence dir', `${values.EVIDENCE_DIR || 'evidence'} in the queue repo`],
   ];
 }

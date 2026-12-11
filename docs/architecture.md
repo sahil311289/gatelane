@@ -82,7 +82,8 @@ so a restart is not sitting on a stale `main`.
 | tasks | the queue file (or Jira/GitHub) |
 | your answers | `.env`, mode `0600` |
 | agent sessions | `~/.cline` (Cline's own store) |
-| screenshots and logs | `EVIDENCE_DIR`, `logs/` |
+| screenshots and media | `EVIDENCE_DIR` inside the queue repo, one folder per branch, gitignored there |
+| bridge logs | `logs/` |
 | the poll offset, seen messages, sessions, and unfinished turn | `.gatelane/state.json` in the queue repo |
 
 Nothing is in a database, so a restart is always safe: a message that arrived
