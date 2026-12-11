@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, runCline } from './cline.mjs';
-import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, readHubLock, runHubTurn } from './hubchat.mjs';
+import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { evidenceDirFor, postEvidence, prepareEvidenceForBranch } from './evidence.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
@@ -459,6 +459,15 @@ function liveReply(telegram) {
       if (!label || text.includes(label)) return;
       this.push(text.trim() ? `\n${label}\n` : `${label}\n`);
     },
+    // A cut-off model reply is not the answer. Drop it before the retry, so the
+    // next turn does not grow onto the error text.
+    reset() {
+      text = '';
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
     async finish(finalText) {
       const final = String(finalText ?? '').trim();
       if (final) text = final;
@@ -493,28 +502,43 @@ export function chatInstruction(values = {}) {
   return parts.join(' ');
 }
 
+const MODEL_FETCH_TRIES = 3;
+
 async function runCliChat(ctx, text) {
   const { values } = ctx;
+  const sleep = sleepOf(ctx);
   const minutes = Number(values.TASK_TIMEOUT_MINUTES || 45) || 45;
   const prompt = String(text ?? '').trim();
-  const run = await (ctx.runCline ?? runCline)({
-    args: (ctx.buildArgs ?? buildClineArgs)({
-      ...clineOptions(values, prompt, { timeoutMinutes: minutes }),
-      system: chatInstruction(values),
-      act: true,
-    }),
-    cwd: sessionCwd(values),
-    command: values.CLINE_COMMAND || 'cline',
-    timeoutMs: minutes * 60_000,
-    onChild: (child) => {
-      if (ctx.state) ctx.state.childKill = () => child.kill('SIGTERM');
-    },
-  });
-  const speech = agentSpeech(run.output);
-  if (speech) return speech;
-  return run.ok
-    ? 'The model finished without a reply of its own.'
-    : `Stopped before answering (${run.error || 'no exit code'}).`;
+  for (let attempt = 1; attempt <= MODEL_FETCH_TRIES; attempt++) {
+    const run = await (ctx.runCline ?? runCline)({
+      args: (ctx.buildArgs ?? buildClineArgs)({
+        ...clineOptions(values, prompt, { timeoutMinutes: minutes }),
+        system: chatInstruction(values),
+        act: true,
+      }),
+      cwd: sessionCwd(values),
+      command: values.CLINE_COMMAND || 'cline',
+      timeoutMs: minutes * 60_000,
+      onChild: (child) => {
+        if (ctx.state) ctx.state.childKill = () => child.kill('SIGTERM');
+      },
+    });
+    const speech = agentSpeech(run.output);
+    const failure = speech || run.error || '';
+    if (modelFetchReset(failure)) {
+      if (attempt < MODEL_FETCH_TRIES) {
+        const wait = hubRetryDelayMs(attempt);
+        ctx.log?.(`model response was cut off; retrying in ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
+        continue;
+      }
+      return 'The model connection dropped before the answer arrived. Send that again.';
+    }
+    if (speech) return speech;
+    return run.ok
+      ? 'The model finished without a reply of its own.'
+      : `Stopped before answering (${run.error || 'no exit code'}).`;
+  }
 }
 
 function sleepOf(ctx) {
@@ -727,6 +751,7 @@ async function runHubChat(ctx, text, live) {
   const budget = Number.isFinite(Number(ctx.hubRetryBudgetMs)) ? Number(ctx.hubRetryBudgetMs) : 10 * 60 * 1000;
   const started = Date.now();
   let hubFailures = 0;
+  let modelRetries = 0;
   let replacedSession = false;
   let droppedOnce = false;
   if (ctx.state) {
@@ -754,6 +779,20 @@ async function runHubChat(ctx, text, live) {
         replacedSession = true;
         delete sessions[key];
         ctx.log?.('hub session ended; opening a new one');
+        continue;
+      }
+      // The hub is fine. The model accepted the request and then closed the
+      // socket while the body was still being read. Send the same prompt again.
+      if (modelFetchReset(error)) {
+        modelRetries += 1;
+        if (modelRetries >= MODEL_FETCH_TRIES) {
+          ctx.log?.('model response was cut off; using the cli');
+          return null;
+        }
+        live.reset?.();
+        const wait = hubRetryDelayMs(modelRetries);
+        ctx.log?.(`model response was cut off; retrying in ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
         continue;
       }
       if (hubDropped(error)) {

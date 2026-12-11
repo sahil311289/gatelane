@@ -4,7 +4,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, runHubTurn } from '../src/hubchat.mjs';
+import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, runHubTurn } from '../src/hubchat.mjs';
 import { continueAfterDrop, runOneOff, steerAfterDrop } from '../src/runs.mjs';
 import { createTelegram } from '../src/telegram.mjs';
 
@@ -322,11 +322,16 @@ test('editMessageText updates the bubble already on screen', async () => {
   assert.equal(calls[0][1].text, 'Hello');
 });
 
+const MODEL_RESET = 'Failed to process successful response: TypeError: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch() (ECONNRESET)';
+
 test('hubDropped is a dead socket, not a closed session', () => {
   assert.equal(hubDropped(new Error('hub connection closed')), true);
   assert.equal(hubDropped(new Error('hub connection failed')), true);
   assert.equal(hubDropped(new Error('hub session.get timed out')), true);
   assert.equal(hubDropped(new Error('session not found: stale')), false);
+  assert.equal(hubDropped(new Error(MODEL_RESET)), false);
+  assert.equal(modelFetchReset(MODEL_RESET), true);
+  assert.equal(modelFetchReset('hub connection closed'), false);
   assert.equal(hubRetryDelayMs(1), 1000);
   assert.equal(hubRetryDelayMs(3), 4000);
   assert.equal(hubRetryDelayMs(20), 60_000);
@@ -567,6 +572,69 @@ test('a missing hub lock is waited for then used', async () => {
   };
   assert.equal(await (await runOneOff({ ctx, text: 'keep going' })).follow(), 'resumed');
   assert.equal(reads, 3);
+});
+
+test('a cut-off model response is sent again on the same session', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  const logs = [];
+  let connects = 0;
+  let sends = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: { sessions: { 111: 'live' } },
+    log: (line) => logs.push(line),
+    sleep: async () => {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => {
+      connects += 1;
+      return {
+        subscribe() { return () => {}; },
+        listen() {},
+        isOpen() { return true; },
+        close() {},
+        async command(name, payload, sessionId) {
+          if (name === 'session.get') return { ok: true, payload: { session: { sessionId: 'live' } } };
+          if (name === 'session.send_input') {
+            sends += 1;
+            sent.push([sessionId, payload.prompt, payload.delivery]);
+            if (sends === 1) return { ok: true, payload: { result: { text: MODEL_RESET } } };
+            return { ok: true, payload: { result: { text: 'done' } } };
+          }
+          return { ok: true, payload: {} };
+        },
+      };
+    },
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'done');
+  assert.equal(connects, 1);
+  assert.equal(sends, 2);
+  assert.equal(sent[0][0], 'live');
+  assert.equal(sent[1][0], 'live');
+  assert.equal(sent[1][1], 'generate the video');
+  assert.equal(sent[1][2], undefined);
+  assert.ok(logs.some((line) => /model response was cut off/.test(line)));
+});
+
+test('a cut-off model response from the cli is tried again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  let calls = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: {},
+    log() {},
+    sleep: async () => {},
+    skipHub: true,
+    runCline: async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, output: MODEL_RESET, error: 'cline exited 1' };
+      return { ok: true, output: 'the real answer' };
+    },
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'the real answer');
+  assert.equal(calls, 2);
 });
 
 test('a hub that stays down falls back to the cli', async () => {

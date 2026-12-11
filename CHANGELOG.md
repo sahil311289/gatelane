@@ -11,6 +11,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- A model reply that dies while its body is still being read is sent again on the same session. The chat does not show the raw socket error.
 - A dropped Telegram poll, Cline hub socket, or closed session reconnects on its own. The same message is carried out after the reconnect, including after sleep or a laptop restart. A hub that stays down still falls back to the CLI.
 - A closed Cline session is replaced. The next message opens a new session and is carried out, including when the queue calls that work finished or out of scope.
 - A task commit leaves `.gatelane` out, so shipping can check out the base branch after the bridge rewrites its state.

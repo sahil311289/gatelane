@@ -30,11 +30,20 @@ export function hubRetryDelayMs(failures) {
   return Math.min(60_000, 1000 * 2 ** Math.min(n - 1, 6));
 }
 
+// Cline (Bun) got a successful HTTP response from the model and then lost the
+// body. The hub socket is still up. The same prompt can be sent again.
+export function modelFetchReset(value) {
+  const msg = String(value?.message ?? value ?? '').trim();
+  if (!msg || msg.length > 500) return false;
+  return /failed to process successful response|socket connection was closed unexpectedly/i.test(msg);
+}
+
 // A dead socket, a timed-out command, or a reset. Not "session not found":
 // that is a live hub with a closed session, and the next message opens a new one.
+// A model body that was cut off is not a dead hub either.
 export function hubDropped(error) {
   const msg = String(error?.message ?? error ?? '');
-  if (!msg || /session not found/i.test(msg)) return false;
+  if (!msg || /session not found/i.test(msg) || modelFetchReset(msg)) return false;
   return /hub connection (failed|closed)|hub \S+ timed out|not connected|CLOSING|CLOSED|ECONNRESET|EPIPE|socket hang up|websocket/i.test(msg);
 }
 
@@ -311,7 +320,9 @@ export async function runHubTurn({ client, sessionId, prompt, delivery, onText, 
       attachments: { userImages: [], userFiles: [] },
     }, sessionId, { timeoutMs: null });
     const finalText = String(reply?.payload?.result?.text ?? '').trim();
-    return finalText || streamed.trim();
+    const text = finalText || streamed.trim();
+    if (modelFetchReset(text)) throw new Error(text);
+    return text;
   } finally {
     stop();
   }
