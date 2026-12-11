@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -44,6 +44,12 @@ test('only images from this run are collected', async () => {
 
 test('the limit keeps the newest', async () => {
   const dir = await dirWith({ '1.png': 'a', '2.png': 'b', '3.png': 'c' });
+  // Explicit times: a filesystem that stamps three writes in the same tick would
+  // otherwise make "newest" depend on directory order.
+  const base = Date.now() - 60_000;
+  await utimes(join(dir, '1.png'), new Date(base), new Date(base));
+  await utimes(join(dir, '2.png'), new Date(base + 10_000), new Date(base + 10_000));
+  await utimes(join(dir, '3.png'), new Date(base + 20_000), new Date(base + 20_000));
   const images = await collectEvidence(dir, { limit: 2 });
   assert.equal(images.length, 2);
   assert.deepEqual(images.map((i) => i.name), ['2.png', '3.png']);
@@ -116,10 +122,12 @@ test('each image is posted with its branch path as the caption', async () => {
   };
   const count = await postEvidence({ dir, telegram, caption: 'the docs tab' });
   assert.equal(count, 2);
-  assert.equal(posted[0].filename, 'shot.png');
-  assert.equal(posted[0].bytes, 9);
-  assert.match(posted[0].caption, /the docs tab · shot\.png/);
-  assert.match(posted[1].caption, /the docs tab · agent\/x\/nested\.png/);
+  // The files are posted oldest first, so read them by name: the write order is
+  // not something a filesystem has to preserve to the millisecond.
+  const byName = new Map(posted.map((image) => [image.filename, image]));
+  assert.equal(byName.get('shot.png').bytes, 9);
+  assert.match(byName.get('shot.png').caption, /the docs tab · shot\.png/);
+  assert.match(byName.get('nested.png').caption, /the docs tab · agent\/x\/nested\.png/);
 });
 
 test('a chat without photo support is skipped quietly', async () => {
