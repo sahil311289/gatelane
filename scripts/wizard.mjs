@@ -87,6 +87,8 @@ export async function runWizard({
   maxPolls = 200,
   seatDir = seatDirectory(),
   installEngineService = installLocalEngineService,
+  // Where the login service is written. Tests point it at a temp folder.
+  serviceHome = home,
   engineWaitMs = 90_000,
 } = {}) {
   if (!prompter) throw new Error('runWizard needs a prompter');
@@ -699,7 +701,7 @@ export async function runWizard({
               { defaultValue: true },
             );
             if (keep) {
-              const installed = await installEngineService({ engine: picked, binPath, runCommand });
+              const installed = await installEngineService({ engine: picked, binPath, runCommand, home: serviceHome });
               if (!installed.ok) {
                 prompter.warn(`${picked.label} could not be started: ${installed.error}`);
               } else {

@@ -3,6 +3,7 @@
 // (daemon.mjs): RunAtLoad, KeepAlive on a crash, a throttle, and its output in a
 // log we can read back when a task fails.
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -94,8 +95,11 @@ export async function installLocalEngineService({
   readFileImpl = readFile,
   writeFileImpl = writeFile,
   mkdirImpl = mkdir,
+  existsImpl = existsSync,
 } = {}) {
   if (!engine?.service) return { ok: false, error: `${engine?.label || 'That engine'} has no service to install` };
+  // A login item that points at nothing comes up, fails, and retries forever.
+  if (!binPath || !existsImpl(binPath)) return { ok: false, error: `cannot start ${engine.label}: ${binPath || 'no binary'} is not there` };
   if (platform !== 'darwin' && platform !== 'linux') {
     return { ok: false, unsupported: true, error: 'Automatic start is macOS and Linux only; start it by hand on this platform.' };
   }

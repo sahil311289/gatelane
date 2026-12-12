@@ -73,7 +73,7 @@ function commandLog() {
 test('installing writes the agent and loads it (macOS)', async () => {
   const homeDir = await mkdtemp(join(tmpdir(), 'gatelane-service-'));
   const { calls, runCommand } = commandLog();
-  const result = await installLocalEngineService({ engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand });
   assert.equal(result.ok, true);
   assert.equal(result.label, 'dev.gatelane.local.magnitude');
   assert.equal(result.path, launchAgentPath(homeDir, 'dev.gatelane.local.magnitude'));
@@ -85,7 +85,7 @@ test('installing writes the agent and loads it (macOS)', async () => {
 test('a second identical install does not bounce the service', async () => {
   const homeDir = await mkdtemp(join(tmpdir(), 'gatelane-service-'));
   const first = commandLog();
-  await installLocalEngineService({ engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: first.runCommand });
+  await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: first.runCommand });
   // Now the supervisor lists it, and the definition has not changed.
   const second = commandLog();
   const runCommand = (cmd, args) => {
@@ -94,16 +94,16 @@ test('a second identical install does not bounce the service', async () => {
     }
     return second.runCommand(cmd, args);
   };
-  const result = await installLocalEngineService({ engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand });
   assert.equal(result.already, true);
   assert.deepEqual(second.calls, []);
 });
 
 test('a changed definition is reloaded', async () => {
   const homeDir = await mkdtemp(join(tmpdir(), 'gatelane-service-'));
-  await installLocalEngineService({ engine: magnitude, binPath: '/old/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: commandLog().runCommand });
+  await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/old/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: commandLog().runCommand });
   const second = commandLog();
-  const result = await installLocalEngineService({ engine: magnitude, binPath: '/new/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: second.runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/new/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: second.runCommand });
   assert.equal(result.reloaded, true);
   assert.ok(!second.calls.some((call) => call.startsWith('launchctl bootout')), 'nothing was loaded under the new file yet');
   assert.match(await readFile(result.path, 'utf8'), /\/new\/magnitude/);
@@ -115,19 +115,34 @@ test('a supervisor that refuses is reported, not swallowed', async () => {
     if (cmd === 'launchctl' && args[0] === 'bootstrap') return { status: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error' };
     return { status: 0, stdout: '', stderr: '' };
   };
-  const result = await installLocalEngineService({ engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand });
   assert.equal(result.ok, false);
   assert.match(result.error, /Bootstrap failed/);
 });
 
+test('a login item pointing at no binary is refused', async () => {
+  const homeDir = await mkdtemp(join(tmpdir(), 'gatelane-service-'));
+  const result = await installLocalEngineService({
+    engine: magnitude,
+    binPath: '/usr/bin/tool-that-is-not-there',
+    platform: 'darwin',
+    home: homeDir,
+    uid: 501,
+    runCommand: commandLog().runCommand,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /is not there/);
+  await assert.rejects(readFile(launchAgentPath(homeDir, 'dev.gatelane.local.magnitude'), 'utf8'));
+});
+
 test('a platform with no user supervisor asks for a manual start', async () => {
-  const result = await installLocalEngineService({ engine: magnitude, binPath: '/opt/magnitude', platform: 'win32', home, runCommand: commandLog().runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/opt/magnitude', platform: 'win32', home, runCommand: commandLog().runCommand });
   assert.equal(result.ok, false);
   assert.equal(result.unsupported, true);
 });
 
 test('an engine with no service definition is refused', async () => {
-  const result = await installLocalEngineService({ engine: engineFor('ollama'), binPath: '/opt/ollama', runCommand: commandLog().runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true,  engine: engineFor('ollama'), binPath: '/opt/ollama', runCommand: commandLog().runCommand });
   assert.equal(result.ok, false);
 });
 
@@ -136,7 +151,7 @@ test('the status check says whether the service is installed and running', async
   const notYet = await localServiceStatus({ engine: magnitude, home: homeDir, platform: 'darwin', readFileImpl: async () => { throw new Error('missing'); } });
   assert.equal(notYet.installed, false);
 
-  await installLocalEngineService({ engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: commandLog().runCommand });
+  await installLocalEngineService({ existsImpl: () => true,  engine: magnitude, binPath: '/opt/magnitude', platform: 'darwin', home: homeDir, uid: 501, runCommand: commandLog().runCommand });
   const running = await localServiceStatus({
     engine: magnitude,
     home: homeDir,

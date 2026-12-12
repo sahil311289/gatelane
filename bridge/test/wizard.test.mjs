@@ -406,6 +406,7 @@ test('the wizard starts Magnitude and waits until it answers', async () => {
       return fallback(url);
     },
     engineWaitMs: 200,
+    serviceHome: home,
     installEngineService: async (args) => {
       installs.push(args);
       installed = true;
@@ -447,6 +448,7 @@ test('a server that answers but is not the engine is left alone', async () => {
       return fakeFetch()(url);
     },
     engineWaitMs: 0,
+    serviceHome: home,
     installEngineService: async (args) => {
       installs.push(args);
       return { ok: true, label: 'x' };
