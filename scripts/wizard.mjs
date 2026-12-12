@@ -14,6 +14,7 @@ import process from 'node:process';
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
 import { engineFor, engineForUrl, LOCAL_ENGINES, suggestBaseFor } from '../bridge/src/local.mjs';
+import { installLocalEngineService, waitForEngine } from '../bridge/src/local-service.mjs';
 import { maskSecret } from '../bridge/src/secrets.mjs';
 import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
 import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
@@ -85,6 +86,8 @@ export async function runWizard({
   licenseUrl,
   maxPolls = 200,
   seatDir = seatDirectory(),
+  installEngineService = installLocalEngineService,
+  engineWaitMs = 90_000,
 } = {}) {
   if (!prompter) throw new Error('runWizard needs a prompter');
 
@@ -684,6 +687,33 @@ export async function runWizard({
         prompter.warn(`Nothing answered at ${baseUrl}: ${check.error}`);
         const suggestion = suggestBaseFor(baseUrl);
         if (suggestion) prompter.info(`That server keeps its API at ${suggestion} — use that base URL.`);
+        // Nothing listening at all: we can start it and keep it up (no sudo). If
+        // something answers but not with a model list, leave that server alone.
+        if (picked?.service && !/^HTTP \d+/.test(String(check.error))) {
+          const binPath = commandPath(picked.service.command, runCommand);
+          if (!binPath) {
+            prompter.info(`${picked.label} is not on PATH yet: ${picked.start}.`);
+          } else {
+            const keep = await prompter.yesNo(
+              `Start ${picked.label} now and keep it running after a restart? (no sudo)`,
+              { defaultValue: true },
+            );
+            if (keep) {
+              const installed = await installEngineService({ engine: picked, binPath, runCommand });
+              if (!installed.ok) {
+                prompter.warn(`${picked.label} could not be started: ${installed.error}`);
+              } else {
+                prompter.ok(`Started ${picked.label} (${installed.label}); it comes back at login.`);
+                const ready = await waitForEngine({ baseUrl, fetchImpl, sleep, timeoutMs: engineWaitMs });
+                if (ready.ok) {
+                  prompter.ok(`Answering after ${Math.round(ready.waitedMs / 1000)}s.`);
+                  continue; // back round the loop, now with a model list to pick from
+                }
+                prompter.warn(`It did not answer within ${Math.round((ready.waitedMs || 0) / 1000)}s: ${ready.error}`);
+              }
+            }
+          }
+        }
         const retry = await prompter.yesNo('Try that URL again?', { defaultValue: true });
         if (!retry) break;
         baseUrl = await prompter.ask('Local model server URL', { defaultValue: suggestion || baseUrl });

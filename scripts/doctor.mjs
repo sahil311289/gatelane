@@ -15,6 +15,7 @@ import { queuePushEnabled } from '../bridge/src/git.mjs';
 import { workRepos } from '../bridge/src/repo.mjs';
 import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../bridge/src/probe.mjs';
 import { engineForUrl } from '../bridge/src/local.mjs';
+import { localServiceStatus } from '../bridge/src/local-service.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -173,6 +174,17 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
         check.ok ? `${check.models.length} model(s)` : check.error,
         check.ok ? '' : `Start the server${engine ? ` (${engine.start})` : ' (make local)'} and check the model name`,
       );
+      const service = await localServiceStatus({ engine });
+      if (service.installed) {
+        record(
+          service.running,
+          `${engine.label} service`,
+          service.running ? `running (${service.label})` : 'installed, not running',
+          service.running
+            ? ''
+            : `Start it again: ${process.platform === 'darwin' ? `launchctl bootstrap gui/$(id -u) ${service.path}` : `systemctl --user enable --now ${service.label}.service`} · log: ${service.logPath}`,
+        );
+      }
     }
   }
 

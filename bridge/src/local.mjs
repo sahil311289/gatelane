@@ -20,6 +20,9 @@ export const LOCAL_ENGINES = [
     note: 'runs models bigger than your VRAM by streaming them from RAM and SSD; the first request loads the model',
     docs: 'https://docs.magnitude.dev/api/overview',
     warm: (model) => `magnitude models load ${model}`,
+    // The wizard can start this for the user as a login service (no sudo). The
+    // binary is looked up on PATH; the shim survives Magnitude's self-updates.
+    service: { command: 'magnitude', args: ['serve'] },
   },
 ];
 

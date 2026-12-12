@@ -378,6 +378,87 @@ test('a bare Magnitude host is sent back with the /inference base', async () => 
   );
 });
 
+test('the wizard starts Magnitude and waits until it answers', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const installs = [];
+  let installed = false;
+  const started = [];
+  const fallback = fakeFetch({ models: ['qwen3-coder-30b'] });
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Which local engine?', 'magnitude'],
+    ['Start Magnitude now and keep it running after a restart?', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: async (url) => {
+      const string = String(url);
+      if (string.includes('/inference/v1/models')) {
+        if (!installed) throw new Error('connect ECONNREFUSED 127.0.0.1:10100');
+        started.push(string);
+        return fallback(url);
+      }
+      return fallback(url);
+    },
+    engineWaitMs: 200,
+    installEngineService: async (args) => {
+      installs.push(args);
+      installed = true;
+      return { ok: true, label: 'dev.gatelane.local.magnitude', path: '/Users/sam/Library/LaunchAgents/dev.gatelane.local.magnitude.plist' };
+    },
+    sleep: async () => {},
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  assert.equal(installs.length, 1, 'the engine was started once');
+  assert.equal(installs[0].engine.value, 'magnitude');
+  assert.ok(installs[0].binPath, 'the binary is looked up on PATH, not guessed');
+  assert.ok(started.some((url) => url === 'http://127.0.0.1:10100/inference/v1/models'), 'it waited for the real model list');
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.LOCAL_LLM_BASE_URL, 'http://127.0.0.1:10100/inference');
+  assert.equal(values.LOCAL_LLM_MODEL, 'qwen3-coder-30b', 'the model came from the server it just started');
+});
+
+test('a server that answers but is not the engine is left alone', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const installs = [];
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Which local engine?', 'magnitude'],
+    ['Try that URL again?', false],
+    ['Model id', 'qwen3-coder-30b'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: async (url) => {
+      const string = String(url);
+      if (string.includes('/models')) return { ok: false, status: 404, text: async () => 'not found' };
+      return fakeFetch()(url);
+    },
+    engineWaitMs: 0,
+    installEngineService: async (args) => {
+      installs.push(args);
+      return { ok: true, label: 'x' };
+    },
+    sleep: async () => {},
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  assert.deepEqual(installs, [], 'nothing is installed over a stranger on that port');
+});
+
 test('the queue can live in its own repo, away from the code', async () => {
   const workRepo = await gitRepo();
   const queueRepo = await gitRepo({ 'notes.md': 'queue goes here' });

@@ -80,6 +80,18 @@ bare host only bites outside the wizard. A bare `http://127.0.0.1:10100` answers
 404: the root is the app, and the API lives under `/inference`. `make doctor`
 names the engine once it answers.
 
+**Keeping it up.** When the wizard finds nothing on the port it offers to start
+Magnitude and keep it running, with no sudo: a launchd agent at
+`~/Library/LaunchAgents/dev.gatelane.local.magnitude.plist` on macOS, or a
+systemd user unit at `~/.config/systemd/user/dev.gatelane.local.magnitude.service`
+on Linux. It starts at login, comes back after a crash, and logs to
+`~/.gatelane/logs/magnitude.log`. `make doctor` says whether it is installed and
+running. Stop it with `launchctl bootout gui/$(id -u)/dev.gatelane.local.magnitude`
+(Linux: `systemctl --user disable --now dev.gatelane.local.magnitude.service`).
+A machine that must serve before anyone logs in needs Magnitude's own LaunchDaemon
+instead: it is in their CLI-only guide and needs `sudo`, so Gatelane never installs
+it for you.
+
 Two things to know:
 
 - **The first request loads the model** and can take a minute. Warm it before a
