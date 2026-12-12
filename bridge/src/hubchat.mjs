@@ -35,7 +35,13 @@ export function hubRetryDelayMs(failures) {
 export function modelFetchReset(value) {
   const msg = String(value?.message ?? value ?? '').trim();
   if (!msg || msg.length > 500) return false;
-  return /failed to process successful response|socket connection was closed unexpectedly/i.test(msg);
+  // Cline writes the whole error out as the reply, so it starts the message.
+  // Anchoring it keeps an answer that merely quotes this text from being thrown
+  // away and paid for again.
+  return (
+    /^failed to process successful response\b/i.test(msg) ||
+    /^(typeerror:\s*)?the socket connection was closed unexpectedly\b/i.test(msg)
+  );
 }
 
 // A dead socket, a timed-out command, or a reset. Not "session not found":

@@ -332,6 +332,14 @@ test('hubDropped is a dead socket, not a closed session', () => {
   assert.equal(hubDropped(new Error(MODEL_RESET)), false);
   assert.equal(modelFetchReset(MODEL_RESET), true);
   assert.equal(modelFetchReset('hub connection closed'), false);
+  // Cline writes the error as the whole reply. An answer that quotes the text
+  // is a real answer and must not be retried.
+  assert.equal(
+    modelFetchReset('The log said "Failed to process successful response" and then it recovered; here is the fix.'),
+    false,
+  );
+  assert.equal(modelFetchReset(`TypeError: The socket connection was closed unexpectedly (ECONNRESET)`), true);
+  assert.equal(modelFetchReset('I saw a socket connection was closed unexpectedly error in the log.'), false);
   assert.equal(hubRetryDelayMs(1), 1000);
   assert.equal(hubRetryDelayMs(3), 4000);
   assert.equal(hubRetryDelayMs(20), 60_000);
