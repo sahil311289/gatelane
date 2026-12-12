@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, runHubTurn } from '../src/hubchat.mjs';
+import { WAITING } from '../src/keepgoing.mjs';
 import { continueAfterDrop, runOneOff, steerAfterDrop } from '../src/runs.mjs';
 import { createTelegram } from '../src/telegram.mjs';
 
@@ -643,6 +644,101 @@ test('a cut-off model response from the cli is tried again', async () => {
   };
   assert.equal(await (await runOneOff({ ctx, text: 'generate the video' })).follow(), 'the real answer');
   assert.equal(calls, 2);
+});
+
+// A turn that did work and stopped without asking anything is continued on the
+// same session, so the chat does not fall asleep mid-task.
+function hubCtxFor(replies, { values = {}, logs = [] } = {}) {
+  const sent = [];
+  const listeners = new Set();
+  let index = 0;
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', ...values },
+    state: { sessions: { 111: 'live' } },
+    log: (line) => logs.push(line),
+    sleep: async () => {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      listen() {},
+      isOpen() {
+        return true;
+      },
+      close() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') return { ok: true, payload: { session: { sessionId: 'live' } } };
+        if (name === 'session.send_input') {
+          sent.push({ sessionId, prompt: payload.prompt, delivery: payload.delivery });
+          const reply = replies[Math.min(index, replies.length - 1)];
+          index += 1;
+          for (const listener of listeners) {
+            if (reply.tool) listener({ sessionId: 'live', event: 'tool.started', payload: { toolName: reply.tool } });
+          }
+          return { ok: true, payload: { result: { text: reply.text } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  return { ctx, sent };
+}
+
+test('a reply that stops without asking is continued on the same session', async () => {
+  const logs = [];
+  const { ctx, sent } = hubCtxFor(
+    [
+      { tool: 'run_command', text: 'I fixed the parser.' },
+      { text: `Anything else before I commit?\n${WAITING}` },
+    ],
+    { logs },
+  );
+  const reply = await (await runOneOff({ ctx, text: 'fix the parser' })).follow();
+  assert.equal(sent.length, 2, 'the first turn was continued');
+  assert.equal(sent[1].sessionId, 'live', 'same session, so it keeps its context');
+  assert.match(sent[1].prompt, /Keep going/);
+  assert.match(sent[1].prompt, new RegExp(WAITING));
+  assert.equal(reply, 'Anything else before I commit?', 'the marker is not shown to the user');
+  assert.ok(logs.some((line) => /keeping it going/.test(line)));
+});
+
+test('a reply that asks for an answer is not continued', async () => {
+  const { ctx, sent } = hubCtxFor([{ tool: 'read_file', text: `Which database?\n${WAITING}` }]);
+  const reply = await (await runOneOff({ ctx, text: 'set up storage' })).follow();
+  assert.equal(sent.length, 1);
+  assert.equal(reply, 'Which database?');
+});
+
+test('a reply that did no work is left alone', async () => {
+  const { ctx, sent } = hubCtxFor([{ text: 'Five tasks are approved; nothing is running.' }]);
+  const reply = await (await runOneOff({ ctx, text: 'status?' })).follow();
+  assert.equal(sent.length, 1, 'a plain answer is not a task to continue');
+  assert.match(reply, /Five tasks/);
+});
+
+test('a cloud model is nudged a few times, then the chat is handed back', async () => {
+  const replies = Array.from({ length: 10 }, () => ({ tool: 'run_command', text: 'Working on it.' }));
+  const { ctx, sent } = hubCtxFor(replies, { values: { MODEL_ORDER: 'openrouter' } });
+  const reply = await (await runOneOff({ ctx, text: 'do the thing' })).follow();
+  assert.equal(sent.length, 4, 'the first turn plus three nudges');
+  assert.match(reply, /Stopped without asking/);
+});
+
+test('a local model is not capped', async () => {
+  const replies = [
+    ...Array.from({ length: 5 }, () => ({ tool: 'run_command', text: 'Still working.' })),
+    { text: `Done. Anything else?\n${WAITING}` },
+  ];
+  const { ctx, sent } = hubCtxFor(replies, {
+    values: { MODEL_ORDER: 'local', LOCAL_LLM_BASE_URL: 'http://127.0.0.1:10100/inference' },
+  });
+  const reply = await (await runOneOff({ ctx, text: 'do the thing' })).follow();
+  assert.equal(sent.length, 6, 'it kept going past the cloud cap');
+  assert.equal(reply, 'Done. Anything else?');
+  assert.doesNotMatch(reply, /Stopped without asking/);
 });
 
 test('a hub that stays down falls back to the cli', async () => {

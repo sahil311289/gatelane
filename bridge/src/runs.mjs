@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, runCline } from './cline.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { evidenceDirFor, postEvidence, prepareEvidenceForBranch } from './evidence.mjs';
+import { asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
@@ -496,6 +497,7 @@ export function chatInstruction(values = {}) {
     CODE_RULE,
     'Their latest message is the task. Carry it out, including running the commands that produce the result they asked for.',
     'The queue lists other work. It does not replace, postpone, or narrow what they just asked. If they ask for something the queue calls finished or out of scope, do that thing anyway.',
+    `Stop only when you need an answer from them, and then end your message with the line ${WAITING}. A turn that ends without that line is continued for you, so do not stop between the steps of the work you were asked to do.`,
   ];
   if (repos.length) parts.push(`The code is in ${repos.join(', ')}.`);
   if (queue) parts.push(`The queue file is ${queue}.`);
@@ -713,7 +715,7 @@ async function ensureSession(ctx, client) {
   return sessionId;
 }
 
-async function speakOnSession(ctx, client, sessionId, text, live, delivery) {
+async function speakOnSession(ctx, client, sessionId, text, live, delivery, flags) {
   const previous = ctx.state?.childKill;
   if (ctx.state) {
     ctx.state.childKill = () => {
@@ -732,7 +734,10 @@ async function speakOnSession(ctx, client, sessionId, text, live, delivery) {
     prompt: text,
     delivery,
     onText: (delta) => live.push(delta),
-    onTool: (name) => live.tool(name),
+    onTool: (name) => {
+      if (flags) flags.sawTool = true;
+      live.tool(name);
+    },
   });
 }
 
@@ -746,7 +751,7 @@ export function steerAfterDrop(text) {
   return said ? `${lead}\n\n${said}` : lead;
 }
 
-async function runHubChat(ctx, text, live) {
+async function runHubChat(ctx, text, live, flags) {
   const sleep = sleepOf(ctx);
   const budget = Number.isFinite(Number(ctx.hubRetryBudgetMs)) ? Number(ctx.hubRetryBudgetMs) : 10 * 60 * 1000;
   const started = Date.now();
@@ -770,9 +775,17 @@ async function runHubChat(ctx, text, live) {
     try {
       const sessionId = await ensureSession(ctx, client);
       const reused = Boolean(before && before === sessionId);
-      const prompt = droppedOnce && !reused ? continueAfterDrop(text) : droppedOnce && reused ? steerAfterDrop(text) : text;
+      // A replaced session has no memory of the task, so it is told to pick the
+      // work up from the repository instead of starting cold.
+      const prompt = replacedSession
+        ? continueAfterDrop(text)
+        : droppedOnce
+          ? reused
+            ? steerAfterDrop(text)
+            : continueAfterDrop(text)
+          : text;
       const delivery = droppedOnce && reused ? 'steer' : undefined;
-      return await speakOnSession(ctx, client, sessionId, prompt, live, delivery);
+      return await speakOnSession(ctx, client, sessionId, prompt, live, delivery, flags);
     } catch (error) {
       if (ctx.state?.hubCancel || ctx.state?.stopping) return '';
       if (sessionMissing(error) && !replacedSession) {
@@ -835,25 +848,44 @@ async function runConversation(ctx, text) {
   const startedAt = Date.now();
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
   const live = liveReply(ctx.telegram);
+  const limit = keepGoingLimit(ctx.values);
+  const viaHub = !(ctx.skipHub ?? Boolean(ctx.runCline));
+  const flags = { sawTool: false };
+  let nudges = 0;
+  let waiting = false;
   let pending = String(text ?? '').trim();
   let last = '';
   while (pending) {
     const current = pending;
     let speech = null;
-    if (!(ctx.skipHub ?? Boolean(ctx.runCline))) {
+    flags.sawTool = false;
+    if (viaHub) {
       try {
-        speech = await runHubChat(ctx, current, live);
+        speech = await runHubChat(ctx, current, live, flags);
       } catch (error) {
         speech = null;
         ctx.log?.(`hub chat failed: ${error?.message ?? error}`);
       }
     }
-    if (ctx.state?.hubCancel || ctx.state?.stopping) last = '';
+    const cancelled = Boolean(ctx.state?.hubCancel || ctx.state?.stopping);
+    waiting = asksForUser(speech);
+    if (cancelled) last = '';
     else if (speech == null) last = await runCliChat(ctx, current);
-    else last = speech || 'The model finished without a reply of its own.';
-    pending = String(ctx.state?.pendingSteer ?? '').trim();
+    else last = stripWaiting(speech) || 'The model finished without a reply of its own.';
+    let next = String(ctx.state?.pendingSteer ?? '').trim();
     if (ctx.state) ctx.state.pendingSteer = '';
+    // A turn that did work and then stopped without asking anything is continued,
+    // on the same session, until it either asks or runs out of allowance. A local
+    // model is free, so there the allowance is unlimited.
+    if (!next && viaHub && speech && flags.sawTool && !waiting && !cancelled && nudges < limit) {
+      nudges += 1;
+      ctx.log?.(`reply asked nothing; keeping it going (${Number.isFinite(limit) ? `${nudges}/${limit}` : `nudge ${nudges}`})`);
+      next = keepGoingPrompt();
+    }
+    pending = next;
   }
+  const handedBack = viaHub && !waiting && Number.isFinite(limit) && nudges >= limit && limit > 0;
+  if (handedBack) last = `${last}\n\n${handedBackNote}`.trim();
   const shown = await live.finish(last);
   const captured = await postRunMedia(ctx, { sinceMs: startedAt, caption: String(text ?? '').trim().slice(0, 40) });
   const note = captured ? `${captured} screenshot${captured === 1 ? '' : 's'} posted.` : '';

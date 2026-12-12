@@ -11,6 +11,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Fixed
 
+- A chat turn that did work and then stopped without asking anything is continued on the same session instead of going quiet. The model ends a message with `WAITING ON YOU` when it needs an answer; that line is stripped before the message reaches the chat. A local model is continued without a limit because it costs nothing to run; a cloud model gets three nudges (`KEEP_GOING_NUDGES`), then the chat is handed back with a note.
+- When a Cline session has to be replaced, the work continues from the repository instead of starting cold: the first message in the new session says so.
 - A model reply that dies while its body is still being read is sent again on the same session. The chat does not show the raw socket error.
 - A dropped Telegram poll, Cline hub socket, or closed session reconnects on its own. The same message is carried out after the reconnect, including after sleep or a laptop restart. A hub that stays down still falls back to the CLI.
 - A closed Cline session is replaced. The next message opens a new session and is carried out, including when the queue calls that work finished or out of scope.
