@@ -114,7 +114,23 @@ test('a local server url gets one /v1, never two', () => {
   assert.equal(normalizeBaseUrl('http://localhost:11434'), 'http://localhost:11434/v1');
   assert.equal(normalizeBaseUrl('http://localhost:11434/'), 'http://localhost:11434/v1');
   assert.equal(normalizeBaseUrl('http://localhost:11434/v1'), 'http://localhost:11434/v1');
+  // Magnitude keeps its OpenAI API under /inference, so that path has to survive.
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:10100/inference'), 'http://127.0.0.1:10100/inference/v1');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:10100/inference/v1'), 'http://127.0.0.1:10100/inference/v1');
   assert.equal(normalizeBaseUrl(''), '');
+});
+
+test('a Magnitude base is probed at its own /inference path', async () => {
+  const seen = [];
+  const check = await checkLocalModel('http://127.0.0.1:10100/inference', '', {
+    fetchImpl: async (url) => {
+      seen.push(String(url));
+      return json({ data: [{ id: 'qwen3-coder-30b' }] });
+    },
+  });
+  assert.deepEqual(seen, ['http://127.0.0.1:10100/inference/v1/models']);
+  assert.deepEqual(check.models, ['qwen3-coder-30b']);
+  assert.equal(check.ok, true);
 });
 
 test('a local model is checked for reachability and for the named model', async () => {

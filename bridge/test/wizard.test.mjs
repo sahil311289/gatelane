@@ -20,9 +20,14 @@ import { readEnvFile, writeEnvFile } from '../src/env.mjs';
 // and fails loudly if the wizard asks something unexpected.
 function scripted(answers) {
   const asked = [];
-  const answerFor = (label) => {
+  // `queue` is for a question asked twice in one run (a URL that is refused and
+  // then typed again): each array entry answers one asking. Everywhere else an
+  // array is a real answer, such as the list chooseMany picks from.
+  const answerFor = (label, { queue = false } = {}) => {
     for (const [match, value] of answers) {
-      if (label.includes(match)) return value;
+      if (!label.includes(match)) continue;
+      if (queue && Array.isArray(value)) return value.length > 1 ? value.shift() : value[0];
+      return value;
     }
     return undefined;
   };
@@ -43,7 +48,7 @@ function scripted(answers) {
       asked.push(`fail:${message}`);
     },
     async ask(label, { defaultValue = '' } = {}) {
-      const value = answerFor(label);
+      const value = answerFor(label, { queue: true });
       return value === undefined ? defaultValue : value;
     },
     async secret(label) {
@@ -90,9 +95,10 @@ function hostCommand(cmd, args, opts) {
 }
 
 // One fake server for Telegram, OpenRouter and a local model.
-function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
+function fakeFetch({ chatId = 8614315, openRouter = true, models = ['qwen2.5-coder:7b'], seen = null } = {}) {
   return async (url) => {
     const string = String(url);
+    seen?.push(string);
     const respond = (body, status = 200) => ({
       ok: status >= 200 && status < 300,
       status,
@@ -116,7 +122,7 @@ function fakeFetch({ chatId = 8614315, openRouter = true } = {}) {
       return respond({ data: [{ id: 'anthropic/claude-sonnet-4.5' }] });
     }
     if (string.includes('/models')) {
-      return respond({ data: [{ id: 'qwen2.5-coder:7b' }] });
+      return respond({ data: models.map((id) => ({ id })) });
     }
     if (string.includes('/v1/free')) {
       return respond({ ok: true, free: true, allowedExtra: 0, maxBridges: 1, blocked: false });
@@ -297,6 +303,78 @@ test('a key is echoed as its first and last four characters, never whole', async
   assert.ok(
     !prompter.asked.some((line) => line.includes('sk-or-v1-abcdefghijklmnop')),
     'the whole OpenRouter key is never printed',
+  );
+});
+
+test('Magnitude is saved with its own base URL and the model its server lists', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const seen = [];
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Which local engine?', 'magnitude'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch({ models: ['qwen3-coder-30b'], seen }),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.MODEL_ORDER, 'local');
+  assert.equal(
+    values.LOCAL_LLM_BASE_URL,
+    'http://127.0.0.1:10100/inference',
+    'the engine default, not the bare host or the app root',
+  );
+  assert.equal(values.LOCAL_LLM_MODEL, 'qwen3-coder-30b', 'picked from the server list');
+  assert.ok(
+    seen.includes('http://127.0.0.1:10100/inference/v1/models'),
+    'the check goes to the path Magnitude serves',
+  );
+});
+
+test('a bare Magnitude host is sent back with the /inference base', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const seen = [];
+  const fallback = fakeFetch({ models: ['qwen3-coder-30b'], seen });
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Which local engine?', 'magnitude'],
+    // The mistake: the app root, which answers 404. The retry takes the base.
+    ['Local model server URL', ['http://127.0.0.1:10100', 'http://127.0.0.1:10100/inference']],
+    ['Try that URL again?', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: async (url) => {
+      const string = String(url);
+      seen.push(string);
+      if (string.includes('10100/v1/models')) {
+        return { ok: false, status: 404, text: async () => 'not found' };
+      }
+      return fallback(url);
+    },
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.LOCAL_LLM_BASE_URL, 'http://127.0.0.1:10100/inference');
+  assert.equal(values.LOCAL_LLM_MODEL, 'qwen3-coder-30b');
+  assert.ok(
+    prompter.asked.includes('info:That server keeps its API at http://127.0.0.1:10100/inference — use that base URL.'),
+    'the wizard says which base to use instead of a bare 404',
   );
 });
 

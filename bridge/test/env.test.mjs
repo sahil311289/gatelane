@@ -78,6 +78,19 @@ test('envSummary masks the secrets to their first and last four characters', () 
   assert.match(text, /Chat id:\(not set\)/);
 });
 
+test('the local model line names the engine answering it', () => {
+  const rows = (values) => envSummary(values).map(([k, v]) => `${k}:${v}`).join('|');
+  assert.match(
+    rows({ LOCAL_LLM_BASE_URL: 'http://127.0.0.1:10100/inference', LOCAL_LLM_MODEL: 'qwen3-coder-30b' }),
+    /Local model:qwen3-coder-30b on Magnitude/,
+  );
+  assert.match(
+    rows({ LOCAL_LLM_BASE_URL: 'http://localhost:11434', LOCAL_LLM_MODEL: 'qwen2.5-coder:7b' }),
+    /Local model:qwen2.5-coder:7b on Ollama/,
+  );
+  assert.match(rows({ LOCAL_LLM_BASE_URL: 'http://localhost:1234', LOCAL_LLM_MODEL: 'x' }), /Local model:x\|/);
+});
+
 test('a task-source token is masked, and only listed when that source is in use', () => {
   const rows = (values) => envSummary(values).map(([k, v]) => `${k}:${v}`).join('|');
   assert.match(rows({ TASK_SOURCE: 'github', GITHUB_TOKEN: 'ghp_abcdefghijklmnopqrst' }), /GitHub token:ghp_…qrst/);

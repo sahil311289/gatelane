@@ -51,11 +51,51 @@ card and the container toolkit installed. On macOS there is no GPU passthrough i
 Docker; either run Ollama natively (`brew install ollama && ollama serve`) and keep
 `LOCAL_LLM_BASE_URL=http://localhost:11434`, or accept CPU speed.
 
+
+## Magnitude: a bigger model on the same laptop
+
+Magnitude (https://magnitude.dev) is an inference engine that splits a
+mixture-of-experts model across VRAM, RAM and SSD, and prefetches the experts each
+token needs. That lets an everyday Mac or PC run a model several times larger than
+its memory would otherwise hold. It is Apache-2.0, and gatelane does not install
+it for you.
+
+```sh
+# install it from magnitude.dev, then:
+magnitude serve                     # the API comes up on port 10100
+magnitude models pull <model-id>    # or pick one in its app
+magnitude models list               # the ids that are ready
+```
+
+Point Gatelane at its OpenAI API. The base URL carries a path, not just a port:
+
+```sh
+MODEL_ORDER=local
+LOCAL_LLM_BASE_URL=http://127.0.0.1:10100/inference
+LOCAL_LLM_MODEL=<the exact id from `magnitude models list`>
+```
+
+`make wizard` offers Magnitude by name and fills that base URL in, so typing the
+bare host only bites outside the wizard. A bare `http://127.0.0.1:10100` answers
+404: the root is the app, and the API lives under `/inference`. `make doctor`
+names the engine once it answers.
+
+Two things to know:
+
+- **The first request loads the model** and can take a minute. Warm it before a
+  task with `magnitude models load <model-id>`, or the first task eats that time.
+- **Only the exact id works.** Magnitude rejects display names, so copy the id from
+  `models list`, not the name shown in its app.
+
+Magnitude and Ollama are interchangeable from Gatelane's side: both speak
+`{base}/v1/chat/completions` and `{base}/v1/models`. Pick Magnitude when the model
+you want does not fit in memory, Ollama when you want one `make local` command.
+
 ## Any OpenAI-compatible server works
 
 The bridge only calls `POST {base}/v1/chat/completions` and reads
 `choices[0].message.content`, and `GET {base}/v1/models` to check. So llama.cpp's
-server, LM Studio, vLLM, text-generation-webui and friends all work:
+server, Magnitude, LM Studio, vLLM, text-generation-webui and friends all work:
 
 ```sh
 LOCAL_LLM_BASE_URL=http://localhost:8080    # /v1 is added for you if missing

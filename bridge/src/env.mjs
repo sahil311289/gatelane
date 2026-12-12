@@ -4,6 +4,7 @@
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { maxBridges } from './rules.mjs';
+import { engineLabel } from './local.mjs';
 import { maskSecret } from './secrets.mjs';
 
 export const ENV_KEYS = [
@@ -169,6 +170,14 @@ function repoSummary(values) {
   return values.AGENT_REPO || '(not set)';
 }
 
+// The model name, and which engine answers it, so a summary names what is
+// actually doing the thinking.
+function localModelSummary(values) {
+  const model = values.LOCAL_LLM_MODEL || '(not set)';
+  const engine = engineLabel(values.LOCAL_LLM_BASE_URL);
+  return engine ? `${model} on ${engine}` : model;
+}
+
 export function envSummary(values) {
   const mask = (v) => maskSecret(v) || '(not set)';
   const rows = [
@@ -191,7 +200,7 @@ export function envSummary(values) {
     ['Auto updates', 'off'],
     ['Merging', values.PR_MODE === 'true' ? 'pull request' : 'local merge'],
     ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
-    ['Local model', values.LOCAL_LLM_MODEL || '(not set)'],
+    ['Local model', localModelSummary(values)],
     ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
     ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
     ['Evidence dir', `${values.EVIDENCE_DIR || 'evidence'} in the queue repo`],

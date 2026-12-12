@@ -78,7 +78,9 @@ than one that runs it once at the end. Say so in the task if it matters.
 
 ## Choosing a local model
 
-`make local` starts Ollama and pulls `qwen2.5-coder:7b`. Good defaults by hardware:
+`make local` starts Ollama and pulls `qwen2.5-coder:7b`. If the model you want is
+larger than your memory, `docs/local-llm.md` shows the Magnitude setup, which
+Gatelane treats as another OpenAI-compatible local server. Good defaults by hardware:
 
 | Hardware | Model | Expectation |
 |---|---|---|

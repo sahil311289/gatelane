@@ -14,6 +14,7 @@ import { isGitRepo, queueSections, looksLikeQueue } from '../bridge/src/detect.m
 import { queuePushEnabled } from '../bridge/src/git.mjs';
 import { workRepos } from '../bridge/src/repo.mjs';
 import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../bridge/src/probe.mjs';
+import { engineForUrl } from '../bridge/src/local.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -165,11 +166,12 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
         continue;
       }
       const check = await checkLocalModel(base, values.LOCAL_LLM_MODEL ?? '', { fetchImpl });
+      const engine = engineForUrl(base);
       record(
         check.ok,
-        `local model at ${normalizeBaseUrl(base)}`,
+        `local model at ${normalizeBaseUrl(base)}${engine ? ` (${engine.label})` : ''}`,
         check.ok ? `${check.models.length} model(s)` : check.error,
-        check.ok ? '' : 'Start the server (make local) and check the model name',
+        check.ok ? '' : `Start the server${engine ? ` (${engine.start})` : ' (make local)'} and check the model name`,
       );
     }
   }

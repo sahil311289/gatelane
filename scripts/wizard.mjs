@@ -13,6 +13,7 @@ import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
+import { engineFor, engineForUrl, LOCAL_ENGINES, suggestBaseFor } from '../bridge/src/local.mjs';
 import { maskSecret } from '../bridge/src/secrets.mjs';
 import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
 import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
@@ -651,10 +652,28 @@ export async function runWizard({
 
   if (mode === 'local' || mode === 'both') {
     let baseUrl = values.LOCAL_LLM_BASE_URL ?? '';
-    if (!baseUrl) {
+    const savedEngine = engineForUrl(baseUrl);
+    const picked = engineFor(
+      await prompter.choice(
+        'Which local engine?',
+        [
+          ...LOCAL_ENGINES.map((engine) => ({ value: engine.value, label: engine.label, hint: engine.note })),
+          { value: 'other', label: 'Another OpenAI-compatible server', hint: 'LM Studio, vLLM, llama.cpp, ...' },
+        ],
+        { defaultValue: savedEngine?.value || 'ollama' },
+      ),
+    );
+    if (picked) {
+      prompter.info(`${picked.label}: ${picked.start}.`);
+      prompter.info(`Its OpenAI base URL is ${picked.base}${picked.docs ? ` — ${picked.docs}` : ''}.`);
+    } else {
       prompter.info('Ollama listens on http://localhost:11434. `make local` starts one with Docker.');
+    }
+    // A saved URL wins on a re-run, unless the engine itself changed.
+    const engineChanged = Boolean(picked && savedEngine && picked.value !== savedEngine.value);
+    if (!baseUrl || engineChanged) {
       baseUrl = await prompter.ask('Local model server URL', {
-        defaultValue: 'http://localhost:11434',
+        defaultValue: picked?.base || baseUrl || 'http://localhost:11434',
         validate: (v) => (/^https?:\/\//.test(v) ? null : 'Needs http:// or https://'),
       });
     }
@@ -663,9 +682,11 @@ export async function runWizard({
       const check = await checkLocalModel(baseUrl, '', { fetchImpl });
       if (!check.ok) {
         prompter.warn(`Nothing answered at ${baseUrl}: ${check.error}`);
+        const suggestion = suggestBaseFor(baseUrl);
+        if (suggestion) prompter.info(`That server keeps its API at ${suggestion} — use that base URL.`);
         const retry = await prompter.yesNo('Try that URL again?', { defaultValue: true });
         if (!retry) break;
-        baseUrl = await prompter.ask('Local model server URL', { defaultValue: baseUrl });
+        baseUrl = await prompter.ask('Local model server URL', { defaultValue: suggestion || baseUrl });
         continue;
       }
       if (check.models.length) {
@@ -683,6 +704,7 @@ export async function runWizard({
     }
     values.LOCAL_LLM_BASE_URL = baseUrl;
     values.LOCAL_LLM_MODEL = model;
+    if (picked?.warm && model) prompter.info(`Load it before your first task: ${picked.warm(model)}`);
   }
 
   values.MODEL_ORDER = mode === 'both' ? 'local,openrouter' : mode;
