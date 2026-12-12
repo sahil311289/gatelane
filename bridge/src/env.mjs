@@ -4,6 +4,7 @@
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { maxBridges } from './rules.mjs';
+import { maskSecret } from './secrets.mjs';
 
 export const ENV_KEYS = [
   'TELEGRAM_BOT_TOKEN',
@@ -169,14 +170,10 @@ function repoSummary(values) {
 }
 
 export function envSummary(values) {
-  const mask = (v) => {
-    const s = String(v ?? '');
-    if (!s) return '(not set)';
-    if (s.length <= 8) return `${s.slice(0, 2)}…`;
-    return `${s.slice(0, 4)}…${s.slice(-4)}`;
-  };
-  return [
+  const mask = (v) => maskSecret(v) || '(not set)';
+  const rows = [
     ['Bot token', mask(values.TELEGRAM_BOT_TOKEN)],
+    ['OpenRouter key', mask(values.OPENROUTER_API_KEY)],
     ['Chat id', values.TELEGRAM_CHAT_ID || '(not set)'],
     ['Repo', repoSummary(values)],
     ['Queue repo', values.QUEUE_REPO || '(same as the work repo)'],
@@ -199,4 +196,8 @@ export function envSummary(values) {
     ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
     ['Evidence dir', `${values.EVIDENCE_DIR || 'evidence'} in the queue repo`],
   ];
+  // The task-source tokens only appear when that source is in use.
+  if (values.TASK_SOURCE === 'github') rows.push(['GitHub token', mask(values.GITHUB_TOKEN)]);
+  if (values.TASK_SOURCE === 'jira') rows.push(['Jira token', mask(values.JIRA_API_TOKEN)]);
+  return rows;
 }

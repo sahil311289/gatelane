@@ -13,6 +13,7 @@ import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
+import { maskSecret } from '../bridge/src/secrets.mjs';
 import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
 import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
@@ -140,7 +141,7 @@ export async function runWizard({
   prompter.info('BotFather in Telegram: /newbot, then copy the token it gives you.');
   let token = values.TELEGRAM_BOT_TOKEN ?? '';
   if (token) {
-    const keep = await prompter.yesNo('Keep the token already saved?', { defaultValue: true });
+    const keep = await prompter.yesNo(`Keep the token already saved (${maskSecret(token)})?`, { defaultValue: true });
     if (!keep) token = '';
   }
   while (!token) {
@@ -173,6 +174,7 @@ export async function runWizard({
     await rememberFreeMark(seatDir, token);
   }
   values.TELEGRAM_BOT_TOKEN = token;
+  prompter.info(`Bot token ${maskSecret(token)}`);
 
   // 3. chat id -------------------------------------------------------------
   prompter.step(3, STEPS, 'Your chat id');
@@ -456,7 +458,7 @@ export async function runWizard({
   if (sourceKind === 'github') {
     let ghToken = values.GITHUB_TOKEN ?? '';
     if (ghToken) {
-      const keep = await prompter.yesNo('Keep the GitHub token already saved?', { defaultValue: true });
+      const keep = await prompter.yesNo(`Keep the GitHub token already saved (${maskSecret(ghToken)})?`, { defaultValue: true });
       if (!keep) ghToken = '';
     }
     if (!ghToken) {
@@ -466,6 +468,7 @@ export async function runWizard({
       });
     }
     values.GITHUB_TOKEN = ghToken;
+    prompter.info(`GitHub token ${maskSecret(ghToken)}`);
     values.GITHUB_REPO = await prompter.ask('Repo to read tasks from (owner/name)', {
       defaultValue: values.GITHUB_REPO || values.AGENT_REPO.split('/').slice(-2).join('/'),
       validate: (v) => (/^[\w.-]+\/[\w.-]+$/.test(v) ? null : 'Use owner/name'),
@@ -508,7 +511,7 @@ export async function runWizard({
     values.JIRA_EMAIL = await prompter.ask('Jira email', { defaultValue: values.JIRA_EMAIL || '' });
     let jiraToken = values.JIRA_API_TOKEN ?? '';
     if (jiraToken) {
-      const keep = await prompter.yesNo('Keep the Jira token already saved?', { defaultValue: true });
+      const keep = await prompter.yesNo(`Keep the Jira token already saved (${maskSecret(jiraToken)})?`, { defaultValue: true });
       if (!keep) jiraToken = '';
     }
     if (!jiraToken) {
@@ -517,6 +520,7 @@ export async function runWizard({
       });
     }
     values.JIRA_API_TOKEN = jiraToken;
+    prompter.info(`Jira token ${maskSecret(jiraToken)}`);
     prompter.info('Checking the Jira credentials...');
     const jiraCheck = await checkJira(values.JIRA_BASE_URL, values.JIRA_EMAIL, values.JIRA_API_TOKEN, {
       fetchImpl,
@@ -570,7 +574,7 @@ export async function runWizard({
     let key = values.OPENROUTER_API_KEY ?? '';
     let keyLimit = null;
     if (key) {
-      const keep = await prompter.yesNo('Keep the OpenRouter key already saved?', { defaultValue: true });
+      const keep = await prompter.yesNo(`Keep the OpenRouter key already saved (${maskSecret(key)})?`, { defaultValue: true });
       if (!keep) key = '';
       else {
         const saved = await checkOpenRouter(key, { fetchImpl });
@@ -593,6 +597,7 @@ export async function runWizard({
       keyLimit = check.limit;
     }
     values.OPENROUTER_API_KEY = key;
+    prompter.info(`OpenRouter key ${maskSecret(key)}`);
 
     const budgetDefault =
       values.OPENROUTER_KEY_LIMIT || (keyLimit == null || keyLimit === '' ? '' : String(keyLimit));

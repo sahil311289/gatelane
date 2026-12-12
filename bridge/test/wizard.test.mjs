@@ -268,6 +268,38 @@ test('the local model path is validated against the running server', async () =>
   assert.equal(values.OPENROUTER_API_KEY, undefined, 'no cloud key is asked for');
 });
 
+test('a key is echoed as its first and last four characters, never whole', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const token = '123456789:AAHsecret-token-value-wxyz';
+  const prompter = scripted([
+    ['Token', token],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', 'sk-or-v1-abcdefghijklmnop'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  const infos = prompter.asked.filter((line) => line.startsWith('info:'));
+  assert.ok(
+    infos.includes(`info:Bot token ${token.slice(0, 4)}…${token.slice(-4)}`),
+    'the bot token is shown as its first and last four characters',
+  );
+  assert.ok(infos.includes('info:OpenRouter key sk-o…mnop'));
+  assert.ok(!prompter.asked.some((line) => line.includes(token)), 'the whole token is never printed');
+  assert.ok(
+    !prompter.asked.some((line) => line.includes('sk-or-v1-abcdefghijklmnop')),
+    'the whole OpenRouter key is never printed',
+  );
+});
+
 test('the queue can live in its own repo, away from the code', async () => {
   const workRepo = await gitRepo();
   const queueRepo = await gitRepo({ 'notes.md': 'queue goes here' });

@@ -31,6 +31,17 @@ const SECRET_MARKERS = [
   /\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}\b/, // Telegram bot token
 ];
 
+// Show enough of a key to recognise it, never enough to use it: the first and
+// last four characters, everything between them hidden. A value too short to
+// hide anything is not shown at all.
+export function maskSecret(value, { keep = 4 } = {}) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  const edge = Math.max(1, Number(keep) || 4);
+  if (text.length <= edge * 2) return '•'.repeat(Math.min(8, text.length));
+  return `${text.slice(0, edge)}…${text.slice(-edge)}`;
+}
+
 // Path-only check: cheap, no file read, catches the files that always matter.
 export function looksLikeSecretPath(path) {
   const value = String(path ?? '').trim();

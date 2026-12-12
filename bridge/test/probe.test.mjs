@@ -21,6 +21,29 @@ test('the bot url is built once, in one place', () => {
   assert.equal(telegramBotUrl('123:abc', 'getMe'), 'https://api.telegram.org/bot123:abc/getMe');
 });
 
+test('a token never comes back whole in an error', async () => {
+  const token = '123456789:AAHsecretvalue-wxyz';
+  const thrown = await getMe(token, {
+    fetchImpl: async (url) => {
+      throw new Error(`Failed to parse URL from ${url}`);
+    },
+  });
+  assert.equal(thrown.ok, false);
+  assert.ok(!thrown.error.includes(token), 'the token is not echoed');
+  assert.match(thrown.error, /1234…wxyz/);
+
+  const rejected = await getMe(token, {
+    fetchImpl: async () => ({
+      ok: false,
+      status: 404,
+      text: async () => JSON.stringify({ ok: false, description: `Not Found ${token}` }),
+    }),
+  });
+  assert.equal(rejected.ok, false);
+  assert.ok(!rejected.error.includes(token));
+  assert.match(rejected.error, /1234…wxyz/);
+});
+
 test('getMe reports the bot, and a rejection is not silent', async () => {
   const ok = await getMe('123:abc', {
     fetchImpl: async () => json({ ok: true, result: { username: 'gatelane_bot', first_name: 'Gatelane' } }),

@@ -68,10 +68,19 @@ test('readEnvFile returns empty values when the file is missing', async () => {
   assert.deepEqual(back.values, {});
 });
 
-test('envSummary masks the secrets', () => {
+test('envSummary masks the secrets to their first and last four characters', () => {
   const rows = envSummary({ TELEGRAM_BOT_TOKEN: '123456789:AAHsecretvalue', OPENROUTER_API_KEY: 'sk-or-1234567890' });
   const text = rows.map(([k, v]) => `${k}:${v}`).join('|');
   assert.ok(!text.includes('AAHsecretvalue'));
   assert.ok(!text.includes('sk-or-1234567890'));
+  assert.match(text, /Bot token:1234…alue/);
+  assert.match(text, /OpenRouter key:sk-o…7890/);
   assert.match(text, /Chat id:\(not set\)/);
+});
+
+test('a task-source token is masked, and only listed when that source is in use', () => {
+  const rows = (values) => envSummary(values).map(([k, v]) => `${k}:${v}`).join('|');
+  assert.match(rows({ TASK_SOURCE: 'github', GITHUB_TOKEN: 'ghp_abcdefghijklmnopqrst' }), /GitHub token:ghp_…qrst/);
+  assert.match(rows({ TASK_SOURCE: 'jira', JIRA_API_TOKEN: 'ATATTsecretvalue-9876' }), /Jira token:ATAT…9876/);
+  assert.doesNotMatch(rows({ TASK_SOURCE: 'file', GITHUB_TOKEN: 'ghp_abcdefghijklmnopqrst' }), /GitHub token/);
 });

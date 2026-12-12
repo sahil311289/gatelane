@@ -72,8 +72,11 @@ from an outside tracker, that tracker's content is untrusted input.
 - No telemetry of our own. The only outbound calls are Telegram, your model
   provider, and (if you enable them) GitHub or Jira.
 - No shell on a socket. The bot is a local long-poll; there is no port to expose.
-- No credentials in logs. Tokens are masked in the wizard summary and never printed
-  by doctor.
+- No credentials in logs. Every key the wizard takes - bot token, OpenRouter, GitHub,
+  Jira - is echoed back as its first and last four characters only, and the summary
+  shows the same masked form. A key too short to hide anything is shown as dots.
+  Typed characters are never on screen. Doctor never prints a key, and a token that
+  comes back inside a Telegram error is masked before it reaches the chat.
 
 ## Two switches that stop the worst accidents
 

@@ -1,6 +1,8 @@
 // Live checks against Telegram, OpenRouter and a local model server. The wizard
 // and doctor share them so a value is verified in exactly one place.
 
+import { maskSecret } from './secrets.mjs';
+
 const TELEGRAM_API = 'https://api.telegram.org';
 const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 const DEFAULT_HEADERS = { 'user-agent': 'gatelane-wizard' };
@@ -18,6 +20,16 @@ export function telegramBotUrl(token, method) {
   return `${TELEGRAM_API}/bot${token}/${method}`;
 }
 
+// A token sits inside a Telegram URL, so a fetch error can quote it back
+// ("Failed to parse URL from https://api.telegram.org/bot123:abc/getMe").
+// Nothing that reaches the chat or a log may carry it whole.
+function redactToken(text, token) {
+  const clean = String(token ?? '').trim();
+  const value = String(text ?? '');
+  if (!clean || !value.includes(clean)) return value;
+  return value.split(clean).join(maskSecret(clean));
+}
+
 export async function getMe(token, { fetchImpl = fetch } = {}) {
   const clean = String(token ?? '').trim();
   if (!clean) return { ok: false, error: 'no token' };
@@ -25,11 +37,11 @@ export async function getMe(token, { fetchImpl = fetch } = {}) {
     const response = await fetchImpl(telegramBotUrl(clean, 'getMe'), { headers: DEFAULT_HEADERS });
     const { body } = await jsonOrError(response);
     if (!response.ok || !body?.ok) {
-      return { ok: false, error: body?.description ?? `HTTP ${response.status}` };
+      return { ok: false, error: redactToken(body?.description ?? `HTTP ${response.status}`, clean) };
     }
     return { ok: true, username: body.result?.username ?? '', name: body.result?.first_name ?? '' };
   } catch (error) {
-    return { ok: false, error: error?.message ?? String(error) };
+    return { ok: false, error: redactToken(error?.message ?? String(error), clean) };
   }
 }
 
@@ -49,7 +61,7 @@ export async function waitForChatId(
       const response = await fetchImpl(url, { headers: DEFAULT_HEADERS });
       const { body } = await jsonOrError(response);
       if (!response.ok || !body?.ok) {
-        return { ok: false, error: body?.description ?? `HTTP ${response.status}` };
+        return { ok: false, error: redactToken(body?.description ?? `HTTP ${response.status}`, clean) };
       }
       for (const update of body.result ?? []) {
         offset = Math.max(offset, Number(update.update_id ?? 0) + 1);
@@ -64,7 +76,7 @@ export async function waitForChatId(
         }
       }
     } catch (error) {
-      return { ok: false, error: error?.message ?? String(error) };
+      return { ok: false, error: redactToken(error?.message ?? String(error), clean) };
     }
     if (Date.now() - startedAt > timeoutMs) {
       return { ok: false, error: 'no message arrived' };

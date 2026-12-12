@@ -4,7 +4,22 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { looksLikeSecretContent, looksLikeSecretPath, scanForSecrets } from '../src/secrets.mjs';
+import { looksLikeSecretContent, looksLikeSecretPath, maskSecret, scanForSecrets } from '../src/secrets.mjs';
+
+test('a key is shown as its first and last four characters, nothing else', () => {
+  const telegram = '123456789:AAHsecretvalue-wxyz';
+  assert.equal(maskSecret(telegram), '1234…wxyz');
+  assert.ok(!maskSecret(telegram).includes('secret'));
+
+  assert.equal(maskSecret('sk-or-v1-abcdefghijklmnop'), 'sk-o…mnop');
+  assert.equal(maskSecret('  spaced-out-key-value  '), 'spac…alue');
+
+  // Too short to hide anything: nothing is revealed.
+  assert.equal(maskSecret('12345678'), '••••••••');
+  assert.equal(maskSecret('short'), '•••••');
+  assert.equal(maskSecret(''), '');
+  assert.equal(maskSecret(undefined), '');
+});
 
 test('the paths that are always secrets are caught', () => {
   for (const path of [
