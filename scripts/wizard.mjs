@@ -791,8 +791,27 @@ export async function runWizard({
   });
   values.MAX_RUN_MINUTES_PER_DAY = await prompter.ask('Daily cap on agent minutes (0 = no cap)', {
     defaultValue: String(currentRules.maxRunMinutesPerDay),
-    help: 'Minutes are what a run costs in wall time; a cap here is a spend cap in practice.',
+    help: 'Minutes are what a run costs in wall time.',
     validate: (v) => (/^\d+$/.test(v) ? null : 'Whole number, 0 for no cap'),
+  });
+  const money = (v) => (/^\d+([.,]\d{1,2})?$/.test(String(v).trim()) ? null : 'A dollar amount like 2 or 2.50, 0 for no limit');
+  prompter.info('The spend is what your provider says the key spent today. A local model costs nothing.');
+  values.DAILY_SOFT_USD = await prompter.ask('Daily spend soft limit in USD (0 = no limit)', {
+    defaultValue: values.DAILY_SOFT_USD || '2',
+    help: 'At the soft limit the chat asks you to slow down for the rest of the day. Tasks still run.',
+    validate: money,
+  });
+  const softUsd = Number(String(values.DAILY_SOFT_USD).replace(',', '.')) || 0;
+  values.DAILY_HARD_USD = await prompter.ask('Daily spend hard limit in USD (0 = no limit)', {
+    defaultValue: values.DAILY_HARD_USD || '5',
+    help: 'At the hard limit the day stops: nothing new starts, and it picks up tomorrow at 00:00.',
+    validate: (v) => {
+      const problem = money(v);
+      if (problem) return problem;
+      const hardUsd = Number(String(v).replace(',', '.')) || 0;
+      if (softUsd > 0 && hardUsd > 0 && hardUsd < softUsd) return 'The hard limit has to be at least the soft one';
+      return null;
+    },
   });
   values.BRANCH_PREFIX = await prompter.ask('Branch prefix for task branches', {
     defaultValue: currentRules.branchPrefix,

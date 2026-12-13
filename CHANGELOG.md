@@ -6,6 +6,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Added
 
+- A provider that fails is skipped while it cools down, and the next provider in `MODEL_ORDER` answers, so one rate-limited provider no longer costs a task. A 429 or a 5xx waits longer each time it repeats, up to half an hour; a refused key rests for an hour and says which.
+- Two daily money limits, `DAILY_SOFT_USD` and `DAILY_HARD_USD`, asked for by the wizard. The spend is the figure the provider reports for the key, not a price table. At the soft limit the chat says to slow down for the day; at 90% of the hard limit it says to rest after this task; at the hard limit nothing starts until 00:00 and the queue is left exactly as it was.
 - After a restart, the model looks at the current unfinished task and resumes it. A task still in progress counts, and so does a turn that was running when the process stopped. A new task still starts only when you ask.
 - `/backlog`, `/inprogress`, and `/done` show that section. `/approved_add` and `/approved_add_top` add the rest of the message to the bottom or the top of approved. Backlog, done, and in progress have the same pair. `done 1` still marks an approved task done.
 

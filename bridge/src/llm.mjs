@@ -3,6 +3,7 @@
 
 import { errorText, requestJson } from './http.mjs';
 import { normalizeBaseUrl } from './probe.mjs';
+import { coolingDown } from './router.mjs';
 
 function partsText(content) {
   if (typeof content === 'string') return content.trim();
@@ -30,6 +31,9 @@ export function createLlm({
   localBaseUrl = '',
   localModel = '',
   fetchImpl = fetch,
+  health = null,
+  router = null,
+  now = () => new Date(),
 } = {}) {
   const order = String(mode || 'openrouter')
     .split(',')
@@ -73,10 +77,17 @@ export function createLlm({
     sortModel,
 
     // Tries each provider in MODEL_ORDER and reports every failure it saw, so a
-    // wrong key does not look like a wrong prompt.
+    // wrong key does not look like a wrong prompt. A provider that just failed is
+    // skipped while it cools down, instead of being retried on every call.
     async chat({ messages, forSort = false, maxTokens = 900, temperature = 0, timeoutMs = 90_000 }) {
       const failures = [];
+      const at = now();
       for (const provider of order) {
+        const cooling = coolingDown(health, provider, { now: at });
+        if (cooling) {
+          failures.push(`${provider}: skipped, ${cooling.why} (${cooling.seconds}s left)`);
+          continue;
+        }
         if (provider === 'openrouter' && apiKey) {
           const result = await callOpenRouter({
             model: forSort ? sortModel || codingModel : codingModel,
@@ -85,13 +96,22 @@ export function createLlm({
             temperature,
             timeoutMs,
           });
-          if (result.ok) return result;
-          failures.push(`openrouter: ${result.error}`);
+          if (result.ok) {
+            await router?.noteSuccess?.('openrouter', at);
+            return result;
+          }
+          const noted = await router?.noteFailure?.('openrouter', result.error, at);
+          failures.push(`openrouter: ${result.error}${noted ? ` (skipped for ${Math.round(noted.waitMs / 1000)}s)` : ''}`);
+          continue;
         }
         if (provider === 'local' && localBaseUrl) {
           const result = await callLocal({ messages, maxTokens, temperature, timeoutMs });
-          if (result.ok) return result;
-          failures.push(`local: ${result.error}`);
+          if (result.ok) {
+            await router?.noteSuccess?.('local', at);
+            return result;
+          }
+          const noted = await router?.noteFailure?.('local', result.error, at);
+          failures.push(`local: ${result.error}${noted ? ` (skipped for ${Math.round(noted.waitMs / 1000)}s)` : ''}`);
         }
       }
       if (!failures.length) failures.push('no model is configured; run make wizard');

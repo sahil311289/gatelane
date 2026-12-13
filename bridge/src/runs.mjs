@@ -22,6 +22,7 @@ import { canStartAnother, readRules as readWorkflowRules } from './rules.mjs';
 import { stampOf } from './sort.mjs';
 import { queuePaths, readQueueFile, writeQueueFile } from './handlers.mjs';
 import { saveState, stateSnapshot } from './state.mjs';
+import { capState, describeSpend, markWarned, todaySpend, warnedToday } from './spend.mjs';
 import { chunkText } from './telegram.mjs';
 
 export async function readRules(values, ctx) {
@@ -196,6 +197,14 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   const usage = await todayUsage(values, ctx);
   const cap = capCheck({ rules, usage });
   if (!cap.ok) return `Not starting: ${cap.reason}. Raise the cap in make wizard, or wait until tomorrow.`;
+
+  // The money limit: what the provider says this key spent today. 0 means no
+  // limit, and a local model costs nothing, so this is free there.
+  const spend = await todaySpend(values, ctx).catch(() => null);
+  const money = capState({ spend });
+  if (money.level === 'hard') {
+    return `Not starting: ${money.message} Nothing was started and the queue is as it was.`;
+  }
   const parallel = (state?.openTasks ?? 0) > 0;
 
   // A dirty tree used to stop the task. It does not: the model works on what is
@@ -370,6 +379,16 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   lines.push(run.ok && gate.ok
     ? 'Reply "ship it" to merge, or "rework <note>" to try again.'
     : 'Reply "rework <note>" to try again.');
+
+  const spentAfter = await todaySpend(values, ctx).catch(() => spend);
+  const moneyAfter = capState({ spend: spentAfter });
+  if (moneyAfter.level === 'soft' || moneyAfter.level === 'near') {
+    if (!(await warnedToday(values, moneyAfter.level, ctx))) {
+      await markWarned(values, moneyAfter.level, ctx);
+      lines.push(moneyAfter.message);
+    }
+  }
+  if (moneyAfter.caps && (moneyAfter.caps.soft > 0 || moneyAfter.caps.hard > 0)) lines.push(describeSpend(spentAfter));
 
   let reply = lines.join('\n');
 

@@ -43,6 +43,8 @@ export const ENV_KEYS = [
   'PR_MODE',
   'MAX_TASKS_PER_DAY',
   'MAX_RUN_MINUTES_PER_DAY',
+  'DAILY_SOFT_USD',
+  'DAILY_HARD_USD',
   'TASK_SOURCE',
   'GITHUB_TOKEN',
   'GITHUB_REPO',
@@ -132,6 +134,8 @@ const RAW_RULES = [
   'PR_MODE',
   'MAX_TASKS_PER_DAY',
   'MAX_RUN_MINUTES_PER_DAY',
+  'DAILY_SOFT_USD',
+  'DAILY_HARD_USD',
   'BRANCH_PREFIX',
 ];
 
@@ -170,6 +174,14 @@ function repoSummary(values) {
   return values.AGENT_REPO || '(not set)';
 }
 
+// The two money limits, as the summary shows them.
+function dailySpendSummary(values) {
+  const soft = Number(String(values.DAILY_SOFT_USD ?? '').trim()) || 0;
+  const hard = Number(String(values.DAILY_HARD_USD ?? '').trim()) || 0;
+  if (!soft && !hard) return 'no limit';
+  return `slow down at $${soft.toFixed(2)} · stop at $${hard.toFixed(2)}`;
+}
+
 // The model name, and which engine answers it, so a summary names what is
 // actually doing the thinking.
 function localModelSummary(values) {
@@ -200,6 +212,7 @@ export function envSummary(values) {
     ['Auto updates', 'off'],
     ['Merging', values.PR_MODE === 'true' ? 'pull request' : 'local merge'],
     ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
+    ['Daily spend', dailySpendSummary(values)],
     ['Local model', localModelSummary(values)],
     ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
     ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],

@@ -14,7 +14,7 @@ async function runWizard(opts = {}) {
   await mkdir(seatDir, { recursive: true });
   return runWizardImpl({ ...opts, seatDir });
 }
-import { readEnvFile, writeEnvFile } from '../src/env.mjs';
+import { envSummary, readEnvFile, writeEnvFile } from '../src/env.mjs';
 
 // A prompter that answers from a table keyed by a substring of the question,
 // and fails loudly if the wizard asks something unexpected.
@@ -272,6 +272,56 @@ test('the local model path is validated against the running server', async () =>
   assert.equal(values.LOCAL_LLM_BASE_URL, 'http://localhost:11434');
   assert.equal(values.LOCAL_LLM_MODEL, 'qwen2.5-coder:7b', 'picked from the server list');
   assert.equal(values.OPENROUTER_API_KEY, undefined, 'no cloud key is asked for');
+});
+
+test('the wizard asks for a daily soft limit and a hard limit', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+    ['Daily spend soft limit in USD (0 = no limit)', '3'],
+    ['Daily spend hard limit in USD (0 = no limit)', '7'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.DAILY_SOFT_USD, '3', 'the soft limit is saved');
+  assert.equal(values.DAILY_HARD_USD, '7', 'the hard limit is saved');
+  const summary = envSummary(values).map(([key, value]) => `${key}: ${value}`).join('\n');
+  assert.match(summary, /Daily spend: slow down at \$3\.00 · stop at \$7\.00/);
+});
+
+test('the spend limits default to slow down at 2 and stop at 5', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Local model server URL', 'http://localhost:11434'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand: () => ({ status: 0, stdout: '/usr/bin/tool\n' }),
+  });
+  assert.equal(result.written, true);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.DAILY_SOFT_USD, '2');
+  assert.equal(values.DAILY_HARD_USD, '5');
 });
 
 test('a key is echoed as its first and last four characters, never whole', async () => {

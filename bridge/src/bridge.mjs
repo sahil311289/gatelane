@@ -15,6 +15,7 @@ import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
+import { readHealth, routerFor } from './router.mjs';
 import { dropStaleHub, resumePrompt, runGateCommand, runOneOff, unfinishedOnRestart } from './runs.mjs';
 import { createSource } from './sources/index.mjs';
 import { createTelegram, readMessage } from './telegram.mjs';
@@ -335,6 +336,9 @@ export async function main() {
       sortModel: values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL || '',
       localBaseUrl: values.LOCAL_LLM_BASE_URL || '',
       localModel: values.LOCAL_LLM_MODEL || '',
+      // A provider that just failed is skipped while it cools down.
+      router: routerFor(values),
+      health: await readHealth(values),
     }),
     git: createWorkspaceGit({ values }),
     source: built.source,

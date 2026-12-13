@@ -60,6 +60,14 @@ So say the narrowest gate in the task when you can: "gate: `go test ./pkg/server
 1. **Two models.** Sorting on a cheap model, coding on whatever the task needs.
 2. **A local model for routine work.** `MODEL_ORDER=local,openrouter` takes the
    rename-and-test jobs off the bill.
+## Two daily limits, and where the number comes from
+
+The spend is the figure your provider reports for the key — OpenRouter returns it for the account — so it matches the invoice rather than an estimate. A local model reports nothing and costs nothing.
+
+`DAILY_SOFT_USD` is the polite one: at that point the chat asks you to slow down for the rest of the day, and tasks still run. At 90% of `DAILY_HARD_USD` the chat says to rest after the task that is running. At the hard limit nothing new starts, the queue is left exactly as it was, and the work picks up at 00:00 the next day. `make wizard` asks for both; 0 turns either one off.
+
+A provider that is rate limited or down is skipped while it cools down and the next provider in `MODEL_ORDER` answers, so a busy provider costs you a few seconds instead of a task. The cooldowns live in `.gatelane/providers.json` in the queue repo.
+
 3. **Tight briefs.** A task that names the file and the test costs a third of "make
    the reports better".
 4. **One task per branch.** Rework from a clean branch is cheaper than one giant
