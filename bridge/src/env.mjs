@@ -216,7 +216,7 @@ export function envSummary(values) {
     ['Local model', localModelSummary(values)],
     ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
     ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
-    ['Evidence dir', `${values.EVIDENCE_DIR || 'evidence'} in the queue repo`],
+    ['Evidence dir', `${values.EVIDENCE_DIR || '.evidence'} in the queue repo`],
   ];
   // The task-source tokens only appear when that source is in use.
   if (values.TASK_SOURCE === 'github') rows.push(['GitHub token', mask(values.GITHUB_TOKEN)]);

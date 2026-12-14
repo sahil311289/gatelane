@@ -835,8 +835,8 @@ export async function runWizard({
       defaultValue: (values.NOTIFY_DIFF ?? 'false') === 'true',
     }),
   );
-  values.EVIDENCE_DIR = 'evidence';
-  prompter.info('Screenshots and recordings go to evidence/ in the queue repo, one folder per branch, and it is gitignored.');
+  values.EVIDENCE_DIR = '.evidence';
+  prompter.info('Screenshots, videos and recordings go to .evidence/ in the queue repo, one folder per branch, gitignored, and posted straight to the chat.');
   values.LOG_LEVEL = await prompter.choice(
     'Log level',
     ['debug', 'info', 'warn', 'error'].map((v) => ({ value: v, label: v })),

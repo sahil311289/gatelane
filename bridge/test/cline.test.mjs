@@ -27,10 +27,10 @@ test('the prompt names the branch evidence folder for screenshots and media', ()
     task: 'Add a health endpoint.',
     queueFile: 'QUEUE.md',
     branch: 'agent/health',
-    evidenceDir: '/queue/evidence/agent/health',
+    evidenceDir: '/queue/.evidence/agent/health',
   });
   assert.match(prompt, /# Screenshots and media/);
-  assert.match(prompt, /\/queue\/evidence\/agent\/health/);
+  assert.match(prompt, /\/queue\/.evidence\/agent\/health/);
   assert.match(prompt, /Never leave media in \/tmp/);
   const without = buildPrompt({ task: 'Add a health endpoint.', queueFile: 'QUEUE.md', branch: 'agent/health' });
   assert.doesNotMatch(without, /# Screenshots and media/);

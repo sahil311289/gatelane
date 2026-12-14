@@ -27,10 +27,10 @@ export function queueRepoFor(values) {
 // to be gitignored and to travel with it.
 export function evidenceDirFor(values) {
   const root = queueRepoFor(values);
-  const raw = String(values?.EVIDENCE_DIR ?? '').trim() || 'evidence';
+  const raw = String(values?.EVIDENCE_DIR ?? '').trim() || '.evidence';
   const wanted = resolve(root, raw);
   if (wanted === root) return root;
-  if (!wanted.startsWith(`${root}${sep}`)) return join(root, 'evidence');
+  if (!wanted.startsWith(`${root}${sep}`)) return join(root, '.evidence');
   return wanted;
 }
 

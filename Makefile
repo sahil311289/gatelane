@@ -44,4 +44,4 @@ logs:
 
 clean:
 	@cd stack && docker compose down -v
-	@rm -rf logs/ evidence/
+	@rm -rf logs/ .evidence/

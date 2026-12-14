@@ -59,10 +59,10 @@ test('the evidence folder is always inside the queue repo', () => {
   assert.equal(queueRepoFor({ QUEUE_REPO: '/queue', AGENT_REPO: '/code' }), '/queue');
   assert.equal(queueRepoFor({ AGENT_REPO: '/code' }), '/code');
 
-  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: 'evidence' }), '/queue/evidence');
-  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '' }), '/queue/evidence');
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '.evidence' }), '/queue/.evidence');
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '' }), '/queue/.evidence');
   // a path outside the queue repo is not used: the folder has to be gitignorable there
-  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '/tmp/pics' }), '/queue/evidence');
+  assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: '/tmp/pics' }), '/queue/.evidence');
   assert.equal(evidenceDirFor({ QUEUE_REPO: '/queue', EVIDENCE_DIR: 'shots' }), '/queue/shots');
 });
 
@@ -70,26 +70,26 @@ test('media is stored under the git branch name', () => {
   assert.equal(branchDirName('agent/add-login'), 'agent/add-login');
   assert.equal(branchDirName('agent/../escape'), 'agent/escape');
   assert.equal(branchDirName(''), '');
-  assert.equal(evidenceDirForBranch({ QUEUE_REPO: '/queue' }, 'agent/add-login'), '/queue/evidence/agent/add-login');
-  assert.equal(evidenceDirForBranch({ QUEUE_REPO: '/queue' }, ''), '/queue/evidence');
+  assert.equal(evidenceDirForBranch({ QUEUE_REPO: '/queue' }, 'agent/add-login'), '/queue/.evidence/agent/add-login');
+  assert.equal(evidenceDirForBranch({ QUEUE_REPO: '/queue' }, ''), '/queue/.evidence');
 });
 
 test('setup creates the folder in the queue repo and gitignores it once', async () => {
   const root = await mkdtemp(join(tmpdir(), 'gatelane-queue-'));
   const first = await ensureEvidenceDir({ QUEUE_REPO: root });
-  assert.equal(first.dir, join(root, 'evidence'));
+  assert.equal(first.dir, join(root, '.evidence'));
   assert.equal(first.added, true);
-  assert.equal((await readFile(join(root, '.gitignore'), 'utf8')).trim(), 'evidence/');
+  assert.equal((await readFile(join(root, '.gitignore'), 'utf8')).trim(), '.evidence/');
 
   const again = await ensureEvidenceDir({ QUEUE_REPO: root });
   assert.equal(again.added, false);
-  assert.equal((await readFile(join(root, '.gitignore'), 'utf8')).trim(), 'evidence/');
+  assert.equal((await readFile(join(root, '.gitignore'), 'utf8')).trim(), '.evidence/');
 });
 
 test('a branch folder is created for the run', async () => {
   const root = await mkdtemp(join(tmpdir(), 'gatelane-queue-'));
   const prepared = await prepareEvidenceForBranch({ QUEUE_REPO: root }, 'agent/add-login');
-  assert.equal(prepared.dir, join(root, 'evidence', 'agent', 'add-login'));
+  assert.equal(prepared.dir, join(root, '.evidence', 'agent', 'add-login'));
   await writeFile(join(prepared.dir, 'shot.png'), 'x');
   assert.equal((await collectEvidence(prepared.dir)).length, 1);
 });

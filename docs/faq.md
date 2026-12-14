@@ -56,7 +56,7 @@ which case task text and results go there too. Telegram carries the conversation
 `docs/security.md` is honest about the rest.
 
 **How do I see screenshots the agent took?**
-Everything it saves under `EVIDENCE_DIR` - a folder inside the queue repo, named after
+Everything it saves under `EVIDENCE_DIR` - the queue repo's `.evidence/` folder, named after
 the branch, and gitignored there - is posted back with `sendPhoto`. Ask for a UI
 walkthrough in the task and the images arrive in the chat without opening a temp
 folder anywhere.
