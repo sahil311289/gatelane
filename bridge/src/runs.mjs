@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, runCline } from './cline.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
-import { evidenceDirFor, postEvidence, prepareEvidenceForBranch } from './evidence.mjs';
+import { evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
 import { asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
@@ -406,10 +406,9 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
 
   // Screenshots the agent left in this branch's evidence folder go to the chat.
   if (evidence.dir && ctx.telegram?.sendPhoto) {
-    const posted = await postEvidence({
+    const posted = await postRunMedia(ctx, {
       dir: evidence.dir,
       sinceMs: startedAt,
-      telegram: ctx.telegram,
       caption: `${entry.text.split('\n')[0].slice(0, 60)} · ${branch}`,
     });
     if (posted) reply += `\n${posted} screenshot${posted === 1 ? '' : 's'} posted.`;
@@ -856,7 +855,13 @@ async function postRunMedia(ctx, { dir = '', sinceMs = 0, caption = '' } = {}) {
   const target = dir || evidenceDirFor(ctx.values);
   if (!target) return 0;
   try {
-    return await postEvidence({ dir: target, sinceMs, telegram: ctx.telegram, caption });
+    // From the last post, not from this turn: a turn killed by a restart posts on
+    // the turn after it, instead of losing the image it had just made.
+    const mark = await readWatermark(ctx.values);
+    const since = mark > 0 ? mark : sinceMs;
+    const posted = await postEvidence({ dir: target, sinceMs: since, telegram: ctx.telegram, caption });
+    if (posted) await writeWatermark(ctx.values);
+    return posted;
   } catch (error) {
     ctx.log?.(`could not post the evidence: ${error?.message ?? error}`);
     return 0;

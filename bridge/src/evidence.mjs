@@ -6,7 +6,7 @@
 // them to the chat so nobody has to open a temp folder on the laptop.
 
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 
 import { workRepos, workspaceCwd } from './repo.mjs';
 
@@ -118,6 +118,34 @@ async function walkImages(dir, rootDir, level, depth, sinceMs, found) {
       // a file that vanished between readdir and stat is not worth a failure
     }
   }
+}
+
+
+// What has already been posted, so a turn that dies before it posts does not lose
+// its media: the next turn posts everything newer than the last post, not just
+// what arrived since it started.
+export function watermarkPath(values = {}) {
+  const root = queueRepoFor(values);
+  return join(root, '.gatelane', 'evidence-posted.json');
+}
+
+export async function readWatermark(values = {}, { readFileImpl = readFile } = {}) {
+  try {
+    const parsed = JSON.parse(await readFileImpl(watermarkPath(values), 'utf8'));
+    const raw = parsed?.at;
+    const at = typeof raw === 'number' ? raw : Date.parse(String(raw ?? ''));
+    return Number.isFinite(at) && at > 0 ? at : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function writeWatermark(values = {}, at = Date.now(), { writeFileImpl = writeFile, mkdirImpl = mkdir } = {}) {
+  const path = watermarkPath(values);
+  await mkdirImpl(dirname(path), { recursive: true });
+  await writeFileImpl(path, `${JSON.stringify({ at: new Date(at).toISOString() })}
+`);
+  return path;
 }
 
 // Every image under the folder, including the per-branch subfolders, newest last.
