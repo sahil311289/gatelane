@@ -30,6 +30,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Changed
 
+- The default model is `deepseek/deepseek-v4.1-flash-1214`, in the wizard, `.env.example` and the docs. Its predecessor stays documented with its own rates so the price difference is visible.
 - A sentence is one Cline session for that bot, in act mode. Every bridge uses that rule. Each bot keeps its own session. The instruction is to do exactly what the user wrote. A message while it works steers that session, and the reply is edited in place as it grows. `start` and `rework` are still the direct task runs.
 - A dirty work tree no longer stops `start`; set `ALLOW_DIRTY_TREE=false` to refuse that start.
 - A chat reply is only the answer to that message. The waiting, done, and backlog lists stay on `status`.

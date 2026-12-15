@@ -75,7 +75,7 @@ The wizard asks for, in this order, and verifies each one:
    number), or **Jira** (a JQL search). Credentials are checked live before they
    are saved.
 7. **The models** - two picks from a list, both defaulting to DeepSeek
-   (`deepseek/deepseek-v4.1-flash-1017`): the model that **writes the code**, and
+   (`deepseek/deepseek-v4.1-flash-1214`): the model that **writes the code**, and
    the model that **sorts the queue**. Any other id can be typed. OpenRouter keys
    are checked against `/key`, local servers through `/v1/models`.
 8. **The rules** - every workflow rule you might want to change: tasks open at
@@ -131,11 +131,10 @@ starts, so another checkout of the queue sees the same list. Choosing push when
 
 ## Why DeepSeek
 
-Both models default to `deepseek/deepseek-v4.1-flash-1017`. That is not a guess at
-what might be good: it is what is actually being used. On [OpenRouter's rankings](https://openrouter.ai/rankings)
-(usage through 2026-12-07) it is **#1 by tokens processed** - 77.8T in the week
-against 13T for the next model, which is its own sibling - and #1 on the today and
-30-day boards as well.
+Both models default to `deepseek/deepseek-v4.1-flash-1214`, the current Flash
+release. That is not a guess at what might be good: its predecessor was #1 by tokens
+processed on [OpenRouter's rankings](https://openrouter.ai/rankings) for weeks, and
+this is the same model, newer. Rates are in `docs/the-stack.md`.
 
 It is also, at OpenRouter's published rates on 2026-12-07, the cheapest thing holding
 that spot: **$0.02 per million input tokens and $0.20 per million output tokens**.

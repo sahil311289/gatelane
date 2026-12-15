@@ -53,10 +53,10 @@ import {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STEPS = 10;
 
-export const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+export const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 
 export const OPENROUTER_SHORTLIST = [
-  { id: DEFAULT_MODEL, hint: 'DeepSeek: #1 on OpenRouter by usage, cheapest per task' },
+  { id: DEFAULT_MODEL, hint: 'DeepSeek Flash: cheapest per task, the default' },
   { id: 'anthropic/claude-sonnet-4.5', hint: 'strong all-rounder when a task is hard' },
   { id: 'openai/gpt-5', hint: 'long files, careful refactors' },
   { id: 'google/gemini-2.5-pro', hint: 'cheap reasoning, large context' },

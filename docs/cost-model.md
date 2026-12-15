@@ -15,13 +15,14 @@ Cost scales with **tokens read**, not with how long you waited.
 | its own edits | 1–10k | written back out |
 | gate output it reads | 0.5–5k | a full suite log is expensive |
 
-## The rates, checked 2026-12-07
+## The rates, checked 2026-12-14
 
 From `openrouter.ai/models`:
 
 | Model | Input | Output |
 |---|---|---|
-| deepseek/deepseek-v4.1-flash-1017 (default) | $0.02/M | $0.20/M |
+| deepseek/deepseek-v4.1-flash-1214 (default) | $0.08/M | $0.10/M |
+| deepseek/deepseek-v4.1-flash-1017 | $0.036/M | $0.50/M |
 | qwen/qwen3-coder | $0.30/M | $1.00/M |
 | openai/gpt-5 | $1.25/M | $10.00/M |
 | anthropic/claude-sonnet-4.5 | $3.00/M | $15.00/M |

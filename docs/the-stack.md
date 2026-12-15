@@ -1,29 +1,30 @@
 # The stack: models, and what they cost
 
 Two models are configured, both asked for by the wizard, both defaulting to
-DeepSeek through OpenRouter. That default is not aspirational: on
-[OpenRouter's rankings](https://openrouter.ai/rankings), usage through 2026-12-07,
-`deepseek/deepseek-v4.1-flash-1017` is **#1 by tokens processed** - 77.8T for the
-week against 13T for the runner-up, its own sibling - and #1 on both the 24-hour and
-30-day boards.
+DeepSeek Flash through OpenRouter. The default is the current Flash release;
+its predecessor was #1 by tokens processed on
+[OpenRouter's rankings](https://openrouter.ai/rankings) for weeks before it.
 
-Published rates on 2026-12-07, from `openrouter.ai/models`:
+Rates read from `openrouter.ai/models` on 2026-12-14, and the cost of a task that
+reads 600k tokens and writes 20k:
 
 | Model | Input | Output | Cost of a 600k-in / 20k-out task |
 |---|---|---|---|
-| **deepseek/deepseek-v4.1-flash-1017** (default) | **$0.02/M** | **$0.20/M** | **$0.016** |
+| **deepseek/deepseek-v4.1-flash-1214** (default) | **$0.08/M** | **$0.10/M** | **$0.05** |
+| deepseek/deepseek-v4.1-flash-1017 | $0.036/M | $0.50/M | $0.032 |
 | qwen/qwen3-coder | $0.30/M | $1.00/M | $0.20 |
 | openai/gpt-5 | $1.25/M | $10.00/M | $0.95 |
 | anthropic/claude-sonnet-4.5 | $3.00/M | $15.00/M | $2.10 |
 
-The default is therefore 12x cheaper than the next model on the shortlist and 60-130x
+The default is therefore 4x cheaper than the next model on the shortlist and 42x
 cheaper than the frontier pair, for a workload where most tokens are input the agent
-read rather than output it wrote. That is the whole argument for using it for both
-roles until a task proves it needs more:
+read rather than output it wrote. 1214 trades input price for output price against
+1017: cheaper on long writes, dearer on long reads. That is the whole argument for
+using one Flash model for both roles until a task proves it needs more:
 
 | Role | Env value | Default | What it does |
 |---|---|---|---|
-| Coding | `OPENROUTER_CODING_MODEL` | `deepseek/deepseek-v4.1-flash-1017` | the model `cline` runs the task with |
+| Coding | `OPENROUTER_CODING_MODEL` | `deepseek/deepseek-v4.1-flash-1214` | the model `cline` runs the task with |
 | Sorting | `OPENROUTER_SORT_MODEL` | same | the daily backlog ordering and short summaries |
 
 Any OpenRouter id works (`anthropic/claude-sonnet-4.5`, `openai/gpt-5`,
@@ -41,7 +42,7 @@ The wizard prints this when it asks for the key. Set it on the key at
 | Default provider sort | Price (cheapest) |
 | Default service tier | default |
 | Allowed service tiers | default, flex, priority |
-| Default model | `deepseek/deepseek-v4.1-flash-1017` |
+| Default model | `deepseek/deepseek-v4.1-flash-1214` |
 
 It then asks for an optional budget in USD. Blank means no cap. A number is the
 most that key may spend. Set the same number as the key's credit limit.
