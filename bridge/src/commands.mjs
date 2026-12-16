@@ -30,6 +30,13 @@ const ADD_SECTION = {
   done: 'done',
   inprogress: 'inProgress',
 };
+const REMOVE_SECTIONS = {
+  approved: 'approved',
+  backlog: 'backlog',
+  done: 'done',
+  inprogress: 'inProgress',
+  'in progress': 'inProgress',
+};
 
 // Shown in the Telegram menu (the "/" button). Names have to be a single
 // lowercase word; the description is what the user reads before tapping.
@@ -62,6 +69,7 @@ export const BOT_COMMANDS = [
   { command: 'inprogress_add', description: 'Add a task to the bottom of in progress' },
   { command: 'inprogress_add_top', description: 'Add a task to the top of in progress' },
   { command: 'approve', description: 'Approve backlog items, for example /approve 1,4' },
+  { command: 'delete', description: 'Remove tasks by number, for example /delete 3 (approved by default)' },
   { command: 'rework', description: 'Run the current task again: /rework your note' },
 ];
 
@@ -74,6 +82,8 @@ const SLASH_NAMES = new Set([
   'list',
   'merge',
   'start',
+  'delete',
+  'remove',
 ]);
 
 export function parseCommand(raw) {
@@ -154,6 +164,9 @@ export function parseCommand(raw) {
   const rework = REWORK.exec(text);
   if (rework) return { kind: 'rework', note: rework[1].trim() };
 
+  const remove = removeCommand(text);
+  if (remove) return remove;
+
   if (/^approve$/i.test(text)) return { kind: 'unknown', text, hint: 'approve takes backlog numbers, e.g. "approve 1,4"' };
   if (/^rework$/i.test(text)) return { kind: 'unknown', text, hint: 'rework needs a note, e.g. "rework check the empty case"' };
   if (/^(?:complete|close|mark)$/i.test(text)) {
@@ -168,6 +181,37 @@ function stripKnownSlash(text) {
   if (!match || !SLASH_NAMES.has(match[1].toLowerCase())) return text;
   const rest = String(match[2] ?? '').trim();
   return rest ? `${match[1].toLowerCase()} ${rest}` : match[1].toLowerCase();
+}
+
+// "delete 3", "delete task 3 from backlog", "remove approved tasks 2,5":
+// remove numbered tasks from a queue section. Approved is the default because
+// that is the list a task number usually means in chat.
+function removeCommand(raw) {
+  const lead = /^(?:delete|remove|drop)\b([\s\S]*)$/i.exec(String(raw ?? '').trim());
+  if (!lead) return null;
+  let rest = lead[1].trim();
+  if (!rest) return null;
+  let section = '';
+  const tail = /\s+from\s+(?:the\s+)?(approved|backlog|done|in\s*progress)\s*[.!]?$/i.exec(rest);
+  if (tail) {
+    section = REMOVE_SECTIONS[tail[1].toLowerCase().replace(/\s+/g, ' ')] || '';
+    rest = rest.slice(0, tail.index).trim();
+  }
+  const fromLead = /^from\s+(?:the\s+)?(approved|backlog|done|in\s*progress)\b([\s\S]*)$/i.exec(rest);
+  if (fromLead) {
+    section = section || REMOVE_SECTIONS[fromLead[1].toLowerCase().replace(/\s+/g, ' ')] || '';
+    rest = fromLead[2].trim();
+  }
+  const head = /^(approved|backlog|done|in\s*progress)\b([\s\S]*)$/i.exec(rest);
+  if (head) {
+    section = section || REMOVE_SECTIONS[head[1].toLowerCase().replace(/\s+/g, ' ')] || '';
+    rest = head[2].trim();
+  }
+  rest = rest.replace(/^(?:the\s+)?(?:tasks?|items?)\b/i, '').trim();
+  rest = rest.replace(/^#/, '').replace(/[.!]+$/, '').trim();
+  const numbers = numberList(rest);
+  if (!numbers.length) return null;
+  return { kind: 'remove', section: section || 'approved', numbers };
 }
 
 // "approve 1,4" and "approve 1 and 4" are the command. Any other words are a
@@ -196,6 +240,7 @@ export const HELP = [
   'Tap / in Telegram to pick one. The same words work typed out.',
   '',
   'start N        run approved task N (or "start next")',
+  'delete 3       remove task 3 from approved (or "delete task 3 from backlog")',
   'approved short one-line titles (saved by the model when a task is added)',
   'approved long  the full task text from the queue',
   'approve 1,4    move backlog items into the approved list, in that order',

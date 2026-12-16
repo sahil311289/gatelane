@@ -310,6 +310,29 @@ test('approve moves backlog items to the bottom of approved, in the order given'
   );
 });
 
+test('delete removes numbered tasks from the queue without calling a model', async () => {
+  let modelCalls = 0;
+  const { say, queueText } = await harness({
+    llm: { chat: async () => { modelCalls += 1; return { ok: true, text: 'x' }; } },
+  });
+  assert.match(await say('delete task 1'), /Deleted 1 task\(s\) from approved \(1\)\./);
+  const afterApproved = await queueText();
+  assert.doesNotMatch(afterApproved, /Add export/);
+  assert.match(afterApproved, /Fix login/);
+  assert.match(await say('delete backlog 2'), /Deleted 1 task\(s\) from backlog \(2\)\./);
+  const afterBacklog = await queueText();
+  assert.doesNotMatch(afterBacklog, /later two/);
+  assert.match(afterBacklog, /later one/);
+  assert.equal(modelCalls, 0, 'a queue delete never goes to the model');
+  assert.match(await say('delete backlog 9'), /none of those numbers exist/);
+  assert.match(await say('delete approved task 1'), /Deleted 1 task\(s\) from approved \(1\)\./);
+});
+
+test('delete from chat leaves a tracker source untouched and says so', async () => {
+  const { say } = await harness({ values: { TASK_SOURCE: 'github' } });
+  assert.match(await say('delete 1'), /works on the queue file; github was not changed/);
+});
+
 test('mark 1 as done moves that approved task to Done without a run', async () => {
   const { say, queueText } = await harness();
   assert.match(await say('mark 1 as done'), /Marked approved task 1 done/);

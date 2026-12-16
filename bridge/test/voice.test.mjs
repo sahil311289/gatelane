@@ -46,6 +46,19 @@ test('a spoken command loses a trailing full stop before dispatch', () => {
   assert.equal(voiceCommand('ship it please'), 'ship it');
   assert.equal(voiceCommand('run the tests?'), 'run the tests');
   assert.equal(voiceCommand('please fix the failing tests'), 'please fix the failing tests');
+  assert.equal(voiceCommand('Approved tasks.'), 'approved');
+  assert.equal(voiceCommand('show me the approved tasks'), 'approved');
+  assert.equal(voiceCommand('what are the approved tasks?'), 'approved');
+  assert.equal(voiceCommand('Show the backlog tasks'), 'backlog');
+  assert.equal(voiceCommand('show in progress'), 'inprogress');
+  assert.equal(voiceCommand('completed tasks'), 'done');
+  assert.equal(voiceCommand('Delete task 3.'), 'delete 3');
+  assert.equal(voiceCommand('delete task 3 from backlog'), 'delete 3 from backlog');
+  assert.equal(voiceCommand('remove tasks 2 and 5 from backlog'), 'delete 2,5 from backlog');
+  assert.equal(voiceCommand('delete approved task 4'), 'delete 4 from approved');
+  assert.equal(voiceCommand('approve task 3'), 'approve 3');
+  assert.equal(voiceCommand('show the rules'), 'rules');
+  assert.equal(voiceCommand('list bridges'), 'bridges');
 });
 
 test('transcribeVoiceFile runs whisper-cli locally and returns its text', async () => {

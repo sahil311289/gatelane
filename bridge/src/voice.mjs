@@ -69,10 +69,27 @@ export function voiceCommand(text) {
     .replace(/\s+/g, ' ')
     .trim();
   const spoken = clean.toLowerCase().replace(/[.,!?…]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const numbersFrom = (raw) => [...new Set(String(raw ?? '').match(/\d+/g) ?? [])].join(',');
+  const listPrefix = "(?:show|list|read|check|get|tell me|what(?:'s| is| are))\\s+(?:me\\s+)?";
+  const listTail = '(?:\\s+(?:tasks?|items?|list))?(?:\\s+please)?$';
   const rules = [
     [/^(?:please\s+)?status(?:\s+please)?$/, () => 'status'],
     [/^(?:(?:what(?:'s| is))\s+)?(?:the\s+)?status(?:\s+please)?$/, () => 'status'],
     [/^(?:please\s+)?(?:show|check|read)\s+(?:me\s+)?(?:the\s+)?status(?:\s+please)?$/, () => 'status'],
+    [new RegExp(`^(?:please\\s+)?${listPrefix}(?:the\\s+)?approved${listTail}`), () => 'approved'],
+    [/^(?:please\s+)?(?:the\s+)?approved(?:\s+(?:tasks?|items?|list))?(?:\s+please)?$/, () => 'approved'],
+    [new RegExp(`^(?:please\\s+)?${listPrefix}(?:the\\s+)?backlog${listTail}`), () => 'backlog'],
+    [/^(?:please\s+)?(?:the\s+)?backlog(?:\s+(?:tasks?|items?|list))?(?:\s+please)?$/, () => 'backlog'],
+    [new RegExp(`^(?:please\\s+)?${listPrefix}(?:the\\s+)?(?:in\\s*progress|inprogress)${listTail}`), () => 'inprogress'],
+    [/^(?:please\s+)?(?:the\s+)?(?:in\s*progress|inprogress)(?:\s+(?:tasks?|items?|list))?(?:\s+please)?$/, () => 'inprogress'],
+    [new RegExp(`^(?:please\\s+)?${listPrefix}(?:the\\s+)?(?:done|completed|finished)${listTail}`), () => 'done'],
+    [/^(?:please\s+)?(?:the\s+)?(?:done|completed|finished)\s+(?:tasks?|items?|list)(?:\s+please)?$/, () => 'done'],
+    [/^(?:please\s+)?(?:delete|remove|drop)\s+(?:the\s+)?(?:tasks?|items?)?\s*((?:\d+)(?:\s*(?:,|and)?\s*\d+)*)(?:\s+from\s+(?:the\s+)?(approved|backlog|done|in\s*progress))?(?:\s+please)?$/, (match) => {
+      const section = match[2] ? ` from ${match[2].replace(/\s+/g, '')}` : '';
+      return `delete ${numbersFrom(match[1])}${section}`;
+    }],
+    [/^(?:please\s+)?(?:delete|remove|drop)\s+(?:the\s+)?(approved|backlog|done|in\s*progress)\s+(?:tasks?|items?)?\s*((?:\d+)(?:\s*(?:,|and)?\s*\d+)*)(?:\s+please)?$/, (match) => `delete ${numbersFrom(match[2])} from ${match[1].replace(/\s+/g, '')}`],
+    [/^(?:please\s+)?approve\s+(?:the\s+)?(?:tasks?|items?)?\s*((?:\d+)(?:\s*(?:,|and)?\s*\d+)*)(?:\s+please)?$/, (match) => `approve ${numbersFrom(match[1])}`],
     [/^(?:please\s+)?(?:start|run|do)\s+(?:the\s+)?next(?:\s+(?:task|one|item))?(?:\s+please)?$/, () => 'start next'],
     [/^(?:please\s+)?start\s+(?:task\s+)?#?(\d+)(?:\s+please)?$/, (match) => `start ${match[1]}`],
     [/^(?:please\s+)?(?:stop|stop it|halt)(?:\s+please)?$/, () => 'stop'],
@@ -81,6 +98,11 @@ export function voiceCommand(text) {
     [/^(?:please\s+)?(?:show|view|see)\s+(?:me\s+)?(?:the\s+)?diff(?:\s+please)?$/, () => 'diff'],
     [/^(?:please\s+)?(?:show|view|read|check)\s+(?:me\s+)?(?:the\s+)?(?:latest\s+)?logs?(?:\s+please)?$/, () => 'logs'],
     [/^(?:please\s+)?(?:show|view|check)\s+(?:me\s+)?(?:the\s+)?usage(?:\s+please)?$/, () => 'usage'],
+    [/^(?:please\s+)?(?:show|list)\s+(?:me\s+)?(?:the\s+)?bridges(?:\s+please)?$/, () => 'bridges'],
+    [/^(?:please\s+)?(?:show|list|read)\s+(?:me\s+)?(?:the\s+)?(?:changed\s+)?files(?:\s+please)?$/, () => 'files'],
+    [/^(?:please\s+)?(?:show|list|read)?\s*(?:me\s+)?(?:the\s+)?rules(?:\s+please)?$/, () => 'rules'],
+    [/^(?:please\s+)?(?:help|commands?)(?:\s+please)?$/, () => 'help'],
+    [/^(?:please\s+)?sort(?:\s+(?:the\s+)?(?:queue|tasks?|list))?(?:\s+now)?(?:\s+please)?$/, () => 'sort now'],
     [/^(?:please\s+)?(?:new|fresh)\s+(?:session|chat)(?:\s+please)?$/, () => 'new'],
     [/^(?:please\s+)?compact(?:\s+(?:the\s+)?(?:session|context))?(?:\s+please)?$/, () => 'compact'],
   ];

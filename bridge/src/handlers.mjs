@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { HELP, parseCommand } from './commands.mjs';
 import { publishQueueFile, queueNote } from './git.mjs';
-import { addToSection, approveBacklog, cleanShort, completeApproved, formatTask, needsSummary, queueSnapshot, readQueue, storeTask, taskParts, writeApproved } from './queue.mjs';
+import { addToSection, approveBacklog, cleanShort, completeApproved, formatTask, needsSummary, queueSnapshot, readQueue, removeFromSection, storeTask, taskParts, writeApproved } from './queue.mjs';
 import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
 import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
@@ -266,6 +266,8 @@ export async function handleCommand({ text, ctx }) {
       return approveReply({ ctx, command });
     case 'done':
       return doneReply({ ctx, command });
+    case 'remove':
+      return removeReply({ ctx, command });
     case 'add':
       return addReply({ ctx, command });
     case 'sort':
@@ -623,6 +625,23 @@ async function doneReply({ ctx, command }) {
   if (!result.ok) return { reply: result.error };
   const saved = await writeQueueFile(ctx.values, result.text, { commitMessage: 'queue: done' });
   return { reply: `Marked approved task ${command.number} done.${queueNote(saved.published)}` };
+}
+
+// `delete 3` removes numbered tasks from a queue section without calling a
+// model. It changes the queue file only; a tracker source is left alone.
+async function removeReply({ ctx, command }) {
+  if (sourceKind(ctx) !== 'file') {
+    return { reply: `Deleting tasks from chat works on the queue file; ${sourceKind(ctx)} was not changed.` };
+  }
+  const queue = await readQueueFile(ctx.values, ctx);
+  if (!queue.ok) return { reply: queue.error };
+  const result = removeFromSection(queue.text, command.section, command.numbers);
+  if (!result.ok) return { reply: result.error };
+  const label = (SECTION_LABEL[command.section] || command.section).toLowerCase();
+  const saved = await writeQueueFile(ctx.values, result.text, {
+    commitMessage: `queue: delete from ${label}`.slice(0, 72),
+  });
+  return { reply: `Deleted ${result.removed} task(s) from ${label} (${command.numbers.join(', ')}).${queueNote(saved.published)}` };
 }
 
 function addedTasks(command) {

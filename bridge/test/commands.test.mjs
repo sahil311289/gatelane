@@ -46,6 +46,14 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.equal(parseCommand('mark the shell script as done').kind, 'message');
   assert.deepEqual(parseCommand('done'), { kind: 'section', section: 'done' });
   assert.deepEqual(parseCommand('/done'), { kind: 'section', section: 'done' });
+  assert.deepEqual(parseCommand('delete task 3'), { kind: 'remove', section: 'approved', numbers: [3] });
+  assert.deepEqual(parseCommand('/delete 3'), { kind: 'remove', section: 'approved', numbers: [3] });
+  assert.deepEqual(parseCommand('delete tasks 2,5 from backlog'), { kind: 'remove', section: 'backlog', numbers: [2, 5] });
+  assert.deepEqual(parseCommand('delete approved task 4'), { kind: 'remove', section: 'approved', numbers: [4] });
+  assert.deepEqual(parseCommand('delete from backlog 1 and 3'), { kind: 'remove', section: 'backlog', numbers: [1, 3] });
+  assert.deepEqual(parseCommand('remove #2'), { kind: 'remove', section: 'approved', numbers: [2] });
+  assert.deepEqual(parseCommand('drop task 3 from in progress'), { kind: 'remove', section: 'inProgress', numbers: [3] });
+  assert.equal(parseCommand('delete the old file').kind, 'message');
   assert.deepEqual(parseCommand('/backlog'), { kind: 'section', section: 'backlog' });
   assert.deepEqual(parseCommand('/inprogress'), { kind: 'section', section: 'inProgress' });
   assert.deepEqual(parseCommand('/approved_add fix the login'), { kind: 'sectionAdd', section: 'approved', top: false, task: 'fix the login' });

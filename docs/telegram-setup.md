@@ -89,8 +89,11 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
 - A photo sent to the bot is downloaded and attached to the turn; a document is saved under
   `.gatelane/inbox/` and its path is given to the agent. A voice note is saved there and
   transcribed locally with `whisper.cpp` (a one-time model download from a free GitHub repo),
-  then sent as your message or command — say "status" or "start next" by voice and it works
-  like typing it. If transcription fails, the saved file and reason are passed to the agent.
+  then sent as your message or command — say "status", "approved tasks", "start next",
+  "delete task 3" or "show the backlog" by voice and it works like typing it, answered
+  locally without a model. `delete 3` (or `delete task 3 from backlog`) removes numbered
+  tasks from a queue section without starting an agent run. If transcription fails, the
+  saved file and reason are passed to the agent.
 - One-tap buttons follow the actions: after a task finishes, tap `Ship it`, `Diff`, a rework
   preset (`Rework tests`, `Rework review`, `Rework simplify`) or `Status` instead of typing
   the words; `stop` stays reachable while a task runs. The `approved` list shows `Start 1/2/3`
