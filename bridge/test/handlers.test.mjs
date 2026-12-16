@@ -71,6 +71,82 @@ test('help and rules explain the bot', async () => {
   assert.match(rules, /make wizard/);
 });
 
+test('usage shows the model, reasoning effort and session turns', async () => {
+  const { say, ctx } = await harness({
+    values: {
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      REASONING_EFFORT: 'high',
+      SESSION_MAX_TURNS: '40',
+    },
+    state: { sessions: { 42: 'sess-1' }, sessionTurns: { 42: 3 } },
+  });
+  ctx.chatId = '42';
+  const reply = await say('usage');
+  assert.match(reply, /model: deepseek\/deepseek-v4\.1-flash-1214/);
+  assert.match(reply, /reasoning effort: high/);
+  assert.match(reply, /session turns: 3 \/ 40/);
+});
+
+test('new clears the chat session, its turn count and history', async () => {
+  const { say, ctx } = await harness({
+    state: {
+      sessions: { 42: 'sess-1' },
+      sessionTurns: { 42: 12 },
+      sessionUsage: { 42: { totalInputTokens: 1000 } },
+      chat: [{ role: 'user', text: 'old' }],
+    },
+  });
+  ctx.chatId = '42';
+  const reply = await say('new');
+  assert.match(reply, /Fresh chat session/);
+  assert.equal(ctx.state.sessions[42], undefined);
+  assert.equal(ctx.state.sessionTurns[42], 0);
+  assert.equal(ctx.state.sessionUsage[42], undefined);
+  assert.deepEqual(ctx.state.chat, []);
+});
+
+test('compact schedules a rotation with a recap on the next message', async () => {
+  const { say, ctx } = await harness({ state: { sessions: { 42: 'sess-1' }, sessionTurns: { 42: 12 } } });
+  ctx.chatId = '42';
+  const reply = await say('compact');
+  assert.match(reply, /Compacting/);
+  assert.equal(ctx.state.sessionSignatures[42], 'compact');
+  assert.equal(ctx.state.sessionTurns[42], 0);
+  const none = await harness();
+  none.ctx.chatId = '42';
+  assert.match(await none.say('compact'), /Nothing to compact/);
+});
+
+test('usage reports context tokens and session totals', async () => {
+  const { say, ctx } = await harness({
+    values: { SESSION_MAX_INPUT_TOKENS: '100000', SESSION_MAX_TURNS: '25' },
+    state: {
+      sessions: { 42: 'sess-1' },
+      sessionUsage: {
+        42: {
+          lastInputTokens: 45000,
+          maxInputTokens: 60000,
+          totalInputTokens: 500000,
+          totalOutputTokens: 12000,
+          reasoningTokens: 3000,
+          calls: 20,
+        },
+      },
+    },
+  });
+  ctx.chatId = '42';
+  const reply = await say('usage');
+  assert.match(reply, /context: 45,000 input tokens now/);
+  assert.match(reply, /rotates at 100,000/);
+  assert.match(reply, /session total: 500,000 in \/ 12,000 out \(3,000 reasoning\) over 20 model call/);
+});
+
+test('stop answers with the words, not a wrapped object', async () => {
+  const { say } = await harness();
+  const reply = await say('stop');
+  assert.equal(reply, 'Nothing is running.');
+});
+
 function bridgeFixture({ count = 3, running = 1, tokens = true } = {}) {
   return Array.from({ length: count }, (_, i) => ({
     id: i === 0 ? '' : `b${i}`,
@@ -293,7 +369,7 @@ test('starting a task moves it, runs the agent and the gate, and reports', async
   const reply = await say('start next');
   assert.match(reply, /Finished: \*\*Add export/);
   assert.match(reply, /Branch `agent\/add-export-csv-please`/);
-  assert.doesNotMatch(reply, /agent says hi/);
+  assert.match(reply, /agent says hi/, 'the model answer reaches the chat');
   assert.match(reply, /Gate passed/);
   assert.match(reply, /approved 1 · in progress 1 · done 0 · backlog 2/);
 
@@ -391,7 +467,7 @@ test('a sentence is the prompt, and the model is told to do exactly that', async
   assert.equal(prompts[0], 'why is it taking so long?');
   assert.match(args[0][args[0].indexOf('--system') + 1], /Do exactly what the user says/);
   assert.ok(args[0].includes('--act'));
-  assert.equal(args[0][args[0].indexOf('--timeout') + 1], '2700');
+  assert.equal(args[0][args[0].indexOf('--timeout') + 1], '600', 'a chat turn uses CHAT_TIMEOUT_MINUTES');
   assert.doesNotMatch(prompts[0], /the long task rulebook/);
   assert.doesNotMatch(prompts[0], /QUEUE\.md/);
   assert.doesNotMatch(prompts[0], /# Queue right now/);
@@ -415,6 +491,13 @@ test('free text does not start a queue task; start still does', async () => {
   const after = readQueue(await queueText());
   assert.match(after.blocks.inProgress.entries.map((entry) => entry.text).join('\n'), /Fix login/);
   assert.equal(after.blocks.approved.entries.some((entry) => /Fix login/.test(entry.text)), false);
+});
+
+test('a chat message during a task run is queued, not swallowed', async () => {
+  const { say, ctx } = await harness({ state: { agentBusy: true, busyKind: 'task' } });
+  const reply = await say('also rename the button');
+  assert.match(reply, /queued that for when it finishes/);
+  assert.equal(ctx.state.pendingSteer, 'also rename the button');
 });
 
 test('a second message steers the running turn and is the next prompt', async () => {

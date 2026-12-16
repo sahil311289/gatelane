@@ -5,6 +5,7 @@ import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { maxBridges } from './rules.mjs';
 import { engineLabel } from './local.mjs';
+import { reasoningEffort } from './reasoning.mjs';
 import { maskSecret } from './secrets.mjs';
 
 export const ENV_KEYS = [
@@ -29,6 +30,15 @@ export const ENV_KEYS = [
   'LOCAL_LLM_BASE_URL',
   'LOCAL_LLM_MODEL',
   'MODEL_ORDER',
+  'REASONING_EFFORT',
+  'SESSION_MAX_TURNS',
+  'SESSION_MAX_INPUT_TOKENS',
+  'KEEP_GOING_NUDGES',
+  'CHAT_ENABLE_SPAWN',
+  'CHAT_ENABLE_TEAMS',
+  'CHAT_MAX_OUTPUT_TOKENS',
+  'CHAT_COMPACTION_STRATEGY',
+  'CLINE_COMPACTION',
   'TASK_TIMEOUT_MINUTES',
   'CHAT_TIMEOUT_MINUTES',
   'SORT_TIME',
@@ -144,7 +154,7 @@ function groupOf(key) {
   if (['AGENT_REPO', 'AGENT_REPOS', 'AGENT_WORKSPACE', 'QUEUE_REPO', 'QUEUE_FILE', 'QUEUE_PUSH', 'GATE_COMMAND', 'GATE_BY_REPO', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
     return 'The repo the agent works in';
   }
-  if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER') return 'Models';
+  if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER' || key === 'REASONING_EFFORT') return 'Models';
   if (key === 'TASK_SOURCE' || key.startsWith('GITHUB_') || key.startsWith('JIRA_')) return 'Tasks come from';
   if (RAW_RULES.includes(key)) return 'Rules';
   return 'Behaviour';
@@ -202,6 +212,7 @@ export function envSummary(values) {
     ['Queue commits', values.QUEUE_REPO ? (values.QUEUE_PUSH === 'false' ? 'on this machine' : 'pushed to origin') : '(with the work repo)'],
     ['Gate command', values.GATE_COMMAND || '(not set)'],
     ['Model order', values.MODEL_ORDER || 'openrouter'],
+    ['Reasoning effort', reasoningEffort(values)],
     ['Coding model', values.OPENROUTER_CODING_MODEL || '(not set)'],
     ['Key budget', values.OPENROUTER_API_KEY || values.OPENROUTER_KEY_LIMIT ? (values.OPENROUTER_KEY_LIMIT ? `$${values.OPENROUTER_KEY_LIMIT}` : 'no limit') : '(no OpenRouter key)'],
     ['Sorting model', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL || '(not set)'],
@@ -216,6 +227,12 @@ export function envSummary(values) {
     ['Local model', localModelSummary(values)],
     ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
     ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
+    ['Session turns', `${values.SESSION_MAX_TURNS || '25'} before a fresh session`],
+    ['Context cap', `${values.SESSION_MAX_INPUT_TOKENS || '100000'} input tokens before a fresh session`],
+    ['Chat output cap', `${values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per model call`],
+    ['Chat compaction', values.CHAT_COMPACTION_STRATEGY || 'basic'],
+    ['CLI compaction', values.CLINE_COMPACTION || 'basic'],
+    ['Keep-going nudges', `${values.KEEP_GOING_NUDGES || '1'} on a cloud model`],
     ['Evidence dir', `${values.EVIDENCE_DIR || '.evidence'} in the queue repo`],
   ];
   // The task-source tokens only appear when that source is in use.

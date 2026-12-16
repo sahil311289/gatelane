@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, runHubTurn } from '../src/hubchat.mjs';
 import { WAITING } from '../src/keepgoing.mjs';
-import { continueAfterDrop, runOneOff, steerAfterDrop } from '../src/runs.mjs';
+import { continueAfterDrop, recordSessionUsage, runOneOff, steerAfterDrop } from '../src/runs.mjs';
 import { createTelegram } from '../src/telegram.mjs';
 
 test('an act session carries the instruction to do exactly what was said', () => {
@@ -16,12 +16,42 @@ test('an act session carries the instruction to do exactly what was said', () =>
     model: 'deepseek/deepseek-v4.1-flash-1017',
     apiKey: 'sk-test',
     systemPrompt: 'Do exactly what the user says.',
+    reasoningEffort: 'high',
+    maxTokensPerTurn: 16000,
+    compactionMode: 'basic',
   });
   assert.equal(config.sessionConfig.mode, 'act');
   assert.equal(config.sessionConfig.rules, '');
   assert.equal(config.sessionConfig.systemPrompt, 'Do exactly what the user says.');
+  assert.equal(config.sessionConfig.reasoningEffort, 'high');
+  assert.equal(config.sessionConfig.thinking, true);
   assert.equal(config.runtimeOptions.autoApproveTools, true);
   assert.equal(config.runtimeOptions.enableTools, true);
+  assert.equal(config.runtimeOptions.reasoningEffort, 'high');
+  assert.equal(config.runtimeOptions.thinking, true);
+  assert.equal(config.runtimeOptions.enableSpawn, false, 'subagents are off by default to save tokens');
+  assert.equal(config.runtimeOptions.enableTeams, false, 'teams are off by default to save tokens');
+  assert.equal(config.metadata.reasoningEffort, 'high');
+  assert.deepEqual(config.sessionConfig.compaction, {
+    enabled: true,
+    strategy: 'basic',
+    preserveRecentTokens: 8000,
+  });
+  assert.equal(config.sessionConfig.maxTokensPerTurn, 16000);
+});
+
+test('usage events accumulate context size and session totals', () => {
+  const state = {};
+  recordSessionUsage(state, '111', { delta: { inputTokens: 50000, outputTokens: 400, reasoningTokenCount: 300 } });
+  recordSessionUsage(state, '111', { delta: { inputTokens: 150000, outputTokens: 100 } });
+  const usage = state.sessionUsage['111'];
+  assert.equal(usage.lastInputTokens, 150000);
+  assert.equal(usage.maxInputTokens, 150000);
+  assert.equal(usage.totalInputTokens, 200000);
+  assert.equal(usage.totalOutputTokens, 500);
+  assert.equal(usage.reasoningTokens, 300);
+  assert.equal(usage.calls, 2);
+  assert.equal(state.lastUsage.totalInputTokens, 200000);
 });
 
 test('a hub turn registers, opens one session, streams text, and approves', async () => {
@@ -719,9 +749,19 @@ test('a reply that did no work is left alone', async () => {
   assert.match(reply, /Five tasks/);
 });
 
-test('a cloud model is nudged a few times, then the chat is handed back', async () => {
+test('a cloud model is nudged once by default, then the chat is handed back', async () => {
   const replies = Array.from({ length: 10 }, () => ({ tool: 'run_command', text: 'Working on it.' }));
   const { ctx, sent } = hubCtxFor(replies, { values: { MODEL_ORDER: 'openrouter' } });
+  const reply = await (await runOneOff({ ctx, text: 'do the thing' })).follow();
+  assert.equal(sent.length, 2, 'the first turn plus one nudge');
+  assert.match(reply, /Stopped without asking/);
+});
+
+test('KEEP_GOING_NUDGES still allows more nudges when asked', async () => {
+  const replies = Array.from({ length: 10 }, () => ({ tool: 'run_command', text: 'Working on it.' }));
+  const { ctx, sent } = hubCtxFor(replies, {
+    values: { MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: '3' },
+  });
   const reply = await (await runOneOff({ ctx, text: 'do the thing' })).follow();
   assert.equal(sent.length, 4, 'the first turn plus three nudges');
   assert.match(reply, /Stopped without asking/);
@@ -739,6 +779,167 @@ test('a local model is not capped', async () => {
   assert.equal(sent.length, 6, 'it kept going past the cloud cap');
   assert.equal(reply, 'Done. Anything else?');
   assert.doesNotMatch(reply, /Stopped without asking/);
+});
+
+test('a chat turn that runs past CHAT_TIMEOUT_MINUTES is aborted with a clear error', async () => {
+  let aborted = false;
+  const client = {
+    subscribe() {
+      return () => {};
+    },
+    listen() {},
+    command(name) {
+      if (name === 'session.send_input') return new Promise(() => {});
+      if (name === 'run.abort') {
+        aborted = true;
+        return Promise.resolve({ ok: true });
+      }
+      return Promise.resolve({ ok: true });
+    },
+  };
+  await assert.rejects(
+    () => runHubTurn({ client, sessionId: 's1', prompt: 'go on', timeoutMs: 20 }),
+    (error) => error.code === 'CHAT_TIMEOUT',
+  );
+  assert.equal(aborted, true, 'the hub run was aborted, not left running');
+});
+
+test('a session that reaches SESSION_MAX_TURNS starts fresh with a handoff note', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const created = [];
+  const sent = [];
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir, SESSION_MAX_TURNS: '40' },
+    state: { sessions: { 111: 'old' }, sessionTurns: { 111: 40 } },
+    log() {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe() {
+        return () => {};
+      },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') return { ok: true, payload: { session: { sessionId: 'old' } } };
+        if (name === 'session.create') {
+          created.push(payload.sessionConfig.modelId);
+          return { ok: true, payload: { session: { sessionId: 'fresh' } } };
+        }
+        if (name === 'session.send_input') {
+          sent.push([sessionId, payload.prompt]);
+          return { ok: true, payload: { result: { text: 'carried on' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'keep going' })).follow(), 'carried on');
+  assert.equal(created.length, 1, 'a new session was created');
+  assert.deepEqual(sent, [['fresh', sent[0][1]]]);
+  assert.match(sent[0][1], /rotated to keep the context small/);
+  assert.equal(ctx.state.sessions['111'], 'fresh');
+  assert.equal(ctx.state.sessionTurns['111'], 1);
+});
+
+test('a session whose context crosses SESSION_MAX_INPUT_TOKENS rotates with a recap', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  let created = 0;
+  const ctx = {
+    chatId: '111',
+    values: {
+      TELEGRAM_CHAT_ID: '111',
+      AGENT_REPO: dir,
+      QUEUE_REPO: dir,
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      REASONING_EFFORT: 'high',
+      SESSION_MAX_INPUT_TOKENS: '100000',
+    },
+    state: {
+      sessions: { 111: 'big' },
+      sessionUsage: { 111: { lastInputTokens: 140000, maxInputTokens: 140000, totalInputTokens: 900000 } },
+      chat: [
+        { role: 'user', text: 'fix the login' },
+        { role: 'assistant', text: 'Fixed the empty email check.' },
+      ],
+    },
+    log() {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe() {
+        return () => {};
+      },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') return { ok: true, payload: { session: { sessionId: 'big', metadata: { model: 'deepseek/deepseek-v4.1-flash-1214' } } } };
+        if (name === 'session.create') {
+          created += 1;
+          return { ok: true, payload: { session: { sessionId: 'small' } } };
+        }
+        if (name === 'session.send_input') {
+          sent.push([sessionId, payload.prompt]);
+          return { ok: true, payload: { result: { text: 'continued' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'now add a test' })).follow(), 'continued');
+  assert.equal(created, 1);
+  assert.equal(sent[0][0], 'small');
+  assert.match(sent[0][1], /rotated to keep the context small/);
+  assert.match(sent[0][1], /Recent conversation/);
+  assert.match(sent[0][1], /User: fix the login/);
+  assert.match(sent[0][1], /You: Fixed the empty email check/);
+  assert.equal(ctx.state.sessionUsage['111'].maxInputTokens, 0, 'usage resets for the new session');
+});
+
+test('a session still on an older model is replaced with a fresh one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  let created = 0;
+  const ctx = {
+    chatId: '111',
+    values: {
+      TELEGRAM_CHAT_ID: '111',
+      AGENT_REPO: dir,
+      QUEUE_REPO: dir,
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      REASONING_EFFORT: 'high',
+    },
+    state: { sessions: { 111: 'old' }, sessionTurns: { 111: 3 } },
+    log() {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe() {
+        return () => {};
+      },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') {
+          return {
+            ok: true,
+            payload: { session: { sessionId: 'old', metadata: { model: 'deepseek/deepseek-v4.1-flash-1017' } } },
+          };
+        }
+        if (name === 'session.create') {
+          created += 1;
+          assert.equal(payload.sessionConfig.reasoningEffort, 'high');
+          return { ok: true, payload: { session: { sessionId: 'new' } } };
+        }
+        if (name === 'session.send_input') {
+          sent.push([sessionId, payload.prompt]);
+          return { ok: true, payload: { result: { text: 'migrated' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'hello' })).follow(), 'migrated');
+  assert.equal(created, 1, 'the old-model session was replaced');
+  assert.equal(sent[0][0], 'new');
+  assert.match(sent[0][1], /fresh session/);
+  assert.equal(ctx.state.sessions['111'], 'new');
 });
 
 test('a hub that stays down falls back to the cli', async () => {

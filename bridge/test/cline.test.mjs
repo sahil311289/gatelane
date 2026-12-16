@@ -93,6 +93,10 @@ test('the args are the documented cline flags', () => {
   assert.equal(acting[acting.indexOf('--system') + 1], 'Edit the code.');
   assert.ok(acting.includes('--act'));
   assert.ok(acting.indexOf('--act') < acting.indexOf('--json'));
+
+  const thinking = buildClineArgs({ prompt: 'think', thinking: 'high', compaction: 'basic' });
+  assert.equal(thinking[thinking.indexOf('--thinking') + 1], 'high');
+  assert.equal(thinking[thinking.indexOf('--compaction') + 1], 'basic');
 });
 
 test('a run that exits cleanly is ok and keeps its output', async () => {

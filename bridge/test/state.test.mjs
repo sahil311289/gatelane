@@ -31,6 +31,11 @@ test('a missing or corrupt file is a clean start', async () => {
     seen: [],
     chat: [],
     sessions: {},
+    sessionSignatures: {},
+    sessionTurns: {},
+    sessionUsage: {},
+    inbox: [],
+    outbox: [],
     active: null,
   });
 });
@@ -47,6 +52,20 @@ test('the offset and seen list survive a save', async () => {
       { role: 'assistant', text: 'Fix login is still approved.' },
     ],
     sessions: { '4242': 'sess-a', '': 'drop', '99': '' },
+    sessionSignatures: { '4242': 'openrouter|model|high|v2' },
+    sessionTurns: { '4242': 7, 'bad': -1 },
+    sessionUsage: {
+      '4242': {
+        lastInputTokens: 1200.4,
+        maxInputTokens: 5000,
+        totalInputTokens: 9000,
+        totalOutputTokens: 300,
+        reasoningTokens: 120,
+        calls: 3,
+        updatedAt: '2026-12-16T00:00:00.000Z',
+      },
+    },
+    outbox: [{ chatId: '4242', text: 'queued reply', at: 1 }],
     active: { chatId: '4242', kind: 'task', text: '  fix the login  ', extra: 'no' },
   });
   const back = await readState(values);
@@ -57,6 +76,12 @@ test('the offset and seen list survive a save', async () => {
     { role: 'assistant', text: 'Fix login is still approved.' },
   ]);
   assert.deepEqual(back.sessions, { 4242: 'sess-a' });
+  assert.deepEqual(back.sessionSignatures, { 4242: 'openrouter|model|high|v2' });
+  assert.deepEqual(back.sessionTurns, { 4242: 7 }, 'turn counts survive a restart');
+  assert.equal(back.sessionUsage['4242'].maxInputTokens, 5000);
+  assert.equal(back.sessionUsage['4242'].totalInputTokens, 9000);
+  assert.equal(back.sessionUsage['4242'].reasoningTokens, 120);
+  assert.deepEqual(back.outbox, [{ chatId: '4242', text: 'queued reply', at: 1 }], 'a queued reply survives a restart');
   assert.deepEqual(back.active, { chatId: '4242', kind: 'task', text: 'fix the login' });
 });
 

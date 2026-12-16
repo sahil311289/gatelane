@@ -6,10 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, runCline } from './cline.mjs';
+import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, readJsonLines, runCline, tailOutput } from './cline.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
-import { asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
+import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
+import { reasoningEffort } from './reasoning.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
@@ -23,7 +24,7 @@ import { stampOf } from './sort.mjs';
 import { queuePaths, readQueueFile, writeQueueFile } from './handlers.mjs';
 import { saveState, stateSnapshot } from './state.mjs';
 import { capState, describeSpend, markWarned, todaySpend, warnedToday } from './spend.mjs';
-import { chunkText } from './telegram.mjs';
+import { splitForTelegram } from './telegram.mjs';
 
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
@@ -59,10 +60,120 @@ function clineOptions(values, prompt, { timeoutMinutes } = {}) {
     model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
     provider: values.CLINE_PROVIDER || '',
     apiKey: values.OPENROUTER_API_KEY || '',
+    thinking: reasoningEffort(values),
+    compaction: clineCompaction(values),
     timeoutSeconds: minutes * 60,
     json: values.CLINE_JSON !== 'false',
     extraArgs: (values.CLINE_EXTRA_ARGS || '').split(' ').filter(Boolean),
   };
+}
+
+export function clineCompaction(values = {}) {
+  const raw = String(values.CLINE_COMPACTION ?? '').trim().toLowerCase();
+  if (['basic', 'agentic', 'off'].includes(raw)) return raw;
+  return 'basic';
+}
+
+export function chatMaxOutputTokens(values = {}) {
+  const raw = String(values.CHAT_MAX_OUTPUT_TOKENS ?? '').trim();
+  if (!raw) return 16_000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 16_000;
+}
+
+// A single model request that carries more than this many input tokens triggers
+// a fresh session on the next message. 0 turns the cap off.
+export function sessionMaxInputTokens(values = {}) {
+  const raw = String(values.SESSION_MAX_INPUT_TOKENS ?? '').trim();
+  if (!raw) return 100_000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 100_000;
+}
+
+// A fresh hub session after this many user turns. A long session re-sends its
+// whole transcript on every model call, so one that grows for days is the most
+// expensive thing the bridge can do. 0 turns rotation off.
+export function sessionMaxTurns(values = {}) {
+  const raw = String(values.SESSION_MAX_TURNS ?? '').trim();
+  if (!raw) return 25;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : 25;
+}
+
+// What a live session was created with. A model or reasoning change starts a
+// fresh session instead of silently keeping the old model and its huge transcript.
+export function sessionSignature(values = {}) {
+  const provider = values.CLINE_PROVIDER || 'openrouter';
+  const model = values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '';
+  const spawn = String(values.CHAT_ENABLE_SPAWN ?? '').toLowerCase() === 'true';
+  const teams = String(values.CHAT_ENABLE_TEAMS ?? '').toLowerCase() === 'true';
+  const compaction = String(values.CHAT_COMPACTION_STRATEGY ?? 'basic').toLowerCase();
+  return `${provider}|${model}|${reasoningEffort(values)}|${spawn}|${teams}|${compaction}|v4`;
+}
+
+export function blankUsage() {
+  return {
+    lastInputTokens: 0,
+    maxInputTokens: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    reasoningTokens: 0,
+    calls: 0,
+    updatedAt: '',
+  };
+}
+
+// `usage.updated` carries the per-call delta (delta.inputTokens is the context
+// size of that model request) plus the running totals. We keep the totals per
+// chat so /usage can show them and rotation can see how big the context is.
+export function recordSessionUsage(state, key, payload) {
+  if (!state) return;
+  if (!state.sessionUsage || typeof state.sessionUsage !== 'object') state.sessionUsage = {};
+  const current = { ...blankUsage(), ...(state.sessionUsage[key] ?? {}) };
+  const n = (x) => {
+    const v = Number(x);
+    return Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+  };
+  const delta = payload?.delta && typeof payload.delta === 'object' ? payload.delta : {};
+  const totals = payload?.totals && typeof payload.totals === 'object' ? payload.totals : {};
+  const acc = payload?.usage && typeof payload.usage === 'object' ? payload.usage : {};
+  const input = n(delta.inputTokens ?? acc.inputTokens ?? totals.inputTokens);
+  const output = n(delta.outputTokens ?? acc.outputTokens ?? totals.outputTokens);
+  const reasoning = n(delta.reasoningTokenCount ?? acc.reasoningTokens ?? totals.reasoningTokenCount);
+  if (input > 0) {
+    current.lastInputTokens = input;
+    current.maxInputTokens = Math.max(current.maxInputTokens, input);
+    current.totalInputTokens += input;
+  }
+  if (output > 0) current.totalOutputTokens += output;
+  if (reasoning > 0) current.reasoningTokens += reasoning;
+  if (input || output || reasoning) current.calls += 1;
+  current.updatedAt = new Date().toISOString();
+  state.sessionUsage[key] = current;
+  state.lastUsage = current;
+  return current;
+}
+
+// A short tail of the chat kept for a handoff when a session is rotated or
+// compacted. It is only sent into the fresh session, not on every turn.
+function rememberChat(ctx, userText, replyText) {
+  if (!ctx?.state) return;
+  const list = Array.isArray(ctx.state.chat) ? [...ctx.state.chat] : [];
+  const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
+  const user = clean(userText);
+  const reply = clean(replyText);
+  if (user) list.push({ role: 'user', text: user });
+  if (reply) list.push({ role: 'assistant', text: reply });
+  ctx.state.chat = list.slice(-4);
+}
+
+function recentHandoff(state) {
+  const chat = Array.isArray(state?.chat) ? state.chat : [];
+  return chat
+    .filter((turn) => turn && (turn.role === 'user' || turn.role === 'assistant') && String(turn.text ?? '').trim())
+    .slice(-4)
+    .map((turn) => `${turn.role === 'assistant' ? 'You' : 'User'}: ${String(turn.text).trim().slice(0, 400)}`)
+    .join('\n');
 }
 
 const BUSY = 'Still on the last message. Say stop to end it.';
@@ -77,11 +188,17 @@ export function chatTimeoutMinutes(values = {}) {
 
 export async function runStart(args) {
   if (args.ctx?.state?.agentBusy) return BUSY;
-  if (args.ctx?.state) args.ctx.state.agentBusy = true;
+  if (args.ctx?.state) {
+    args.ctx.state.agentBusy = true;
+    args.ctx.state.busyKind = 'task';
+  }
   try {
     return await runStartWork(args);
   } finally {
-    if (args.ctx?.state) args.ctx.state.agentBusy = false;
+    if (args.ctx?.state) {
+      args.ctx.state.agentBusy = false;
+      if (args.ctx.state.busyKind === 'task') args.ctx.state.busyKind = '';
+    }
     if (args.ctx?.state?.clearActiveOnDone) {
       args.ctx.state.clearActiveOnDone = false;
       await persistTurn(args.ctx, null);
@@ -298,12 +415,14 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     text: (parts.short || entry.text).split('\n')[0],
   });
   if (state) state.clearActiveOnDone = true;
+  const progress = taskProgress(ctx, parts.short || entry.text);
 
   const run = await (ctx.runCline ?? runCline)({
     args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt)),
     cwd: workspaceCwd(values),
     command: values.CLINE_COMMAND || 'cline',
     timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
+    onOutput: (chunk) => progress.output(chunk),
     onChild: (child) => {
       if (state) state.childKill = () => child.kill('SIGTERM');
     },
@@ -376,9 +495,18 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     : `Gate ${gate.ok ? 'passed' : 'failed'}.`);
   if (!run.ok) lines.push(run.timedOut ? 'The agent timed out.' : `The agent stopped (exit ${run.exitCode ?? 'n/a'}).`);
   if (updated.length) lines.push(`Updated ${updated.join(', ')} from ${values.GIT_BASE_BRANCH || 'main'}.`);
+  if ((values.NOTIFY_GATES ?? 'true') !== 'false' && gate.output && gate.output !== 'no gate') {
+    const tail = tailOutput(gate.output, 12);
+    if (tail) lines.push('', 'Gate output:', '```', tail.slice(0, 1500), '```');
+  }
+  const summary = agentSpeech(run.output).trim();
+  if (summary) {
+    lines.push('', summary.length > 1500 ? `${summary.slice(0, 1500)}\n… (full log: logs)` : summary);
+  }
   lines.push(run.ok && gate.ok
     ? 'Reply "ship it" to merge, or "rework <note>" to try again.'
     : 'Reply "rework <note>" to try again.');
+  await progress.finish(run.ok ? `Finished: ${title}` : `Stopped: ${title}`);
 
   const spentAfter = await todaySpend(values, ctx).catch(() => spend);
   const moneyAfter = capState({ spend: spentAfter });
@@ -442,68 +570,165 @@ async function queueSummary(ctx) {
   return `approved ${counts.approved} · in progress ${counts.inProgress} · done ${counts.done} · backlog ${counts.backlog}`;
 }
 
-function liveReply(telegram) {
-  if (!telegram?.send) return { push() {}, tool() {}, async finish() { return false; } };
+// One bubble that grows while the turn runs. The first text goes out after a
+// short beat (so the user sees something), edits are coalesced to at most one
+// every ~1.1s so Telegram's per-chat limit is not hit, and the tool activity is
+// carried as a dim status line until the final answer replaces it.
+const LIVE_EDIT_MS = 1100;
+
+function liveReply(telegram, { replyTo = 0 } = {}) {
+  if (!telegram?.send) {
+    return { push() {}, tool() {}, reasoning() {}, status() {}, reset() {}, async finish() { return false; } };
+  }
   let messageId = null;
   let text = '';
+  let status = '';
   let timer = null;
   let chain = Promise.resolve();
+  let lastEditAt = 0;
+
+  const subject = () => {
+    const body = text.trim();
+    if (!body) return status ? `_${status}_` : '';
+    return status ? `${body}\n\n_${status}_` : body;
+  };
   const flush = () => {
     chain = chain.then(async () => {
-      const body = text.trim();
+      const body = subject().trim();
       if (!body) return;
       if (!messageId) {
-        // The bubble holds one message. Anything past the first goes out at
-        // finish, so the same words are never sent twice.
-        const [first] = chunkText(body);
-        const sent = await telegram.send(first ?? body);
+        if (!text.trim() && status) {
+          // Only a thinking/progress note so far: a small placeholder bubble is
+          // better than silence while the model reasons.
+          const sent = await telegram.send(body, { replyTo });
+          messageId = sent?.result?.message_id ?? null;
+          lastEditAt = Date.now();
+          return;
+        }
+        const [first] = splitForTelegram(body);
+        const sent = await telegram.send(first ?? body, { replyTo });
         messageId = sent?.result?.message_id ?? null;
+        lastEditAt = Date.now();
         return;
       }
-      if (telegram.edit) await telegram.edit(messageId, body);
+      if (Date.now() - lastEditAt < LIVE_EDIT_MS) return;
+      if (telegram.edit) {
+        await telegram.edit(messageId, body);
+        lastEditAt = Date.now();
+      }
     }).catch(() => {});
     return chain;
   };
+  const schedule = (ms = 400) => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      flush();
+    }, ms);
+    timer.unref?.();
+  };
+
   return {
     push(delta) {
-      text += String(delta ?? '');
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        flush();
-      }, 500);
+      const add = String(delta ?? '');
+      if (!add) return;
+      if (status) status = '';
+      text += add;
+      schedule();
     },
     tool(name) {
       const label = String(name ?? '').trim();
-      if (!label || text.includes(label)) return;
-      this.push(text.trim() ? `\n${label}\n` : `${label}\n`);
+      if (!label) return;
+      status = `Working: ${label}…`;
+      schedule(300);
+    },
+    reasoning() {
+      if (text.trim() || status) return;
+      status = 'Thinking…';
+      schedule(0);
+    },
+    status(note) {
+      status = String(note ?? '').trim();
+      if (status) schedule(300);
     },
     // A cut-off model reply is not the answer. Drop it before the retry, so the
     // next turn does not grow onto the error text.
     reset() {
       text = '';
+      status = '';
       if (timer) {
         clearTimeout(timer);
         timer = null;
       }
     },
-    async finish(finalText) {
-      const final = String(finalText ?? '').trim();
-      if (final) text = final;
+    async finish(finalText, { cancelled = false } = {}) {
+      const final = String(finalText ?? '').trim() || (cancelled ? 'Stopped.' : '');
       if (timer) {
         clearTimeout(timer);
         timer = null;
       }
-      await flush();
-      if (!messageId) return false;
-      // A long answer is the whole answer: the bubble keeps the first message and
-      // the rest follows as its own messages, in order.
-      const chunks = chunkText(text.trim());
-      if (chunks.length > 1) {
-        if (telegram.edit) await telegram.edit(messageId, chunks[0]);
+      await chain.catch(() => {});
+      if (!final) return false;
+      text = final;
+      status = '';
+      const chunks = splitForTelegram(final);
+      if (!messageId) {
+        const sent = await telegram.send(chunks[0] ?? final, { replyTo });
         for (const chunk of chunks.slice(1)) await telegram.send(chunk);
+        return Boolean(sent?.ok);
       }
+      if (telegram.edit) await telegram.edit(messageId, chunks[0] ?? final);
+      for (const chunk of chunks.slice(1)) await telegram.send(chunk);
       return true;
+    },
+  };
+}
+
+// A light progress bubble for a task run: the first agent output starts it and
+// a tool name or the elapsed minutes updates it every few seconds. It is never
+// the final answer; the detailed reply comes separately.
+function taskProgress(ctx, title) {
+  const telegram = ctx.telegram;
+  if (!telegram?.send || !telegram?.edit) return { output() {}, async finish() {} };
+  const label = String(title ?? '').split('\n')[0].slice(0, 60);
+  const started = Date.now();
+  let messageId = null;
+  let step = '';
+  let buffer = '';
+  let timer = null;
+  let chain = Promise.resolve();
+  const body = () => {
+    const minutes = Math.max(1, Math.round((Date.now() - started) / 60_000));
+    return `Working on: ${label} (${minutes} min)${step ? `\n_${step}_` : ''}`;
+  };
+  const draw = () => {
+    chain = chain.then(async () => {
+      const text = body();
+      if (!messageId) {
+        const sent = await telegram.send(text);
+        messageId = sent?.result?.message_id ?? null;
+        return;
+      }
+      await telegram.edit(messageId, text);
+    }).catch(() => {});
+    return chain;
+  };
+  timer = setInterval(() => void draw(), 20_000);
+  timer.unref?.();
+  return {
+    output(chunk) {
+      buffer += String(chunk ?? '');
+      const match = /"toolName"\s*:\s*"([^"]+)"/.exec(buffer) ?? /"tool"\s*:\s*"([^"]+)"/.exec(buffer);
+      if (match) step = `Step: ${match[1].replace(/_/g, ' ')}`;
+      if (buffer.length > 50_000) buffer = buffer.slice(-10_000);
+      if (!timer) return;
+      if (!messageId) void draw();
+    },
+    async finish(text) {
+      if (timer) clearInterval(timer);
+      timer = null;
+      await chain.catch(() => {});
+      if (messageId) await telegram.edit(messageId, text || `Finished: ${label}`).catch(() => {});
     },
   };
 }
@@ -515,6 +740,7 @@ export function chatInstruction(values = {}) {
     CODE_RULE,
     'Their latest message is the task. Carry it out, including running the commands that produce the result they asked for.',
     'The queue lists other work. It does not replace, postpone, or narrow what they just asked. If they ask for something the queue calls finished or out of scope, do that thing anyway.',
+    'Keep chat messages short: report what changed and the result instead of pasting whole files, diffs, or command output. Read only the files you need and do not re-read work already in context.',
     `Stop only when you need an answer from them, and then end your message with the line ${WAITING}. A turn that ends without that line is continued for you, so do not stop between the steps of the work you were asked to do.`,
   ];
   if (repos.length) parts.push(`The code is in ${repos.join(', ')}.`);
@@ -527,13 +753,14 @@ const MODEL_FETCH_TRIES = 3;
 async function runCliChat(ctx, text) {
   const { values } = ctx;
   const sleep = sleepOf(ctx);
-  const minutes = Number(values.TASK_TIMEOUT_MINUTES || 45) || 45;
+  const minutes = chatTimeoutMinutes(values);
   const prompt = String(text ?? '').trim();
   for (let attempt = 1; attempt <= MODEL_FETCH_TRIES; attempt++) {
     const run = await (ctx.runCline ?? runCline)({
       args: (ctx.buildArgs ?? buildClineArgs)({
         ...clineOptions(values, prompt, { timeoutMinutes: minutes }),
         system: chatInstruction(values),
+        thinking: reasoningEffort(values),
         act: true,
       }),
       cwd: sessionCwd(values),
@@ -682,6 +909,8 @@ function rememberSession(ctx, sessionId) {
   if (ctx.state) {
     ctx.state.clineSessionId = sessionId;
     ctx.state.activeChatId = key;
+    if (!ctx.state.sessionSignatures || typeof ctx.state.sessionSignatures !== 'object') ctx.state.sessionSignatures = {};
+    ctx.state.sessionSignatures[key] = sessionSignature(ctx.values);
   }
   if (ctx.values) {
     saveState(ctx.values, { ...stateSnapshot(ctx.state), sessions }).catch(() => {});
@@ -699,9 +928,19 @@ async function openSession(ctx, client) {
     model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || '',
     apiKey: values.OPENROUTER_API_KEY || '',
     systemPrompt: chatInstruction(values),
+    reasoningEffort: reasoningEffort(values),
+    enableSpawn: String(values.CHAT_ENABLE_SPAWN ?? '').toLowerCase() === 'true',
+    enableTeams: String(values.CHAT_ENABLE_TEAMS ?? '').toLowerCase() === 'true',
+    maxTokensPerTurn: chatMaxOutputTokens(values),
+    compactionMode: values.CHAT_COMPACTION_STRATEGY || 'basic',
+    preserveRecentTokens: 8000,
   }));
   const sessionId = sessionIdFrom(created);
   if (!sessionId) throw new Error('hub session create returned no session id');
+  if (ctx.state) {
+    if (!ctx.state.sessionUsage || typeof ctx.state.sessionUsage !== 'object') ctx.state.sessionUsage = {};
+    ctx.state.sessionUsage[chatKey(ctx)] = blankUsage();
+  }
   return rememberSession(ctx, sessionId);
 }
 
@@ -722,7 +961,22 @@ async function ensureSession(ctx, client) {
       delete sessions[key];
       sessionId = '';
     } else {
-      sessionId = live;
+      const expectedModel = ctx.values.CLINE_MODEL || ctx.values.OPENROUTER_CODING_MODEL || ctx.values.LOCAL_LLM_MODEL || '';
+      const sessionInfo = existing?.payload?.session ?? {};
+      const actualModel = String(sessionInfo.model ?? sessionInfo.metadata?.model ?? existing?.payload?.model ?? '').trim();
+      if (expectedModel && actualModel && actualModel !== expectedModel) {
+        ctx.log?.(`session ${live} uses ${actualModel}; starting a fresh one on ${expectedModel}`);
+        delete sessions[key];
+        if (ctx.state?.sessionTurns) ctx.state.sessionTurns[key] = 0;
+        sessionId = '';
+        ctx.sessionRotated = true;
+      } else {
+        sessionId = live;
+        if (ctx.state) {
+          if (!ctx.state.sessionSignatures || typeof ctx.state.sessionSignatures !== 'object') ctx.state.sessionSignatures = {};
+          if (!ctx.state.sessionSignatures[key]) ctx.state.sessionSignatures[key] = sessionSignature(ctx.values);
+        }
+      }
     }
   }
   if (!sessionId) sessionId = await openSession(ctx, client);
@@ -746,21 +1000,40 @@ async function speakOnSession(ctx, client, sessionId, text, live, delivery, flag
       client.command('run.abort', { sessionId }, sessionId, { timeoutMs: 5_000 }).catch(() => {});
     };
   }
-  return runHubTurn({
+  const result = await runHubTurn({
     client,
     sessionId,
     prompt: text,
     delivery,
+    attachments: flags?.attachments,
+    timeoutMs: chatTimeoutMinutes(ctx.values) * 60_000,
     onText: (delta) => live.push(delta),
+    onReasoning: () => live.reasoning?.(),
     onTool: (name) => {
       if (flags) flags.sawTool = true;
       live.tool(name);
     },
+    onUsage: (payload) => {
+      recordSessionUsage(ctx.state, chatKey(ctx), payload);
+    },
   });
+  if (ctx.state) {
+    const key = chatKey(ctx);
+    if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};
+    ctx.state.sessionTurns[key] = (Number(ctx.state.sessionTurns[key]) || 0) + 1;
+    if (ctx.values) saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+  }
+  return result;
 }
 
 export function continueAfterDrop(text) {
   return `The previous session dropped. Continue this work from the repository as it is now.\n\n${text}`;
+}
+
+export function continueAfterRotate(text, history = '') {
+  const note = String(history ?? '').trim();
+  const recap = note ? `\n\nRecent conversation (for context only; do not repeat it):\n${note}` : '';
+  return `This is a fresh session; the previous one was rotated to keep the context small. Continue from the repository as it is now.${recap}\n\n${text}`;
 }
 
 export function steerAfterDrop(text) {
@@ -776,6 +1049,7 @@ async function runHubChat(ctx, text, live, flags) {
   let hubFailures = 0;
   let modelRetries = 0;
   let replacedSession = false;
+  let rotatedSession = false;
   let droppedOnce = false;
   if (ctx.state) {
     ctx.state.hubCancel = false;
@@ -790,22 +1064,60 @@ async function runHubChat(ctx, text, live, flags) {
     const key = chatKey(ctx);
     const sessions = ctx.state ? chatSessions(ctx.state) : {};
     const before = String(sessions[key] ?? '').trim();
+    // A long-running session re-sends its whole transcript on every model call.
+    // Once it reaches SESSION_MAX_TURNS, start a fresh one with a handoff note.
+    // The same happens when the model or reasoning effort changed since the
+    // session was created.
+    if (ctx.state && !rotatedSession) {
+      const maxTurns = sessionMaxTurns(ctx.values);
+      const turns = Number(ctx.state.sessionTurns?.[key] ?? 0);
+      const signature = sessionSignature(ctx.values);
+      const previousSignature = ctx.state.sessionSignatures?.[key];
+      const usage = ctx.state.sessionUsage?.[key];
+      const maxInputTokens = sessionMaxInputTokens(ctx.values);
+      const overContext = maxInputTokens > 0 && Number(usage?.maxInputTokens ?? 0) >= maxInputTokens;
+      const rotate = (why) => {
+        delete sessions[key];
+        if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};
+        ctx.state.sessionTurns[key] = 0;
+        if (ctx.state.sessionUsage && typeof ctx.state.sessionUsage === 'object') {
+          ctx.state.sessionUsage[key] = blankUsage();
+        }
+        rotatedSession = true;
+        ctx.log?.(why);
+      };
+      if (sessions[key] && overContext) {
+        rotate(`session context reached ${usage.maxInputTokens} input tokens (cap ${maxInputTokens}); starting a fresh one`);
+      } else if (sessions[key] && maxTurns > 0 && turns >= maxTurns) {
+        rotate(`session reached ${maxTurns} turns; starting a fresh one`);
+      } else if (sessions[key] && previousSignature && previousSignature !== signature) {
+        rotate('session model or reasoning changed; starting a fresh one');
+      }
+    }
     try {
       const sessionId = await ensureSession(ctx, client);
+      if (ctx.sessionRotated) {
+        rotatedSession = true;
+        ctx.sessionRotated = false;
+      }
       const reused = Boolean(before && before === sessionId);
-      // A replaced session has no memory of the task, so it is told to pick the
-      // work up from the repository instead of starting cold.
-      const prompt = replacedSession
-        ? continueAfterDrop(text)
-        : droppedOnce
-          ? reused
-            ? steerAfterDrop(text)
-            : continueAfterDrop(text)
-          : text;
+      // A replaced or rotated session has no memory of the task, so it is told
+      // to pick the work up from the repository instead of starting cold. A
+      // rotation also carries the last couple of chat turns as context.
+      const prompt = rotatedSession
+        ? continueAfterRotate(text, recentHandoff(ctx.state))
+        : replacedSession
+          ? continueAfterDrop(text)
+          : droppedOnce
+            ? reused
+              ? steerAfterDrop(text)
+              : continueAfterDrop(text)
+            : text;
       const delivery = droppedOnce && reused ? 'steer' : undefined;
       return await speakOnSession(ctx, client, sessionId, prompt, live, delivery, flags);
     } catch (error) {
       if (ctx.state?.hubCancel || ctx.state?.stopping) return '';
+      if (error?.code === 'CHAT_TIMEOUT') throw error;
       if (sessionMissing(error) && !replacedSession) {
         replacedSession = true;
         delete sessions[key];
@@ -868,15 +1180,17 @@ async function postRunMedia(ctx, { dir = '', sinceMs = 0, caption = '' } = {}) {
   }
 }
 
-async function runConversation(ctx, text) {
+async function runConversation(ctx, text, { replyTo = 0, attachments = null } = {}) {
   const startedAt = Date.now();
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
-  const live = liveReply(ctx.telegram);
+  const live = liveReply(ctx.telegram, { replyTo: Number(replyTo) || 0 });
   const limit = keepGoingLimit(ctx.values);
   const viaHub = !(ctx.skipHub ?? Boolean(ctx.runCline));
-  const flags = { sawTool: false };
+  const flags = { sawTool: false, attachments: attachments ?? null };
   let nudges = 0;
   let waiting = false;
+  let cancelled = false;
+  let failed = false;
   let pending = String(text ?? '').trim();
   let last = '';
   while (pending) {
@@ -887,15 +1201,27 @@ async function runConversation(ctx, text) {
       try {
         speech = await runHubChat(ctx, current, live, flags);
       } catch (error) {
-        speech = null;
+        if (error?.code === 'CHAT_TIMEOUT') {
+          cancelled = true;
+          last = `${error.message}. Raise CHAT_TIMEOUT_MINUTES to give a long turn more time, or reply continue.`;
+          ctx.log?.(`chat timed out: ${error.message}`);
+          break;
+        }
+        // A hub error that is not a dropped hub (a rejected session config, a
+        // programming error) is reported instead of silently starting a cold CLI
+        // run that costs tokens again.
+        failed = true;
+        last = `That failed: ${error?.message ?? error}`;
         ctx.log?.(`hub chat failed: ${error?.message ?? error}`);
+        break;
       }
     }
-    const cancelled = Boolean(ctx.state?.hubCancel || ctx.state?.stopping);
-    waiting = asksForUser(speech);
+    cancelled = Boolean(ctx.state?.hubCancel || ctx.state?.stopping);
+    const clean = speech ? stripWaiting(speech) : '';
+    waiting = asksForUser(speech) || asksAQuestion(clean);
     if (cancelled) last = '';
     else if (speech == null) last = await runCliChat(ctx, current);
-    else last = stripWaiting(speech) || 'The model finished without a reply of its own.';
+    else last = clean || 'The model finished without a reply of its own.';
     let next = String(ctx.state?.pendingSteer ?? '').trim();
     if (ctx.state) ctx.state.pendingSteer = '';
     // A turn that did work and then stopped without asking anything is continued,
@@ -905,21 +1231,28 @@ async function runConversation(ctx, text) {
       nudges += 1;
       ctx.log?.(`reply asked nothing; keeping it going (${Number.isFinite(limit) ? `${nudges}/${limit}` : `nudge ${nudges}`})`);
       next = keepGoingPrompt();
+      flags.attachments = null;
     }
     pending = next;
   }
-  const handedBack = viaHub && !waiting && Number.isFinite(limit) && nudges >= limit && limit > 0;
+  const handedBack = viaHub && !waiting && !cancelled && Number.isFinite(limit) && nudges >= limit && limit > 0;
   if (handedBack) last = `${last}\n\n${handedBackNote}`.trim();
-  const shown = await live.finish(last);
+  if (cancelled && !last) last = '';
+  if (!cancelled && !failed && last) rememberChat(ctx, text, last);
+  const shown = await live.finish(last, { cancelled });
   const captured = await postRunMedia(ctx, { sinceMs: startedAt, caption: String(text ?? '').trim().slice(0, 40) });
   const note = captured ? `${captured} screenshot${captured === 1 ? '' : 's'} posted.` : '';
   if (shown) return note;
+  if (!last && cancelled) return note || 'Stopped.';
   return note ? `${last}\n\n${note}` : last;
 }
 
 export async function runOneOff({ ctx, text }) {
   const said = String(text ?? '').trim();
   if (!said) return { reply: '' };
+  // Capture this turn's reply/media before another message can overwrite ctx.
+  const turnReplyTo = Number(ctx.replyTo || ctx.messageId) || 0;
+  const turnAttachments = ctx.attachments ?? null;
   if (ctx.state?.agentBusy) {
     const key = chatKey(ctx);
     const sessionId = chatSessions(ctx.state)[key] || '';
@@ -927,6 +1260,16 @@ export async function runOneOff({ ctx, text }) {
       const prev = String(ctx.state.pendingSteer ?? '').trim();
       ctx.state.pendingSteer = prev ? `${prev}\n${said}` : said;
     };
+    if (ctx.state.busyKind === 'task') {
+      // A task run is a separate CLI agent writing the same working tree. Do
+      // not steer a chat session at the same time: queue this as the next chat
+      // message and let the bridge hand it over when the task ends.
+      queueSteer();
+      return { reply: 'A task is running. I queued that for when it finishes.' };
+    }
+    if (ctx.state.activeChatId && ctx.state.activeChatId !== key) {
+      return { reply: 'Still working in another chat. Say stop to end it.' };
+    }
     if (ctx.hubClient && sessionId && ctx.state.activeChatId === key) {
       if (typeof ctx.hubClient.isOpen === 'function' && !ctx.hubClient.isOpen()) {
         queueSteer();
@@ -942,14 +1285,15 @@ export async function runOneOff({ ctx, text }) {
           queueSteer();
         }
       }
-    } else if (!ctx.state.activeChatId || ctx.state.activeChatId === key) {
-      queueSteer();
     } else {
-      return { reply: 'Still working in another chat. Say stop to end it.' };
+      queueSteer();
     }
     return { reply: 'Steering current task.' };
   }
-  if (ctx.state) ctx.state.agentBusy = true;
+  if (ctx.state) {
+    ctx.state.agentBusy = true;
+    ctx.state.busyKind = 'chat';
+  }
   return {
     reply: '',
     follow: async () => {
@@ -957,10 +1301,11 @@ export async function runOneOff({ ctx, text }) {
         if (!ctx.state?.active) {
           await persistTurn(ctx, { chatId: chatKey(ctx), kind: 'chat', text: said });
         }
-        return await runConversation(ctx, said);
+        return await runConversation(ctx, said, { replyTo: turnReplyTo, attachments: turnAttachments });
       } finally {
         if (ctx.state) {
           ctx.state.agentBusy = false;
+          if (ctx.state.busyKind === 'chat') ctx.state.busyKind = '';
           ctx.state.childKill = null;
         }
         await persistTurn(ctx, null);

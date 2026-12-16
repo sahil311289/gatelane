@@ -32,16 +32,25 @@ export function localOnly(values = {}) {
   return Boolean(String(values.LOCAL_LLM_BASE_URL ?? '').trim()) && order.includes('local');
 }
 
+// A question in the last line is already a request for the user, even when the
+// model forgot the marker. Nudging it again only repeats the work.
+export function asksAQuestion(text) {
+  const lines = String(text ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return false;
+  return /\?\s*$/.test(lines.at(-1));
+}
+
 // How many times the bridge may nudge one turn before it hands the chat back.
 // A local model is free, so it is not capped at all; a cloud model costs money
-// per nudge, so it stops after a few. KEEP_GOING_NUDGES overrides both.
+// per nudge, because every nudge re-sends the whole context. One is enough to
+// finish a step that stopped early. KEEP_GOING_NUDGES overrides both.
 export function keepGoingLimit(values = {}) {
   const raw = String(values.KEEP_GOING_NUDGES ?? '').trim();
   if (raw) {
     const n = Number(raw);
     if (Number.isInteger(n) && n >= 0) return n;
   }
-  return localOnly(values) ? Infinity : 3;
+  return localOnly(values) ? Infinity : 1;
 }
 
 export const handedBackNote = '(Stopped without asking. Say continue to keep it going.)';

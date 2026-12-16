@@ -4,7 +4,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, statfs } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
@@ -16,6 +16,7 @@ import { workRepos } from '../bridge/src/repo.mjs';
 import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../bridge/src/probe.mjs';
 import { engineForUrl } from '../bridge/src/local.mjs';
 import { localServiceStatus } from '../bridge/src/local-service.mjs';
+import { normalizeReasoning, REASONING_LEVELS } from '../bridge/src/reasoning.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -33,6 +34,19 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
 
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   record(nodeMajor >= 20, `node ${process.version}`, '', nodeMajor >= 20 ? '' : 'Install Node 20+ from nodejs.org');
+
+  try {
+    const fs = await statfs(ROOT);
+    const freeGb = (Number(fs.bavail) * Number(fs.bsize)) / 1e9;
+    record(
+      freeGb >= 1,
+      'free disk space',
+      `${freeGb.toFixed(1)} GB`,
+      freeGb >= 1 ? '' : 'Free disk space before running agents; a full disk drops state saves and agent writes',
+    );
+  } catch {
+    // a platform without statfs is not a failure
+  }
 
   for (const [tool, fix] of [
     ['git', 'Install git: https://git-scm.com'],
@@ -200,6 +214,44 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
   }
 
   record(Number(values.TASK_TIMEOUT_MINUTES ?? '0') > 0, 'TASK_TIMEOUT_MINUTES', `${values.TASK_TIMEOUT_MINUTES || 'unset'} min`, Number(values.TASK_TIMEOUT_MINUTES) > 0 ? '' : 'Set it in .env, e.g. 45');
+
+  const effort = String(values.REASONING_EFFORT ?? '').trim().toLowerCase();
+  record(
+    !effort || REASONING_LEVELS.includes(effort),
+    'REASONING_EFFORT',
+    effort || `${normalizeReasoning('')} (default)`,
+    !effort || REASONING_LEVELS.includes(effort) ? '' : `Use one of ${REASONING_LEVELS.join(', ')}`,
+  );
+
+  const turns = String(values.SESSION_MAX_TURNS ?? '').trim();
+  record(
+    !turns || /^\d+$/.test(turns),
+    'SESSION_MAX_TURNS',
+    turns || '25 (default)',
+    !turns || /^\d+$/.test(turns) ? '' : 'A whole number (0 turns rotation off)',
+  );
+
+  const maxInput = String(values.SESSION_MAX_INPUT_TOKENS ?? '').trim();
+  record(
+    !maxInput || /^\d+$/.test(maxInput),
+    'SESSION_MAX_INPUT_TOKENS',
+    maxInput || '100000 (default)',
+    !maxInput || /^\d+$/.test(maxInput) ? '' : 'A whole number (0 turns the cap off)',
+  );
+
+  const maxOutput = String(values.CHAT_MAX_OUTPUT_TOKENS ?? '').trim();
+  record(
+    !maxOutput || /^\d+$/.test(maxOutput),
+    'CHAT_MAX_OUTPUT_TOKENS',
+    maxOutput || '16000 (default)',
+    !maxOutput || /^\d+$/.test(maxOutput) ? '' : 'A whole number (0 = model default)',
+  );
+
+  for (const key of ['CHAT_COMPACTION_STRATEGY', 'CLINE_COMPACTION']) {
+    const value = String(values[key] ?? '').trim().toLowerCase();
+    const ok = !value || ['basic', 'agentic', 'off'].includes(value);
+    record(ok, key, value || 'basic (default)', ok ? '' : 'Use basic, agentic or off');
+  }
 
   return results;
 }

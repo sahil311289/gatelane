@@ -20,6 +20,7 @@ import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridg
 import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
 import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
+import { REASONING_OPTIONS, reasoningEffort } from '../bridge/src/reasoning.mjs';
 import {
   detectGateCommand,
   detectLanguages,
@@ -653,6 +654,12 @@ export async function runWizard({
 
     values.OPENROUTER_CODING_MODEL = await pick('Model that writes the code', values.OPENROUTER_CODING_MODEL || values.OPENROUTER_MODEL);
     values.OPENROUTER_SORT_MODEL = await pick('Model that sorts the tasks when you say sort now', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL);
+    values.REASONING_EFFORT = await prompter.choice(
+      'Reasoning effort for coding and chat',
+      REASONING_OPTIONS,
+      { defaultValue: reasoningEffort(values) },
+    );
+    prompter.info('Sorting and task titles use the same model with reasoning off, so they answer quickly.');
   }
 
   if (mode === 'local' || mode === 'both') {
@@ -823,6 +830,42 @@ export async function runWizard({
   values.TASK_TIMEOUT_MINUTES = await prompter.ask('Minutes one task may run', {
     defaultValue: values.TASK_TIMEOUT_MINUTES || '45',
     validate: (v) => (/^\d+$/.test(v) && Number(v) > 0 ? null : 'Whole minutes'),
+  });
+  values.CHAT_TIMEOUT_MINUTES = await prompter.ask('Minutes one chat message may work', {
+    defaultValue: values.CHAT_TIMEOUT_MINUTES || '10',
+    help: 'A turn that hits this is stopped and can be continued with "continue".',
+    validate: (v) => (/^\d+$/.test(v) && Number(v) > 0 ? null : 'Whole minutes'),
+  });
+  values.SESSION_MAX_TURNS = await prompter.ask('Chat turns before starting a fresh session', {
+    defaultValue: values.SESSION_MAX_TURNS || '25',
+    help: 'A long session re-sends its whole transcript on every model call. 25 turns keeps context small; 0 never rotates.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number (0 turns rotation off)'),
+  });
+  values.SESSION_MAX_INPUT_TOKENS = await prompter.ask('Input tokens in one request before a fresh session', {
+    defaultValue: values.SESSION_MAX_INPUT_TOKENS || '100000',
+    help: 'As soon as a model request carries more than this, the next message starts a fresh session with a short recap. 0 turns it off.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
+  });
+  values.CHAT_MAX_OUTPUT_TOKENS = await prompter.ask('Maximum output tokens per chat model call', {
+    defaultValue: values.CHAT_MAX_OUTPUT_TOKENS || '16000',
+    help: 'Caps a runaway reply or reasoning burst. 0 leaves the model default.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
+  });
+  const compactionOptions = [
+    { value: 'basic', label: 'basic', hint: 'deterministic, no extra model call (default)' },
+    { value: 'agentic', label: 'agentic', hint: 'asks a model to summarise; costs tokens' },
+    { value: 'off', label: 'off', hint: 'no compaction' },
+  ];
+  values.CHAT_COMPACTION_STRATEGY = await prompter.choice('Chat context compaction', compactionOptions, {
+    defaultValue: values.CHAT_COMPACTION_STRATEGY || 'basic',
+  });
+  values.CLINE_COMPACTION = await prompter.choice('Task (CLI) context compaction', compactionOptions, {
+    defaultValue: values.CLINE_COMPACTION || 'basic',
+  });
+  values.KEEP_GOING_NUDGES = await prompter.ask('Keep-going nudges on a cloud model', {
+    defaultValue: values.KEEP_GOING_NUDGES || '1',
+    help: 'How many times a turn that stopped early is continued. Each nudge re-sends the whole context. 0 turns it off.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
   });
   prompter.info('Reply "sort now" in the chat when you want the queue reordered.');
   values.NOTIFY_GATES = String(

@@ -69,6 +69,14 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.equal(parseCommand('Add to the top of approved list: find the next event').text, 'Add to the top of approved list: find the next event');
   assert.equal(parseCommand('add to approved: fix the login').kind, 'message');
   assert.equal(parseCommand('/rework check the empty case').kind, 'rework');
+  assert.equal(parseCommand('/new').kind, 'newSession');
+  assert.equal(parseCommand('/new@bot').kind, 'newSession');
+  assert.equal(parseCommand('new session').kind, 'newSession');
+  assert.equal(parseCommand('new file format').kind, 'message');
+  assert.equal(parseCommand('/usage').kind, 'usage');
+  assert.equal(parseCommand('usage').kind, 'usage');
+  assert.equal(parseCommand('/compact').kind, 'compact');
+  assert.equal(parseCommand('compact').kind, 'compact');
   assert.equal(parseCommand('/logs file').asFile, true);
   assert.equal(parseCommand('/Users/me/repo').kind, 'message');
 });

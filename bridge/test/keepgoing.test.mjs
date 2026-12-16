@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  asksAQuestion,
   asksForUser,
   handedBackNote,
   keepGoingLimit,
@@ -31,7 +32,7 @@ test('a local model is not capped, a cloud one is', () => {
   assert.equal(localOnly({ MODEL_ORDER: 'openrouter', LOCAL_LLM_BASE_URL: '' }), false);
   assert.equal(localOnly({ MODEL_ORDER: 'local' }), false, 'a local engine with no url cannot answer');
 
-  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter' }), 3);
+  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter' }), 1);
   assert.equal(keepGoingLimit({ MODEL_ORDER: 'local', LOCAL_LLM_BASE_URL: 'http://127.0.0.1:10100/inference' }), Infinity);
   assert.equal(
     keepGoingLimit({ MODEL_ORDER: 'local', LOCAL_LLM_BASE_URL: 'http://127.0.0.1:10100/inference', KEEP_GOING_NUDGES: '2' }),
@@ -39,7 +40,13 @@ test('a local model is not capped, a cloud one is', () => {
     'an explicit number still wins',
   );
   assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: '0' }), 0);
-  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: 'nonsense' }), 3);
+  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: 'nonsense' }), 1);
+});
+
+test('a question in the last line counts as waiting, even without the marker', () => {
+  assert.equal(asksAQuestion('Shall I use Postgres?'), true);
+  assert.equal(asksAQuestion('Done.\n\nAnything else?'), true);
+  assert.equal(asksAQuestion('I fixed the parser.'), false);
 });
 
 test('the nudge and the hand-back both point at the marker', () => {

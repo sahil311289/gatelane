@@ -147,6 +147,16 @@ and `openrouter.ai/rankings` are the pages to check before you change it.
 Nothing is pinned, though: the wizard lists a shortlist, accepts any model id, and
 the two pages above are where to check before changing the default.
 
+The coding and chat model runs at `REASONING_EFFORT=high` by default, set by the
+bridge itself rather than by whatever Cline's `/model` last chose. Sorting and task
+titles use the same model with reasoning off, because a line of JSON does not need
+thinking tokens and a small `max_tokens` would otherwise be spent before any answer
+appears. `usage` in the chat shows the model, effort, session turns, context token
+size, session token totals and daily spend; `compact` rotates the session at once
+with a short recap. Chat sessions also run Cline's deterministic `basic` compaction
+and cap each model call's output tokens, so a single long turn cannot grow without
+bound.
+
 ## The rules are yours to set
 
 Everything about how the agent behaves is a value in `.env`, asked for by the
@@ -166,7 +176,15 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `BRANCH_PREFIX` | `agent/` | every task branch |
 | `SORT_TIME` | | unused: reply `sort now` when you want the queue reordered |
 | `TASK_TIMEOUT_MINUTES` | `45` | how long one task may run before it is killed |
-| `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed; never longer than the task timeout |
+| `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed and can be continued with `continue` |
+| `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
+| `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh Cline session with a handoff note; `0` never rotates |
+| `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; `0` disables |
+| `CHAT_MAX_OUTPUT_TOKENS` | `16000` | cap per chat model call, covering reasoning tokens too; `0` = model default |
+| `CHAT_COMPACTION_STRATEGY` | `basic` | Cline compaction inside chat sessions: `basic` (no extra model call), `agentic` (summariser; costs tokens), `off` |
+| `CLINE_COMPACTION` | `basic` | compaction passed to the `cline` CLI (`--compaction`) for task and CLI chat runs |
+| `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |
+| `KEEP_GOING_NUDGES` | `1` | how many times a cloud turn that stopped early is nudged to continue; a local model is not capped |
 | `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR |
 | `MAX_TASKS_PER_DAY` | `0` | daily cap on tasks; `0` means no cap |
 | `MAX_RUN_MINUTES_PER_DAY` | `0` | daily cap on agent minutes, which is what a run costs in wall time |

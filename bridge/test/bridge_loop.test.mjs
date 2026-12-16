@@ -58,7 +58,7 @@ test('a task start does not block the poll: stop is reachable while it runs', as
   const handled = await bridge.poll({ timeoutSeconds: 0 });
   assert.equal(handled.handled, 2, 'both messages were handled in one poll');
   assert.ok(telegram.sent.some((m) => /On it: start next/.test(m)));
-  assert.ok(telegram.sent.some((m) => /On it: stop/.test(m)));
+  assert.ok(telegram.sent.some((m) => /Nothing is running|Stopped/.test(m)), 'stop is answered directly, not with a second ack');
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.ok(telegram.sent.includes('Finished: the task'), 'the task reply still arrives');
 });
@@ -145,7 +145,7 @@ test('a dropped network is retried until Telegram answers again', async () => {
   const { retryDelayMs } = await import('../src/bridge.mjs');
   assert.equal(retryDelayMs(1), 1000);
   assert.equal(retryDelayMs(3), 4000);
-  assert.equal(retryDelayMs(20), 60_000);
+  assert.equal(retryDelayMs(20), 15_000);
 
   let polls = 0;
   const logs = [];
@@ -199,4 +199,84 @@ test('a shutdown tells the chat and clears the running marker', async () => {
   assert.equal(state.running, '');
   assert.equal(state.childKill, null);
   assert.deepEqual(exits, [0]);
+});
+
+test('a reply Telegram refuses is queued and sent when it answers again', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-outbox-'));
+  let fail = true;
+  const sent = [];
+  const telegram = {
+    async send(text) {
+      if (fail) return { ok: false, error: 'Bad Gateway' };
+      sent.push(text);
+      return { ok: true, result: { message_id: 1 } };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  await bridge.sendText('the answer');
+  assert.equal(bridge.state.outbox.length, 1, 'the undelivered reply is kept');
+  fail = false;
+  await bridge.flushOutbox();
+  assert.deepEqual(sent, ['the answer']);
+  assert.equal(bridge.state.outbox.length, 0);
+});
+
+test('a photo sent to the bot is downloaded and attached to the turn', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-inbound-'));
+  const sent = [];
+  const captured = [];
+  const telegram = {
+    async send(text) {
+      sent.push(text);
+      return { ok: true, result: { message_id: 1 } };
+    },
+    async react() {
+      return { ok: true };
+    },
+    async typing() {
+      return { ok: true };
+    },
+    async downloadFile() {
+      return { ok: true, content: Buffer.from('fake-jpeg'), filename: 'photo.jpg' };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async (text, opts) => {
+    captured.push({ text, opts });
+    return 'looked at it';
+  };
+  const handled = await bridge.dispatchUpdate({
+    update_id: 5,
+    message: {
+      message_id: 6,
+      chat: { id: 4242, type: 'private' },
+      caption: 'what is this?',
+      photo: [{ file_id: 'big' }],
+    },
+  });
+  assert.equal(handled, true);
+  assert.match(captured[0].text, /^what is this\?/);
+  assert.match(captured[0].text, /saved at/);
+  assert.match(captured[0].opts.attachments.userImages[0], /^data:image\/jpeg;base64,/);
+  assert.deepEqual(sent, ['looked at it']);
 });

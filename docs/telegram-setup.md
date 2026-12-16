@@ -75,3 +75,26 @@ Photos, videos and media the agent produces in `EVIDENCE_DIR` (the queue repo's
 `sendDocument` as soon as the run reaches them, so a UI change can be seen from your
 phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (`diff`, logs) arrive with
 `sendDocument`.
+
+## 7. What makes the chat feel quick
+
+- A message gets a 👀 reaction and a typing indicator immediately, and the reply grows in one
+  bubble (Markdown is rendered as Telegram HTML, with code blocks preserved across long answers).
+- A long answer is split without breaking a code fence. If Telegram rejects the markup, that
+  chunk is sent as plain text instead of vanishing.
+- A failed send (a Telegram 5xx or a dropped connection) is retried and, if it still fails,
+  kept in `.gatelane/state.json` and delivered when the bot reconnects.
+- A photo sent to the bot is downloaded and attached to the turn; a document or voice note is
+  saved under `.gatelane/inbox/` and its path is given to the agent.
+- One-tap buttons follow the actions: after a task finishes, tap `Ship it`, `Diff` or `Status`
+  instead of typing the words; `stop` stays reachable while a task runs.
+- `new` starts a fresh Cline session (or `/new`); `compact` does the same on the next message
+  but carries a short recap of the last exchanges; `usage` shows the model, reasoning effort,
+  session turns, current context tokens, session totals and today's spend.
+  `SESSION_MAX_TURNS` and `SESSION_MAX_INPUT_TOKENS` rotate automatically (with a recap) so the
+  whole transcript is not re-sent forever, which is what makes long chats slow and expensive.
+  Chat sessions use Cline's deterministic `basic` compaction and a per-call output cap.
+- Inline buttons and `stop` work mid-run; a message sent while a task is running is queued and
+  handed to the model when the task finishes, not silently dropped.
+- Telegram 409 Conflict means another process is polling the same bot token; only one bridge
+  should use each token.

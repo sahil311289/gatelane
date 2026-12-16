@@ -36,6 +36,28 @@ test('the chat call reads the decision when the provider leaves content empty', 
   assert.match(answer.text, /"reply":"done"/);
 });
 
+test('small model calls turn reasoning off, so the budget goes to the answer', async () => {
+  const seen = [];
+  const llm = createLlm({
+    mode: 'openrouter',
+    apiKey: 'test-key',
+    codingModel: 'deepseek/deepseek-v4.1-flash-1214',
+    fetchImpl: async (url, init) => {
+      seen.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ choices: [{ message: { content: '1, 2' } }] });
+        },
+      };
+    },
+  });
+  await llm.chat({ forSort: true, messages: [{ role: 'user', content: 'order' }], maxTokens: 80 });
+  assert.equal(seen[0].model, 'deepseek/deepseek-v4.1-flash-1214');
+  assert.deepEqual(seen[0].reasoning, { effort: 'none' });
+});
+
 // Magnitude serves the OpenAI API under /inference, and Gatelane only appends
 // /v1 and /chat/completions to whatever base the wizard saved.
 test('a local call goes to the base URL it was given', async () => {

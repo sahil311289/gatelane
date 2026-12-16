@@ -1,9 +1,18 @@
 // One chat call, used when you sort the queue and for short summaries. OpenRouter and
 // any OpenAI-compatible local server speak the same shape.
+//
+// These calls ask for a line or two of JSON. DeepSeek V4.1 Flash 1214 reasons at
+// `high` by default, and reasoning tokens count against max_tokens: with a small
+// budget the model can spend the whole reply thinking and return empty content.
+// So these calls explicitly turn reasoning off and keep a small budget.
 
 import { errorText, requestJson } from './http.mjs';
 import { normalizeBaseUrl } from './probe.mjs';
 import { coolingDown } from './router.mjs';
+
+// Reasoning effort for these small calls: off. Overridable for a provider that
+// rejects `none` by setting OPENROUTER_SORT_REASONING, or accept a value below.
+const DEFAULT_SMALL_EFFORT = 'none';
 
 function partsText(content) {
   if (typeof content === 'string') return content.trim();
@@ -30,6 +39,7 @@ export function createLlm({
   sortModel = '',
   localBaseUrl = '',
   localModel = '',
+  smallReasoning = DEFAULT_SMALL_EFFORT,
   fetchImpl = fetch,
   health = null,
   router = null,
@@ -39,8 +49,11 @@ export function createLlm({
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  const smallEffort = ['none', 'low', 'medium', 'high'].includes(String(smallReasoning ?? '').toLowerCase())
+    ? String(smallReasoning).toLowerCase()
+    : DEFAULT_SMALL_EFFORT;
 
-  async function callOpenRouter({ model, messages, maxTokens, temperature, timeoutMs }) {
+  async function callOpenRouter({ model, messages, maxTokens, temperature, timeoutMs, reasoning }) {
     const result = await requestJson('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${apiKey}`, 'http-referer': 'https://github.com/sahil311289/gatelane' },
@@ -51,6 +64,7 @@ export function createLlm({
         temperature,
         service_tier: 'default',
         provider: { sort: 'price' },
+        ...(reasoning ? { reasoning } : {}),
       },
       fetchImpl,
       timeoutMs,
@@ -95,6 +109,7 @@ export function createLlm({
             maxTokens,
             temperature,
             timeoutMs,
+            reasoning: { effort: smallEffort },
           });
           if (result.ok) {
             await router?.noteSuccess?.('openrouter', at);

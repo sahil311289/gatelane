@@ -169,7 +169,7 @@ async function runSingle() {
     ['in progress is clear', /Nothing in progress\./.test(queueAfter)],
     ['the work landed on main', /hello from the smoke test/.test(agentOnMain)],
     ['the history has the merge', /Merge agent\/add-a-greeting-file/.test(log)],
-    ['every reply is reported', sent.length >= 6],
+    ['every reply is reported', sent.length >= 5 && sent.some((m) => /Gate passed/.test(m)) && sent.some((m) => /Shipped\./.test(m))],
   ];
 
   let failures = 0;

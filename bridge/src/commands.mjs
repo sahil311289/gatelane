@@ -44,6 +44,9 @@ export const BOT_COMMANDS = [
   { command: 'rules', description: 'Show how the workflow is set' },
   { command: 'logs', description: 'Send the tail of the newest run log' },
   { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
+  { command: 'new', description: 'Start a fresh chat session (clears old context)' },
+  { command: 'compact', description: 'Rotate the session with a short recap of the recent chat' },
+  { command: 'usage', description: 'Model, reasoning effort, session turns and daily spend' },
   { command: 'sort', description: 'Re-sort the approved queue' },
   { command: 'ship', description: 'Merge the finished branch and mark the task done' },
   { command: 'done', description: 'Show the done list. /done 1 marks an approved task done' },
@@ -92,6 +95,11 @@ export function parseCommand(raw) {
   if (/^\/?diff$/i.test(text)) return { kind: 'diff' };
   if (/^sort(\s+now)?$/i.test(text)) return { kind: 'sort' };
   if (/^\/?(rules|config|settings)$/i.test(text)) return { kind: 'rules' };
+  if (/^\/(?:new|usage)(?:@[A-Za-z0-9_]+)?$/i.test(original) || /^(?:new|fresh)\s+session$/i.test(text) || /^\/?usage$/i.test(text)) {
+    return /usage/i.test(original) || /^usage$/i.test(text) ? { kind: 'usage' } : { kind: 'newSession' };
+  }
+  if (/^\/?new$/i.test(text)) return { kind: 'newSession' };
+  if (/^\/?compact$/i.test(text)) return { kind: 'compact' };
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
   if (BRIDGES.test(text)) return { kind: 'bridges' };
   if (ENABLE_ALL_BRIDGES.test(text)) return { kind: 'bridges', enable: 'all' };
@@ -200,6 +208,9 @@ export const HELP = [
   'sort now       re-sort the approved queue',
   'rules          how the workflow is configured right now',
   'status         queue counts, running task, last gate result',
+  'usage          model, reasoning effort, session turns and daily spend',
+  'new            start a fresh chat session (clears the old context)',
+  'compact        start a fresh session with a short recap of the recent chat',
   'bridges        every bridge on this machine, and how many may run',
   'enable 2       start bridge 2 in the background ("start bridge 2" works too)',
   'enable all     start every bridge this machine may run ("start all bridges" works too)',

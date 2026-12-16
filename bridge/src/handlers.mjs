@@ -13,7 +13,10 @@ import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApprov
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
 import { describeUsage, todayUsage } from './usage.mjs';
-import { runOneOff, runShip, runStart } from './runs.mjs';
+import { runOneOff, runShip, runStart, sessionMaxInputTokens, sessionMaxTurns } from './runs.mjs';
+import { reasoningEffort } from './reasoning.mjs';
+import { capState, describeSpend, todaySpend } from './spend.mjs';
+import { saveState, stateSnapshot } from './state.mjs';
 import { ensureInstallId, gatelaneHome, listBridges } from './instances.mjs';
 import { getAllowance, licenseBase, seatDirectory } from './license.mjs';
 import { startBridge } from './daemon.mjs';
@@ -243,6 +246,12 @@ export async function handleCommand({ text, ctx }) {
       return { reply: await sectionAddReply({ ctx, command }) };
     case 'status':
       return { reply: await statusReply({ ctx }) };
+    case 'usage':
+      return { reply: await usageReply({ ctx }) };
+    case 'newSession':
+      return newSessionReply({ ctx });
+    case 'compact':
+      return compactReply({ ctx });
     case 'rules':
       return {
         reply: `${describeRules(readWorkflowRules(values))}\n\nChange any of it: run ${'`'}make wizard${'`'} again; it shows these values and lets you keep or change each one.`,
@@ -262,7 +271,7 @@ export async function handleCommand({ text, ctx }) {
     case 'ship':
       return { reply: await runShip({ ctx }) };
     case 'stop':
-      return { reply: stopReply({ ctx }) };
+      return stopReply({ ctx });
     case 'logs':
       return { reply: await logsReply({ ctx, asFile: command.asFile }) };
     case 'bridges':
@@ -424,6 +433,96 @@ function describeBridges(bridges, allowed) {
     lines.push(`That is more than the ${allowed} this machine may run. Drop one, or add a seat.`);
   }
   lines.push('Reply "enable N" to start one, or "enable all" to start every one that is not running.');
+  return lines.join('\n');
+}
+
+function bridgeChatKey(ctx) {
+  return String(ctx.chatId || ctx.values?.TELEGRAM_CHAT_ID || '').trim() || 'chat';
+}
+
+// `/new` drops this chat's session so the next message starts with an empty
+// transcript. Nothing in the repository or the queue is touched.
+async function newSessionReply({ ctx }) {
+  const key = bridgeChatKey(ctx);
+  const had = Boolean(ctx.state?.sessions?.[key]);
+  if (ctx.state) {
+    if (ctx.state.sessions) delete ctx.state.sessions[key];
+    if (ctx.state.sessionSignatures) delete ctx.state.sessionSignatures[key];
+    if (ctx.state.sessionTurns) ctx.state.sessionTurns[key] = 0;
+    if (ctx.state.sessionUsage) delete ctx.state.sessionUsage[key];
+    if (Array.isArray(ctx.state.chat)) ctx.state.chat = [];
+    if (ctx.state.clineSessionId) ctx.state.clineSessionId = '';
+  }
+  if (ctx.values && ctx.state) {
+    await saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+  }
+  return {
+    reply: had
+      ? 'Fresh chat session. The next message starts with no old context.'
+      : 'No old session was kept. The next message starts fresh.',
+  };
+}
+
+// `/compact` keeps the session but marks it for rotation on the next message.
+// The rotation carries a short recap of the last couple of exchanges instead of
+// the whole transcript, which is the cheap version of a compaction summary.
+async function compactReply({ ctx }) {
+  const key = bridgeChatKey(ctx);
+  if (!ctx.state?.sessions?.[key]) {
+    return { reply: 'Nothing to compact: the next message starts a fresh session.' };
+  }
+  if (!ctx.state.sessionSignatures || typeof ctx.state.sessionSignatures !== 'object') {
+    ctx.state.sessionSignatures = {};
+  }
+  ctx.state.sessionSignatures[key] = 'compact';
+  if (ctx.state.sessionTurns) ctx.state.sessionTurns[key] = 0;
+  if (ctx.values && ctx.state) {
+    await saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+  }
+  return {
+    reply: 'Compacting: the next message starts a fresh session with a short recap of the recent chat.',
+  };
+}
+
+async function usageReply({ ctx }) {
+  const key = bridgeChatKey(ctx);
+  const model =
+    ctx.values.CLINE_MODEL || ctx.values.OPENROUTER_CODING_MODEL || ctx.values.LOCAL_LLM_MODEL || '(not set)';
+  const turns = Number(ctx.state?.sessionTurns?.[key] ?? 0);
+  const maxTurns = sessionMaxTurns(ctx.values);
+  const maxInput = sessionMaxInputTokens(ctx.values);
+  const lines = [
+    `model: ${model}`,
+    `reasoning effort: ${reasoningEffort(ctx.values)}`,
+    `sort model: ${ctx.values.OPENROUTER_SORT_MODEL || model} (reasoning off)`,
+    `session turns: ${turns}${maxTurns > 0 ? ` / ${maxTurns}` : ' (no rotation)'}`,
+    `session: ${ctx.state?.sessions?.[key] || 'no session yet'}`,
+  ];
+  const usage = ctx.state?.sessionUsage?.[key];
+  if (usage) {
+    const last = Number(usage.lastInputTokens ?? 0);
+    const biggest = Number(usage.maxInputTokens ?? 0);
+    const totalIn = Number(usage.totalInputTokens ?? 0);
+    const totalOut = Number(usage.totalOutputTokens ?? 0);
+    const reasoning = Number(usage.reasoningTokens ?? 0);
+    if (last || biggest || totalIn || totalOut) {
+      lines.push(
+        `context: ${last.toLocaleString('en-US')} input tokens now` +
+          (maxInput > 0 ? ` (rotates at ${maxInput.toLocaleString('en-US')}; high watermark ${biggest.toLocaleString('en-US')})` : ' (no rotation cap)'),
+      );
+      lines.push(
+        `session total: ${totalIn.toLocaleString('en-US')} in / ${totalOut.toLocaleString('en-US')} out` +
+          (reasoning ? ` (${reasoning.toLocaleString('en-US')} reasoning)` : '') +
+          ` over ${Number(usage.calls ?? 0)} model call(s)`,
+      );
+    }
+  }
+  const spend = await todaySpend(ctx.values, ctx).catch(() => null);
+  if (spend) {
+    const state = capState({ spend });
+    lines.push(describeSpend(spend));
+    if (state.level === 'hard' || state.level === 'soft' || state.level === 'near') lines.push(state.message);
+  }
   return lines.join('\n');
 }
 

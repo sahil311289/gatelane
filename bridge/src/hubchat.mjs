@@ -60,8 +60,25 @@ export function actSessionConfig({
   model = '',
   apiKey = '',
   systemPrompt,
+  reasoningEffort = 'high',
+  enableSpawn = false,
+  enableTeams = false,
+  maxTokensPerTurn = 0,
+  compactionMode = 'basic',
+  preserveRecentTokens = 8000,
 }) {
   const root = workspaceRoot || cwd;
+  const effort = String(reasoningEffort ?? '').trim().toLowerCase();
+  const thinking = Boolean(effort) && effort !== 'none';
+  const mode = String(compactionMode ?? 'basic').trim().toLowerCase();
+  // Deterministic compaction costs no extra model call. Agentic compaction asks a
+  // model to summarise and is only used when explicitly requested.
+  const compaction = mode === 'off' || mode === 'none' || mode === 'false'
+    ? { enabled: false }
+    : mode === 'agentic'
+      ? { enabled: true, strategy: 'agentic', preserveRecentTokens: Math.max(1000, Number(preserveRecentTokens) || 8000) }
+      : { enabled: true, strategy: 'basic', preserveRecentTokens: Math.max(1000, Number(preserveRecentTokens) || 8000) };
+  const maxOut = Number(maxTokensPerTurn);
   return {
     workspaceRoot: root,
     cwd,
@@ -75,13 +92,17 @@ export function actSessionConfig({
       mode: 'act',
       rules: '',
       enableTools: true,
-      enableSpawnAgent: true,
-      enableAgentTeams: true,
+      enableSpawnAgent: Boolean(enableSpawn),
+      enableAgentTeams: Boolean(enableTeams),
+      compaction,
+      ...(Number.isFinite(maxOut) && maxOut > 0 ? { maxTokensPerTurn: Math.round(maxOut) } : {}),
+      ...(effort ? { reasoningEffort: effort, thinking } : {}),
     },
     metadata: {
       source: 'gatelane',
       provider,
       model,
+      ...(effort ? { reasoningEffort: effort } : {}),
       enableTools: true,
       interactive: true,
     },
@@ -89,9 +110,10 @@ export function actSessionConfig({
       mode: 'act',
       systemPrompt,
       enableTools: true,
-      enableSpawn: true,
-      enableTeams: true,
+      enableSpawn: Boolean(enableSpawn),
+      enableTeams: Boolean(enableTeams),
       autoApproveTools: true,
+      ...(effort ? { reasoningEffort: effort, thinking } : {}),
     },
     modelSelection: {
       provider,
@@ -299,14 +321,38 @@ function textDelta(payload, streamed) {
 
 // One turn on the session. `delivery: "steer"` is how a message joins a turn
 // that is already running. Text deltas are handed to `onText` as they arrive.
-export async function runHubTurn({ client, sessionId, prompt, delivery, onText, onTool }) {
+// `timeoutMs` caps one turn (CHAT_TIMEOUT_MINUTES): when it fires, the run is
+// aborted on the hub and the caller gets a CHAT_TIMEOUT error instead of waiting
+// forever. `onUsage` receives the accumulated usage snapshot when the hub sends it.
+export async function runHubTurn({
+  client,
+  sessionId,
+  prompt,
+  delivery,
+  onText,
+  onTool,
+  onUsage,
+  onReasoning,
+  attachments,
+  timeoutMs = 0,
+}) {
   let streamed = '';
+  let timedOut = false;
+  let timer = null;
   const stop = client.subscribe((envelope) => {
     if (envelope?.sessionId && envelope.sessionId !== sessionId) return;
     if (envelope?.event === 'assistant.delta') {
       const step = textDelta(envelope.payload, streamed);
       streamed = step.next;
       if (step.delta) onText?.(step.delta);
+      return;
+    }
+    if (envelope?.event === 'reasoning.delta') {
+      onReasoning?.(envelope.payload ?? {});
+      return;
+    }
+    if (envelope?.event === 'usage.updated') {
+      onUsage?.(envelope.payload ?? {});
       return;
     }
     if (envelope?.event === 'tool.started') onTool?.(envelope.payload?.toolName);
@@ -319,17 +365,45 @@ export async function runHubTurn({ client, sessionId, prompt, delivery, onText, 
   });
   client.listen(sessionId);
   try {
-    const reply = await client.command('session.send_input', {
+    const sending = client.command('session.send_input', {
       prompt,
       mode: 'act',
       ...(delivery ? { delivery } : {}),
-      attachments: { userImages: [], userFiles: [] },
+      ...(attachments?.userImages?.length || attachments?.userFiles?.length
+        ? { attachments }
+        : { attachments: { userImages: [], userFiles: [] } }),
     }, sessionId, { timeoutMs: null });
+
+    let reply;
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      sending.catch(() => {});
+      reply = await Promise.race([
+        sending,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
+            void client.command('run.abort', { sessionId }, sessionId, { timeoutMs: 5_000 }).catch(() => {});
+            const error = new Error(`chat turn stopped after ${minutes} min`);
+            error.code = 'CHAT_TIMEOUT';
+            reject(error);
+          }, timeoutMs);
+        }),
+      ]);
+    } else {
+      reply = await sending;
+    }
+    if (timedOut) {
+      const error = new Error('chat turn timed out');
+      error.code = 'CHAT_TIMEOUT';
+      throw error;
+    }
     const finalText = String(reply?.payload?.result?.text ?? '').trim();
     const text = finalText || streamed.trim();
     if (modelFetchReset(text)) throw new Error(text);
     return text;
   } finally {
+    if (timer) clearTimeout(timer);
     stop();
   }
 }

@@ -13,6 +13,7 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
   const parts = [many
     ? 'You are working across the repositories listed below. Stay inside those folders.'
     : 'You are working in this repository. Follow the project rules exactly.'];
+  parts.push('Keep the final summary short: what changed and how it was checked. Do not paste whole files or full logs.');
   if (many) {
     parts.push('', '# Repositories', ...repos.map((repo) => `- \`${repo}\``));
   }
@@ -68,6 +69,8 @@ export function buildClineArgs({
   provider = '',
   apiKey = '',
   system = '',
+  thinking = '',
+  compaction = '',
   timeoutSeconds = 0,
   json = true,
   autoApprove = true,
@@ -80,6 +83,8 @@ export function buildClineArgs({
   if (model) args.push('--model', model);
   if (apiKey) args.push('--key', apiKey);
   if (system) args.push('--system', system);
+  if (thinking) args.push('--thinking', thinking);
+  if (compaction) args.push('--compaction', compaction);
   args.push('--auto-approve', autoApprove ? 'true' : 'false');
   if (act) args.push('--act');
   if (json) args.push('--json');
