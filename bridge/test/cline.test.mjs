@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { agentSpeech, buildClineArgs, buildPrompt, readJsonLines, runCline, tailOutput } from '../src/cline.mjs';
+import { agentSpeech, buildClineArgs, buildPrompt, extractCliUsage, readJsonLines, runCline, tailOutput } from '../src/cline.mjs';
 
 test('the prompt carries the rules, the branch, the gate and the task', () => {
   const prompt = buildPrompt({
@@ -167,6 +167,22 @@ test('chat keeps the model message and drops the tool trace', () => {
   assert.doesNotMatch(speech, /tokens/);
   assert.doesNotMatch(speech, /agent says hi/);
   assert.equal(agentSpeech('agent says hi'), 'agent says hi');
+});
+
+test('CLI usage events give totals, peak context and call count', () => {
+  const output = [
+    JSON.stringify({ type: 'agent_event', event: { type: 'usage', inputTokens: 3000, outputTokens: 80, totalInputTokens: 3000, totalOutputTokens: 80, totalCost: 0.0002 } }),
+    JSON.stringify({ type: 'agent_event', event: { type: 'usage', inputTokens: 9000, outputTokens: 50, reasoningTokenCount: 20, totalInputTokens: 12000, totalOutputTokens: 130, totalCost: 0.0005 } }),
+  ].join('\n');
+  const usage = extractCliUsage(output);
+  assert.equal(usage.ok, true);
+  assert.equal(usage.inputTokens, 12000);
+  assert.equal(usage.outputTokens, 130);
+  assert.equal(usage.peakInputTokens, 9000);
+  assert.equal(usage.reasoningTokens, 20);
+  assert.equal(usage.calls, 2);
+  assert.equal(usage.cost, 0.0005);
+  assert.equal(extractCliUsage('no json here').ok, false);
 });
 
 test('chat keeps a Cline 3 text event and a submit_and_exit summary', () => {

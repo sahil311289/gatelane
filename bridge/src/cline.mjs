@@ -246,6 +246,46 @@ export function agentSpeech(output) {
   return speech;
 }
 
+// Token/cost totals from a `cline --json` run. Cline 3 emits one `agent_event`
+// with `type: "usage"` per model call carrying per-call input/output and running
+// totals (`totalInputTokens`, `totalOutputTokens`, `totalCost`). We return the
+// final totals, the peak per-call context (for context-cap awareness), and how
+// many calls were seen.
+export function extractCliUsage(output) {
+  const events = readJsonLines(output);
+  let saw = false;
+  let totals = { inputTokens: 0, outputTokens: 0, cost: 0 };
+  let reasoningTokens = 0;
+  let peakInputTokens = 0;
+  let calls = 0;
+  for (const item of events) {
+    const body = item?.event && typeof item.event === 'object' ? item.event : item;
+    if (!body || typeof body !== 'object') continue;
+    const isUsage =
+      body.type === 'usage' ||
+      item?.type === 'usage' ||
+      ('totalInputTokens' in body && 'totalOutputTokens' in body);
+    if (!isUsage) continue;
+    const totalIn = Number(body.totalInputTokens ?? body.inputTokens ?? 0);
+    const totalOut = Number(body.totalOutputTokens ?? body.outputTokens ?? 0);
+    if (!Number.isFinite(totalIn) && !Number.isFinite(totalOut)) continue;
+    saw = true;
+    const perCallIn = Number(body.inputTokens ?? totalIn ?? 0);
+    if (Number.isFinite(perCallIn)) peakInputTokens = Math.max(peakInputTokens, perCallIn);
+    totals = {
+      inputTokens: Number.isFinite(totalIn) ? totalIn : totals.inputTokens,
+      outputTokens: Number.isFinite(totalOut) ? totalOut : totals.outputTokens,
+      cost: Number(body.totalCost ?? body.cost ?? totals.cost) || totals.cost,
+    };
+    reasoningTokens += Number(body.reasoningTokenCount ?? 0) || 0;
+    calls += 1;
+  }
+  if (!saw) {
+    return { ok: false, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, peakInputTokens: 0, cost: 0, calls: 0 };
+  }
+  return { ok: true, ...totals, reasoningTokens, peakInputTokens, calls };
+}
+
 // `--json` prints one JSON object per line; pull out the human-readable text.
 export function readJsonLines(output) {
   const events = [];

@@ -16,6 +16,10 @@ everything else.
 | it answers twice after a restart | should not happen since `.gatelane/state.json`; delete that file to reset the offset |
 | a reply never arrives | Telegram rate limit: the bridge waits `retry_after` and retries once, then reports it in the log |
 | it went quiet after sleep or a laptop restart | it reconnects on its own: Telegram first, then the Cline hub. `status` is the check that it is back. The log line is `hub dropped` or `telegram reconnected` |
+| a voice note is saved but not transcribed | local transcription needs `whisper-cli` (`brew install whisper.cpp`) and `ffmpeg` (`brew install ffmpeg`); rerun `make wizard` and accept the Homebrew install, or install them manually. `make doctor` checks both. Check `VOICE_TRANSCRIBE` is not `false`, that the first model download reached `~/.config/gatelane/models/ggml-base.en.bin`, and that `VOICE_MODEL_MANIFEST` points at the free `gatelane-models` `model.json` |
+| `voice model checksum mismatch` or `model part download failed` | delete the partial model file under `~/.config/gatelane/models/` and send the voice note again; the bridge re-downloads and verifies every part's sha256 |
+| CLI tasks ignore the output cap | restart the bridge so it rewrites `~/.cline/data/settings/providers.json` with `maxTokens` (only the provider matching `CLINE_PROVIDER`, default `openrouter`). `make doctor` validates `CLI_MAX_OUTPUT_TOKENS` |
+| old sessions fill `~/.cline` | `make prune` deletes session folders and logs older than 7 days while keeping active/running sessions and anything referenced in `.gatelane/state.json` |
 
 ## `start` does nothing useful
 
@@ -72,6 +76,12 @@ you can see which one is broken.
 
 | Reply | Fix |
 |---|---|
+| `another bridge is already polling this bot token (pid N)` | two services share one bot token. Stop the older process/service, or give each bridge its own token with `make wizard` |
+| `Telegram 409 Conflict` in the log | another poller/webhook is using the token; the pid lock should now refuse a second local bridge, otherwise call `deleteWebhook` |
+| `skipping resume: the same unfinished work was resumed ... min ago` | expected after a restart: `RESUME_COOLDOWN_MINUTES` (default 180) stops the same stale In Progress task looping; set `0` to always resume |
+| A chat seems to lose old context after some turns | intentional rotation on `SESSION_MAX_TURNS`, `SESSION_MAX_INPUT_TOKENS`, a model/config change, or `/compact`. `usage` shows the current context size; `/new` clears with no recap |
+| `That failed: ...` with a `Retry` button | tap it or send `retry`; the failed request is kept in state (`lastFailed`) until a later message succeeds |
+| A reply queued in the log (`reply queued`) | Telegram was down; the reply sits in `outbox` and is sent after reconnect or restart |
 | `Queue committed on this machine.` | `QUEUE_PUSH=false`. Re-run `make wizard`, step 5, and choose origin to push |
 | `queue repo has no origin remote` | push is on, and the queue folder has no origin. Re-run `make wizard`, step 5. Choosing origin creates a private GitHub repo. Choosing this machine sets `QUEUE_PUSH=false` |
 

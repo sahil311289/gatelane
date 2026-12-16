@@ -26,6 +26,13 @@ Four moving parts, one queue, one process.
                               └────────────────┘
 ```
 
+Two small modules stay beside the pipeline: `voice.mjs` converts a Telegram voice
+note with `ffmpeg` and transcribes it locally with `whisper.cpp`, caching the ggml
+model from the free `gatelane-models` GitHub repo; `cli-config.mjs` writes the CLI
+output cap (`maxTokens`) into Cline's provider settings file on start, since the
+CLI has no `--max-tokens` flag. Both keep the single-process shape and need no
+external API key.
+
 ## The one rule everything follows
 
 The queue file is the source of truth. A task exists in exactly one of four
@@ -84,8 +91,13 @@ so a restart is not sitting on a stale `main`.
 | agent sessions | `~/.cline` (Cline's own store) |
 | screenshots, videos and media | `EVIDENCE_DIR` (`.evidence/`) inside the queue repo, one folder per branch, gitignored there and posted to the chat |
 | bridge logs | `logs/` |
-| the poll offset, seen messages, sessions, and unfinished turn | `.gatelane/state.json` in the queue repo |
+| the poll offset, seen messages, sessions, rotation signatures, session/task token usage, inbox/outbox, last resume and failed request | `.gatelane/state.json` in the queue repo |
+| the per-bot-token pid lock | `~/.config/gatelane/locks/bot-<hash>.lock` |
 
 Nothing is in a database, so a restart is always safe: a message that arrived
 while the process was down is handled when it comes back. If a task was
-unfinished, the model looks at it and resumes on its own.
+unfinished, the model looks at it and resumes on its own, except the same work is
+not resumed again inside `RESUME_COOLDOWN_MINUTES`. Chat sessions rotate on turn
+count, context tokens, or a config/model change, with a short handoff; the hub and
+CLI both use deterministic `basic` compaction. One process per bot token is
+enforced by the lock so two pollers cannot split updates.

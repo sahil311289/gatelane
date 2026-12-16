@@ -84,18 +84,25 @@ The process holds nothing important in memory beyond the Telegram offset, so a
 restart is safe at any moment. On that start it pulls the queue repo's base
 branch when queue commits are pushed to origin, and fetches every selected work
 repo, fast-forwarding a clean base branch to match GitHub. It then looks at the
-current unfinished task, if there is one, and the model resumes it. A network
-drop does not restart the process: the poll waits and tries Telegram again,
-backing off up to a minute, and the hub socket is opened again on the next turn.
-A laptop restart is the service coming back at login, then that same resume.
+current unfinished task, if there is one, and the model resumes it. The same work
+is not resumed again inside `RESUME_COOLDOWN_MINUTES` (default 180), and a resume
+prompt left as the active turn is ignored so it cannot loop on every restart. A
+network drop does not restart the process: the poll waits and tries Telegram
+again, backing off up to 15s, and the hub socket is opened again on the next turn.
+A laptop restart is the service coming back at login, then that same resume. A
+pid lock per bot token in `~/.config/gatelane/locks/` stops a second bridge polling
+the same token (409 Conflict).
 
 ## What survives a restart
 
 `.gatelane/state.json` in the queue repo keeps the Telegram offset and the ids of
-handled messages, so a restart resumes where it stopped instead of replaying your
-last instruction. A long run sends a heartbeat every five minutes
-(`HEARTBEAT_MINUTES`, 0 turns it off) so it never looks hung, and Ctrl-C posts
-"going down" to the chat before exiting.
+handled messages, the session rotation signatures and turn counts, per-session and
+per-day token usage, the durable inbox/outbox, the last resume fingerprint and the
+last failed request. A restart resumes where it stopped instead of replaying your
+last instruction, replays a fetched-but-undispatched message, and sends a queued
+reply once Telegram answers again. A long run sends a heartbeat every five minutes
+(`HEARTBEAT_MINUTES`, 0 turns it off) and task runs also show a live progress
+bubble; Ctrl-C posts "going down" to the chat before exiting.
 
 ## Logs
 
@@ -104,11 +111,26 @@ last instruction. A long run sends a heartbeat every five minutes
 - git: `git log --oneline --graph --all` in the work repo is the real history.
 - state: `~/.cline` holds Cline's session store; delete it only if you want Cline
   to forget everything (it does not affect the queue).
+- prune: `make prune` removes local `~/.cline/data/sessions` folders and log files
+  older than 7 days (`PRUNE_DAYS=N make prune` changes the age). Sessions that are
+  running, referenced by any bridge `.gatelane/state.json`, or recent are kept;
+  `node scripts/prune.mjs --dry-run` previews it.
+- voice model: the local Whisper model lives in `~/.config/gatelane/models/` and is
+  downloaded once from the free
+  [`gatelane-models`](https://github.com/sahil311289/gatelane-models) GitHub repo
+  (split parts verified by sha256). No transcription API is called. `make wizard`
+  checks for `whisper-cli` and `ffmpeg` and offers `brew install whisper.cpp
+  ffmpeg` when either is missing; if that fails it saves `VOICE_TRANSCRIBE=false`
+  so the bridge stays healthy until the tools are installed.
+- CLI cap: on start the bridge writes `CLI_MAX_OUTPUT_TOKENS` as `maxTokens` into
+  `~/.cline/data/settings/providers.json` for the provider in `CLINE_PROVIDER`
+  (default `openrouter`), so CLI task and CLI chat calls are capped like hub turns.
 
 ## Health you can actually check
 
 ```sh
-make doctor                      # token, chat id, repos, queue, models
+make doctor                      # token, chat id, repos, queue, models, voice tooling
+make prune PRUNE_DAYS=7          # clean old local Cline session artifacts
 curl -s "https://api.telegram.org/bot$TOKEN/getMe" | head -c 200
 git -C /path/to/repo status --short
 ```

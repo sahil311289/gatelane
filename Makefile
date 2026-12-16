@@ -1,4 +1,4 @@
-.PHONY: help wizard doctor dev lint test smoke local stop logs clean
+.PHONY: help wizard doctor prune dev lint test smoke local stop logs clean
 
 NODE ?= node
 
@@ -6,6 +6,7 @@ help:
 	@echo "Gatelane"
 	@echo "  make wizard   ask for every value, check it, write .env"
 	@echo "  make doctor   check an existing setup without changing anything"
+	@echo "  make prune    remove local Cline session artifacts older than 7 days (PRUNE_DAYS=N to change)"
 	@echo "  make dev      run the bridge in the foreground"
 	@echo "  make local    start a local model with docker compose"
 	@echo "  make lint     parse every file (what CI runs first)"
@@ -19,6 +20,10 @@ wizard:
 
 doctor:
 	@$(NODE) scripts/doctor.mjs
+
+PRUNE_DAYS ?= 7
+prune:
+	@$(NODE) scripts/prune.mjs --days $(PRUNE_DAYS)
 
 dev:
 	@$(NODE) bridge/src/bridge.mjs

@@ -155,7 +155,16 @@ appears. `usage` in the chat shows the model, effort, session turns, context tok
 size, session token totals and daily spend; `compact` rotates the session at once
 with a short recap. Chat sessions also run Cline's deterministic `basic` compaction
 and cap each model call's output tokens, so a single long turn cannot grow without
-bound.
+bound. CLI task and CLI chat runs get the same ceiling: Cline CLI has no
+`--max-tokens` flag, so the bridge writes `maxTokens` into Cline's provider settings
+file on start (`CLI_MAX_OUTPUT_TOKENS`). Voice notes sent to the bot are transcribed
+locally with `whisper.cpp` using a model cached from the free
+[`gatelane-models`](https://github.com/sahil311289/gatelane-models) repo, so a
+spoken `status` or `start next` becomes a command with no external transcription
+API call. When voice is chosen, `make wizard` checks for `whisper-cli` and
+`ffmpeg` and offers to install missing packages with Homebrew
+(`brew install whisper.cpp ffmpeg`); if they still cannot be installed it saves
+voice off with the manual command instead of leaving it broken.
 
 ## The rules are yours to set
 
@@ -181,6 +190,10 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh Cline session with a handoff note; `0` never rotates |
 | `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; `0` disables |
 | `CHAT_MAX_OUTPUT_TOKENS` | `16000` | cap per chat model call, covering reasoning tokens too; `0` = model default |
+| `CLI_MAX_OUTPUT_TOKENS` | `16000` | cap per Cline CLI model call, applied to the provider settings file on bridge start; `0` = model default |
+| `VOICE_TRANSCRIBE` | `true` | transcribe Telegram voice notes locally with `whisper.cpp`; `false` only saves the audio file |
+| `VOICE_MODEL` / `VOICE_LANGUAGE` | `base.en` / `en` | local ggml Whisper model and spoken language; the model is cached from the free `gatelane-models` GitHub repo |
+| `VOICE_MODEL_MANIFEST` | GitHub `model.json` | where the split model manifest is fetched once; override for a self-hosted or local model |
 | `CHAT_COMPACTION_STRATEGY` | `basic` | Cline compaction inside chat sessions: `basic` (no extra model call), `agentic` (summariser; costs tokens), `off` |
 | `CLINE_COMPACTION` | `basic` | compaction passed to the `cline` CLI (`--compaction`) for task and CLI chat runs |
 | `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |

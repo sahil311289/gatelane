@@ -21,6 +21,8 @@ import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, r
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
 import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import { REASONING_OPTIONS, reasoningEffort } from '../bridge/src/reasoning.mjs';
+import { VOICE_MODEL_MANIFEST_URL } from '../bridge/src/voice.mjs';
+import { ensureVoicePackages } from '../bridge/src/voice-setup.mjs';
 import {
   detectGateCommand,
   detectLanguages,
@@ -851,6 +853,45 @@ export async function runWizard({
     help: 'Caps a runaway reply or reasoning burst. 0 leaves the model default.',
     validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
   });
+  values.CLI_MAX_OUTPUT_TOKENS = await prompter.ask('Maximum output tokens per Cline CLI model call', {
+    defaultValue: values.CLI_MAX_OUTPUT_TOKENS || values.CHAT_MAX_OUTPUT_TOKENS || '16000',
+    help: 'Applied to the Cline provider settings file on bridge start, so task and CLI chat calls get the same cap.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
+  });
+  values.VOICE_TRANSCRIBE = String(
+    await prompter.yesNo('Transcribe voice notes locally with whisper.cpp?', {
+      defaultValue: (values.VOICE_TRANSCRIBE ?? 'true') !== 'false',
+    }),
+  );
+  if (values.VOICE_TRANSCRIBE === 'true') {
+    const voicePackages = await ensureVoicePackages({
+      prompter,
+      runCommand,
+      find: (name) => commandPath(name, runCommand),
+      platform: process.platform,
+    });
+    if (!voicePackages.ok && voicePackages.turnOff) {
+      values.VOICE_TRANSCRIBE = 'false';
+      prompter.info('Voice transcription turned off for now; run make wizard again once the tools are installed.');
+    }
+  }
+  if (values.VOICE_TRANSCRIBE === 'true') {
+    values.VOICE_MODEL = await prompter.ask('Whisper ggml model (tiny.en, base.en, small.en)', {
+      defaultValue: values.VOICE_MODEL || 'base.en',
+      help: 'Downloaded once from the free gatelane-models GitHub repo into ~/.config/gatelane/models. No transcription API is called.',
+      validate: (v) => (/^[A-Za-z0-9._-]+$/.test(v) ? null : 'Letters, digits, dots, underscores or dashes'),
+    });
+    values.VOICE_LANGUAGE = await prompter.ask('Voice note language (two-letter code, e.g. en)', {
+      defaultValue: values.VOICE_LANGUAGE || 'en',
+      help: 'English base.en is fastest; use auto only with a multilingual model.',
+      validate: (v) => (/^(?:auto|[a-z]{2,3})$/i.test(v.trim()) ? null : 'A language code like en, or auto'),
+    });
+    values.VOICE_MODEL_MANIFEST = values.VOICE_MODEL_MANIFEST || VOICE_MODEL_MANIFEST_URL;
+  } else {
+    values.VOICE_MODEL = values.VOICE_MODEL || '';
+    values.VOICE_LANGUAGE = values.VOICE_LANGUAGE || '';
+    values.VOICE_MODEL_MANIFEST = values.VOICE_MODEL_MANIFEST || '';
+  }
   const compactionOptions = [
     { value: 'basic', label: 'basic', hint: 'deterministic, no extra model call (default)' },
     { value: 'agentic', label: 'agentic', hint: 'asks a model to summarise; costs tokens' },
@@ -865,6 +906,11 @@ export async function runWizard({
   values.KEEP_GOING_NUDGES = await prompter.ask('Keep-going nudges on a cloud model', {
     defaultValue: values.KEEP_GOING_NUDGES || '1',
     help: 'How many times a turn that stopped early is continued. Each nudge re-sends the whole context. 0 turns it off.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
+  });
+  values.RESUME_COOLDOWN_MINUTES = await prompter.ask('Minutes before the same unfinished work is auto-resumed again', {
+    defaultValue: values.RESUME_COOLDOWN_MINUTES || '180',
+    help: 'Stops a stale In Progress task from being resumed on every bridge restart. 0 always resumes.',
     validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
   });
   prompter.info('Reply "sort now" in the chat when you want the queue reordered.');

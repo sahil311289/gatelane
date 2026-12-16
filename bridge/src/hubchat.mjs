@@ -324,6 +324,8 @@ function textDelta(payload, streamed) {
 // `timeoutMs` caps one turn (CHAT_TIMEOUT_MINUTES): when it fires, the run is
 // aborted on the hub and the caller gets a CHAT_TIMEOUT error instead of waiting
 // forever. `onUsage` receives the accumulated usage snapshot when the hub sends it.
+// `shouldRotate(payload)` can abort a turn whose context crosses the session cap;
+// the caller gets a CONTEXT_ROTATE error and continues in a fresh session.
 export async function runHubTurn({
   client,
   sessionId,
@@ -335,10 +337,23 @@ export async function runHubTurn({
   onReasoning,
   attachments,
   timeoutMs = 0,
+  shouldRotate,
 }) {
   let streamed = '';
-  let timedOut = false;
   let timer = null;
+  let rotating = false;
+  let settleControl;
+  const control = new Promise((_, reject) => {
+    settleControl = reject;
+  });
+  const controlError = (code, message) => {
+    const error = new Error(message);
+    error.code = code;
+    return error;
+  };
+  const abortRun = () => {
+    void client.command('run.abort', { sessionId }, sessionId, { timeoutMs: 5_000 }).catch(() => {});
+  };
   const stop = client.subscribe((envelope) => {
     if (envelope?.sessionId && envelope.sessionId !== sessionId) return;
     if (envelope?.event === 'assistant.delta') {
@@ -352,7 +367,13 @@ export async function runHubTurn({
       return;
     }
     if (envelope?.event === 'usage.updated') {
-      onUsage?.(envelope.payload ?? {});
+      const payload = envelope.payload ?? {};
+      onUsage?.(payload);
+      if (!rotating && shouldRotate?.(payload) === true) {
+        rotating = true;
+        abortRun();
+        settleControl(controlError('CONTEXT_ROTATE', 'context limit reached mid-turn'));
+      }
       return;
     }
     if (envelope?.event === 'tool.started') onTool?.(envelope.payload?.toolName);
@@ -373,31 +394,15 @@ export async function runHubTurn({
         ? { attachments }
         : { attachments: { userImages: [], userFiles: [] } }),
     }, sessionId, { timeoutMs: null });
-
-    let reply;
+    sending.catch(() => {});
     if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-      sending.catch(() => {});
-      reply = await Promise.race([
-        sending,
-        new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
-            void client.command('run.abort', { sessionId }, sessionId, { timeoutMs: 5_000 }).catch(() => {});
-            const error = new Error(`chat turn stopped after ${minutes} min`);
-            error.code = 'CHAT_TIMEOUT';
-            reject(error);
-          }, timeoutMs);
-        }),
-      ]);
-    } else {
-      reply = await sending;
+      timer = setTimeout(() => {
+        const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
+        abortRun();
+        settleControl(controlError('CHAT_TIMEOUT', `chat turn stopped after ${minutes} min`));
+      }, timeoutMs);
     }
-    if (timedOut) {
-      const error = new Error('chat turn timed out');
-      error.code = 'CHAT_TIMEOUT';
-      throw error;
-    }
+    const reply = await Promise.race([sending, control]);
     const finalText = String(reply?.payload?.result?.text ?? '').trim();
     const text = finalText || streamed.trim();
     if (modelFetchReset(text)) throw new Error(text);

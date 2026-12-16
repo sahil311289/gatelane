@@ -3,8 +3,14 @@
 // crash mid-poll means the same instruction runs twice. Without the third, a
 // restart forgets that the model was still on a task.
 
+import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+
+// Saves to the same state file are serialized in call order and each uses its own
+// temp file, so two concurrent writers cannot collide on one `.tmp` path and the
+// newest snapshot always lands last.
+const writeQueues = new Map();
 
 export function statePath(values = {}) {
   const root = String(values.QUEUE_REPO || '').trim() || values.AGENT_REPO || '';
@@ -26,8 +32,11 @@ export async function readState(values, { read = readFile } = {}) {
       sessionSignatures: cleanStrings(parsed.sessionSignatures),
       sessionTurns: cleanTurns(parsed.sessionTurns),
       sessionUsage: cleanUsage(parsed.sessionUsage),
+      taskUsage: cleanTaskUsage(parsed.taskUsage),
       inbox: cleanInbox(parsed.inbox),
       outbox: cleanOutbox(parsed.outbox),
+      lastResume: cleanResume(parsed.lastResume),
+      lastFailed: cleanFailed(parsed.lastFailed),
       active: cleanActive(parsed.active),
     };
   } catch {
@@ -45,8 +54,11 @@ function emptyState() {
     sessionSignatures: {},
     sessionTurns: {},
     sessionUsage: {},
+    taskUsage: null,
     inbox: [],
     outbox: [],
+    lastResume: null,
+    lastFailed: null,
     active: null,
   };
 }
@@ -61,8 +73,11 @@ export function stateSnapshot(state = {}) {
     sessionSignatures: state.sessionSignatures ?? {},
     sessionTurns: state.sessionTurns ?? {},
     sessionUsage: state.sessionUsage ?? {},
+    taskUsage: state.taskUsage ?? null,
     inbox: state.inbox ?? [],
     outbox: state.outbox ?? [],
+    lastResume: state.lastResume ?? null,
+    lastFailed: state.lastFailed ?? null,
     active: state.active ?? null,
   };
 }
@@ -71,12 +86,11 @@ export function stateSnapshot(state = {}) {
 // half-written state file behind. The previous good copy stays until the rename.
 export async function saveState(
   values,
-  { offset = 0, seen = [], chat = [], sessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, inbox = [], outbox = [], active = null } = {},
+  { offset = 0, seen = [], chat = [], sessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null } = {},
   { write = writeFile, renameImpl = rename, mkdirImpl = mkdir } = {},
 ) {
   const path = statePath(values);
   if (!path) return { ok: false, error: 'no queue repo to keep state in' };
-  await mkdirImpl(dirname(path), { recursive: true });
   const payload = {
     offset: Number(offset) || 0,
     seen: seen.slice(-200),
@@ -85,14 +99,31 @@ export async function saveState(
     sessionSignatures: cleanStrings(sessionSignatures),
     sessionTurns: cleanTurns(sessionTurns),
     sessionUsage: cleanUsage(sessionUsage),
+    taskUsage: cleanTaskUsage(taskUsage),
     inbox: cleanInbox(inbox),
     outbox: cleanOutbox(outbox),
+    lastResume: cleanResume(lastResume),
+    lastFailed: cleanFailed(lastFailed),
     active: cleanActive(active),
   };
-  const tmp = `${path}.tmp`;
-  await write(tmp, `${JSON.stringify(payload, null, 2)}\n`);
-  await renameImpl(tmp, path);
-  return { ok: true, path };
+  const previous = writeQueues.get(path) ?? Promise.resolve();
+  const task = previous.catch(() => {}).then(async () => {
+    await mkdirImpl(dirname(path), { recursive: true });
+    const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    await write(tmp, `${JSON.stringify(payload, null, 2)}\n`);
+    await renameImpl(tmp, path);
+    return { ok: true, path };
+  });
+  writeQueues.set(path, task);
+  task.then(
+    () => {
+      if (writeQueues.get(path) === task) writeQueues.delete(path);
+    },
+    () => {
+      if (writeQueues.get(path) === task) writeQueues.delete(path);
+    },
+  );
+  return task;
 }
 
 function cleanStrings(value) {
@@ -169,6 +200,40 @@ function cleanOutbox(value) {
       text: String(item.text).slice(0, 30_000),
       at: Number(item.at) || 0,
     }));
+}
+
+function cleanTaskUsage(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const n = (x) => {
+    const v = Number(x);
+    return Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+  };
+  const date = String(value.date ?? '').trim();
+  if (!date) return null;
+  return {
+    date,
+    tasks: n(value.tasks),
+    inputTokens: n(value.inputTokens),
+    outputTokens: n(value.outputTokens),
+    reasoningTokens: n(value.reasoningTokens),
+    peakInputTokens: n(value.peakInputTokens),
+    cost: Number.isFinite(Number(value.cost)) ? Number(value.cost) : 0,
+  };
+}
+
+function cleanResume(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const fingerprint = String(value.fingerprint ?? '').trim();
+  const at = Number(value.at);
+  if (!fingerprint || !Number.isFinite(at) || at <= 0) return null;
+  return { fingerprint: fingerprint.slice(0, 2000), at };
+}
+
+function cleanFailed(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const text = String(value.text ?? '').trim();
+  if (!text) return null;
+  return { chatId: String(value.chatId ?? '').trim(), text: text.slice(0, 4000) };
 }
 
 function cleanActive(value) {

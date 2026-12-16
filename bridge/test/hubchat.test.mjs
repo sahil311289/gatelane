@@ -942,6 +942,124 @@ test('a session still on an older model is replaced with a fresh one', async () 
   assert.equal(ctx.state.sessions['111'], 'new');
 });
 
+test('a turn that crosses the context cap mid-flight continues in a fresh session', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const listeners = new Set();
+  const sent = [];
+  let aborted = false;
+  let created = 0;
+  const ctx = {
+    chatId: '111',
+    values: {
+      TELEGRAM_CHAT_ID: '111',
+      AGENT_REPO: dir,
+      QUEUE_REPO: dir,
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      REASONING_EFFORT: 'high',
+      SESSION_MAX_INPUT_TOKENS: '100000',
+    },
+    state: { sessions: { 111: 'live' } },
+    log() {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') {
+          return { ok: true, payload: { session: { sessionId: 'live', metadata: { model: 'deepseek/deepseek-v4.1-flash-1214' } } } };
+        }
+        if (name === 'session.create') {
+          created += 1;
+          return { ok: true, payload: { session: { sessionId: 'fresh' } } };
+        }
+        if (name === 'run.abort') {
+          aborted = true;
+          return { ok: true, payload: {} };
+        }
+        if (name === 'session.send_input') {
+          if (sessionId === 'live') {
+            for (const listener of listeners) {
+              listener({
+                sessionId: 'live',
+                event: 'usage.updated',
+                payload: { delta: { inputTokens: 150000, outputTokens: 20 } },
+              });
+            }
+            return new Promise(() => {});
+          }
+          sent.push([sessionId, payload.prompt]);
+          return { ok: true, payload: { result: { text: 'continued fresh' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'finish the parser' })).follow(), 'continued fresh');
+  assert.equal(aborted, true, 'the over-context turn was aborted');
+  assert.equal(created, 1, 'a fresh session was opened');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], 'fresh');
+  assert.match(sent[0][1], /rotated to keep the context small/);
+  assert.match(sent[0][1], /finish the parser/);
+  assert.equal(ctx.state.sessions['111'], 'fresh');
+});
+
+test('a rotation handoff uses a cheap model summary when one is available', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const sent = [];
+  let asked = null;
+  const ctx = {
+    chatId: '111',
+    values: {
+      TELEGRAM_CHAT_ID: '111',
+      AGENT_REPO: dir,
+      QUEUE_REPO: dir,
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      REASONING_EFFORT: 'high',
+      SESSION_MAX_INPUT_TOKENS: '100000',
+    },
+    state: {
+      sessions: { 111: 'big' },
+      sessionUsage: { 111: { maxInputTokens: 140000, lastInputTokens: 140000 } },
+      chat: [
+        { role: 'user', text: 'fix the login' },
+        { role: 'assistant', text: 'Fixed the empty email check.' },
+      ],
+    },
+    llm: {
+      chat: async ({ messages, forSort }) => {
+        asked = { messages, forSort };
+        return { ok: true, text: '- login fixed\n- next: add a test', model: 'cheap' };
+      },
+    },
+    log() {},
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe() {
+        return () => {};
+      },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') return { ok: true, payload: { session: { sessionId: 'big', metadata: { model: 'deepseek/deepseek-v4.1-flash-1214' } } } };
+        if (name === 'session.create') return { ok: true, payload: { session: { sessionId: 'fresh' } } };
+        if (name === 'session.send_input') {
+          sent.push([sessionId, payload.prompt]);
+          return { ok: true, payload: { result: { text: 'continued' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  assert.equal(await (await runOneOff({ ctx, text: 'now add a test' })).follow(), 'continued');
+  assert.equal(asked.forSort, true, 'the summarizer uses the reasoning-off sort model');
+  assert.match(asked.messages[1].content, /User: fix the login/);
+  assert.match(sent[0][1], /login fixed/);
+  assert.doesNotMatch(sent[0][1], /User: fix the login/);
+});
+
 test('a hub that stays down falls back to the cli', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
   const ctx = {

@@ -64,6 +64,25 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
 
   const { values } = await readEnvFile(envPath);
 
+  const voiceOn = !['false', '0', 'no', 'off'].includes(String(values.VOICE_TRANSCRIBE ?? 'true').trim().toLowerCase());
+  if (voiceOn) {
+    for (const [key, fallback, formula] of [
+      ['WHISPER_COMMAND', 'whisper-cli', 'whisper.cpp'],
+      ['FFMPEG_COMMAND', 'ffmpeg', 'ffmpeg'],
+    ]) {
+      const name = String(values[key] || fallback).trim() || fallback;
+      const path = which(name);
+      record(
+        Boolean(path),
+        `voice ${fallback} ${path || 'not found'}`,
+        '',
+        path ? '' : `Install it: brew install ${formula} (or rerun make wizard), or set VOICE_TRANSCRIBE=false`,
+      );
+    }
+  } else {
+    record(true, 'voice transcription', 'off');
+  }
+
   const token = values.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) {
     record(false, 'TELEGRAM_BOT_TOKEN set', '', 'Run make wizard, step 2');
@@ -247,11 +266,27 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
     !maxOutput || /^\d+$/.test(maxOutput) ? '' : 'A whole number (0 = model default)',
   );
 
+  const cliOutput = String(values.CLI_MAX_OUTPUT_TOKENS ?? '').trim();
+  record(
+    !cliOutput || /^\d+$/.test(cliOutput),
+    'CLI_MAX_OUTPUT_TOKENS',
+    cliOutput || `${values.CHAT_MAX_OUTPUT_TOKENS || '16000'} (from chat cap)`,
+    !cliOutput || /^\d+$/.test(cliOutput) ? '' : 'A whole number (0 = model default)',
+  );
+
   for (const key of ['CHAT_COMPACTION_STRATEGY', 'CLINE_COMPACTION']) {
     const value = String(values[key] ?? '').trim().toLowerCase();
     const ok = !value || ['basic', 'agentic', 'off'].includes(value);
     record(ok, key, value || 'basic (default)', ok ? '' : 'Use basic, agentic or off');
   }
+
+  const resumeCooldown = String(values.RESUME_COOLDOWN_MINUTES ?? '').trim();
+  record(
+    !resumeCooldown || /^\d+$/.test(resumeCooldown),
+    'RESUME_COOLDOWN_MINUTES',
+    resumeCooldown || '180 (default)',
+    !resumeCooldown || /^\d+$/.test(resumeCooldown) ? '' : 'A whole number (0 always resumes)',
+  );
 
   return results;
 }

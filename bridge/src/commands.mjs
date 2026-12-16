@@ -46,7 +46,8 @@ export const BOT_COMMANDS = [
   { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
   { command: 'new', description: 'Start a fresh chat session (clears old context)' },
   { command: 'compact', description: 'Rotate the session with a short recap of the recent chat' },
-  { command: 'usage', description: 'Model, reasoning effort, session turns and daily spend' },
+  { command: 'usage', description: 'Model, reasoning effort, session tokens and daily spend' },
+  { command: 'retry', description: 'Retry the last request that failed' },
   { command: 'sort', description: 'Re-sort the approved queue' },
   { command: 'ship', description: 'Merge the finished branch and mark the task done' },
   { command: 'done', description: 'Show the done list. /done 1 marks an approved task done' },
@@ -100,6 +101,7 @@ export function parseCommand(raw) {
   }
   if (/^\/?new$/i.test(text)) return { kind: 'newSession' };
   if (/^\/?compact$/i.test(text)) return { kind: 'compact' };
+  if (/^\/?retry$/i.test(text)) return { kind: 'retry' };
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
   if (BRIDGES.test(text)) return { kind: 'bridges' };
   if (ENABLE_ALL_BRIDGES.test(text)) return { kind: 'bridges', enable: 'all' };
@@ -211,6 +213,7 @@ export const HELP = [
   'usage          model, reasoning effort, session turns and daily spend',
   'new            start a fresh chat session (clears the old context)',
   'compact        start a fresh session with a short recap of the recent chat',
+  'retry          run the last request that failed again',
   'bridges        every bridge on this machine, and how many may run',
   'enable 2       start bridge 2 in the background ("start bridge 2" works too)',
   'enable all     start every bridge this machine may run ("start all bridges" works too)',

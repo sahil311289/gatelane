@@ -80,14 +80,21 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
 
 - A message gets a 👀 reaction and a typing indicator immediately, and the reply grows in one
   bubble (Markdown is rendered as Telegram HTML, with code blocks preserved across long answers).
+  The dim status line shows the current reasoning snippet or tool step and how long the turn
+  has been working (`Step 2: run command · 14s`) instead of a bare "Thinking…".
 - A long answer is split without breaking a code fence. If Telegram rejects the markup, that
   chunk is sent as plain text instead of vanishing.
 - A failed send (a Telegram 5xx or a dropped connection) is retried and, if it still fails,
   kept in `.gatelane/state.json` and delivered when the bot reconnects.
-- A photo sent to the bot is downloaded and attached to the turn; a document or voice note is
-  saved under `.gatelane/inbox/` and its path is given to the agent.
-- One-tap buttons follow the actions: after a task finishes, tap `Ship it`, `Diff` or `Status`
-  instead of typing the words; `stop` stays reachable while a task runs.
+- A photo sent to the bot is downloaded and attached to the turn; a document is saved under
+  `.gatelane/inbox/` and its path is given to the agent. A voice note is saved there and
+  transcribed locally with `whisper.cpp` (a one-time model download from a free GitHub repo),
+  then sent as your message or command — say "status" or "start next" by voice and it works
+  like typing it. If transcription fails, the saved file and reason are passed to the agent.
+- One-tap buttons follow the actions: after a task finishes, tap `Ship it`, `Diff`, a rework
+  preset (`Rework tests`, `Rework review`, `Rework simplify`) or `Status` instead of typing
+  the words; `stop` stays reachable while a task runs. The `approved` list shows `Start 1/2/3`
+  shortcuts, and `status`/`usage` carry `Approved`, `Usage` and `Stop` buttons.
 - `new` starts a fresh Cline session (or `/new`); `compact` does the same on the next message
   but carries a short recap of the last exchanges; `usage` shows the model, reasoning effort,
   session turns, current context tokens, session totals and today's spend.
@@ -96,5 +103,11 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
   Chat sessions use Cline's deterministic `basic` compaction and a per-call output cap.
 - Inline buttons and `stop` work mid-run; a message sent while a task is running is queued and
   handed to the model when the task finishes, not silently dropped.
-- Telegram 409 Conflict means another process is polling the same bot token; only one bridge
-  should use each token.
+- Telegram 409 Conflict means another process is polling the same bot token; the bridge now
+  takes a pid lock per bot token so a second process refuses to start instead of splitting updates.
+- `retry` (or the `Retry` button on an error) runs the last request that failed again. On restart,
+  the same unfinished work is not auto-resumed again for `RESUME_COOLDOWN_MINUTES` (default 180).
+- A task's detailed reply replaces its progress bubble when Telegram can edit it. The progress
+  bubble names the current tool/step and the latest activity text. Evidence media includes
+  videos (`sendVideo`) and multiple photos are grouped into an album; voice notes are
+  transcribed locally for the agent (or saved with the reason if transcription fails).

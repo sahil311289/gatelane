@@ -66,6 +66,19 @@ test('an empty in-progress section is not an unfinished task', async () => {
   assert.equal(await unfinishedOnRestart(fileCtx(EMPTY)), null);
 });
 
+test('a resume prompt left in active state is not resumed again', async () => {
+  const ctx = fileCtx(EMPTY, {
+    state: {
+      active: {
+        chatId: '4242',
+        kind: 'chat',
+        text: 'The bridge restarted. Look at the current unfinished task and resume it.\n\nIn progress: Finish the export',
+      },
+    },
+  });
+  assert.equal(await unfinishedOnRestart(ctx), null);
+});
+
 test('an in-progress task is handed back on restart', async () => {
   const pending = await unfinishedOnRestart(fileCtx(OPEN));
   assert.equal(pending.tasks.length, 1);
@@ -148,6 +161,41 @@ test('a chat turn is unfinished until it finishes, and a shutdown keeps it', asy
   await (await runOneOff({ ctx: cut, text: 'fix the login' })).follow();
   assert.equal(cut.state.active.text, 'fix the login');
   assert.equal((await readState(values)).active.text, 'fix the login');
+});
+
+test('the same unfinished work is not resumed again inside the cooldown', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-resume-cooldown-'));
+  await writeFile(join(dir, 'QUEUE.md'), OPEN);
+  const prompts = [];
+  const logs = [];
+  let polls = 0;
+  const telegram = {
+    async send() {
+      return { ok: true };
+    },
+    async updates() {
+      polls += 1;
+      return { ok: true, updates: [], offset: 0 };
+    },
+  };
+  const values = { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md', RESUME_COOLDOWN_MINUTES: '180' };
+  const first = createBridge({ values, telegram, llm: null, git: null, source: null, log: (line) => logs.push(line) });
+  first.ctx.startTurn = async ({ text }) => {
+    prompts.push(text);
+    return { follow: async () => 'Resumed.' };
+  };
+  await first.run({ shouldStop: () => polls >= 1 });
+  assert.equal(prompts.length, 1);
+  assert.ok(first.state.lastResume?.fingerprint, 'the resume fingerprint was saved');
+
+  const second = createBridge({ values, telegram, llm: null, git: null, source: null, log: (line) => logs.push(line) });
+  second.ctx.startTurn = async ({ text }) => {
+    prompts.push(text);
+    return { follow: async () => 'Resumed again.' };
+  };
+  await second.run({ shouldStop: () => polls >= 2 });
+  assert.equal(prompts.length, 1, 'the second start skipped the same unfinished work');
+  assert.ok(logs.some((line) => /skipping resume/.test(line)));
 });
 
 test('a restart asks the model to resume, and an idle queue does not', async () => {

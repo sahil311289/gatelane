@@ -135,3 +135,26 @@ test('a chat without photo support is skipped quietly', async () => {
   assert.equal(await postEvidence({ dir, telegram: {} }), 0);
   assert.equal(await postEvidence({ dir, telegram: { sendPhoto: async () => ({ ok: false }) } }), 0);
 });
+
+test('videos are posted and multiple photos go out as one album', async () => {
+  const dir = await dirWith({ 'a.png': 'x', 'b.png': 'y', 'clip.mp4': 'video' });
+  const albums = [];
+  const videos = [];
+  const telegram = {
+    async sendAlbum({ photos }) {
+      albums.push(photos.map((photo) => photo.filename));
+      return { ok: true };
+    },
+    async sendVideo({ filename }) {
+      videos.push(filename);
+      return { ok: true };
+    },
+  };
+  const count = await postEvidence({ dir, telegram, caption: 'demo' });
+  assert.equal(count, 3);
+  assert.deepEqual(albums, [['a.png', 'b.png']]);
+  assert.deepEqual(videos, ['clip.mp4']);
+  const collected = await collectEvidence(dir);
+  assert.equal(collected.find((item) => item.name === 'clip.mp4').kind, 'video');
+  assert.equal(collected.find((item) => item.name === 'a.png').kind, 'photo');
+});

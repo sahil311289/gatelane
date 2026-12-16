@@ -10,6 +10,10 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
+import { applyCliMaxTokens, cliMaxOutputTokens } from './cli-config.mjs';
+import { transcribeVoiceFile, voiceCommand } from './voice.mjs';
+import { gatelaneHome } from './instances.mjs';
+import { acquireBotLock, releaseBotLock } from './lock.mjs';
 import { assertExtraSeat, licenseStopMessage, recordLicenseOk, renewSeat, scheduleLicenseCheck, seatDirectory } from './license.mjs';
 import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
@@ -19,7 +23,7 @@ import { readHealth, routerFor } from './router.mjs';
 import { dropStaleHub, resumePrompt, runGateCommand, runOneOff, sessionMaxTurns, unfinishedOnRestart } from './runs.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { createSource } from './sources/index.mjs';
-import { createTelegram, readCallback, readMessage } from './telegram.mjs';
+import { createTelegram, readCallback, readMessage, splitForTelegram } from './telegram.mjs';
 import { BOT_COMMANDS, parseCommand } from './commands.mjs';
 import { alreadyHandled, readState, remember, saveState, stateSnapshot } from './state.mjs';
 import { CHAT_ID_RE } from './validate.mjs';
@@ -58,7 +62,7 @@ export function problemsWith(values) {
   return problems;
 }
 
-export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log }) {
+export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile }) {
   const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand };
   if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
   if (!state.sessionSignatures || typeof state.sessionSignatures !== 'object') state.sessionSignatures = {};
@@ -98,6 +102,29 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     return result;
   };
 
+  // A finished task reply replaces the progress bubble when Telegram can edit
+  // it (no second "Finished" bubble); if the edit fails, the full reply is sent
+  // as a normal message instead.
+  const deliverReply = async (reply, { chatId, replyTo = 0, buttons = null, bubbleId = null } = {}) => {
+    const text = String(reply ?? '').trim();
+    if (!text) return { ok: true };
+    if (bubbleId && telegram.edit) {
+      const chunks = splitForTelegram(text);
+      if (chunks.length) {
+        const first = await telegram
+          .edit(bubbleId, chunks[0], buttons && chunks.length === 1 ? { buttons } : {})
+          .catch(() => null);
+        if (first?.ok) {
+          for (let i = 1; i < chunks.length; i += 1) {
+            await sendText(chunks[i], { chatId, buttons: i === chunks.length - 1 ? buttons : null });
+          }
+          return { ok: true, edited: true };
+        }
+      }
+    }
+    return sendText(text, { chatId, replyTo, buttons });
+  };
+
   const flushOutbox = async () => {
     if (!state.outbox.length) return;
     const pending = state.outbox.splice(0, state.outbox.length);
@@ -112,6 +139,16 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     }
     if (state.outbox.length) log(`${state.outbox.length} reply(ies) still queued`);
     await save('outbox');
+  };
+
+  const noteFailure = async (chatId, text) => {
+    state.lastFailed = { chatId: String(chatId || ''), text: String(text ?? '').trim().slice(0, 4000) };
+    await save('failed');
+  };
+  const clearFailure = async () => {
+    if (!state.lastFailed) return;
+    state.lastFailed = null;
+    await save('failed');
   };
 
   const startTyping = () => {
@@ -178,9 +215,49 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       };
       if (savedPath) info.suffix = `\n\nThe user attached an image, saved at ${savedPath}.`;
       info.defaultText = 'Please look at the attached image.';
+    } else if (message.voice) {
+      // Voice notes are transcribed locally with whisper.cpp, so a short
+      // "start the next task" can be a command without any external API call.
+      let transcript = '';
+      let why = '';
+      if (savedPath) {
+        let heard;
+        try {
+          heard = await transcribe({
+            filePath: savedPath,
+            values,
+            log: (line) => log(line),
+          });
+        } catch (error) {
+          heard = { ok: false, error: error?.message ?? String(error) };
+        }
+        if (heard?.ok && heard.text) transcript = heard.text;
+        else why = heard?.error || 'no speech detected';
+      } else {
+        why = 'the file could not be saved';
+      }
+      if (transcript) {
+        const command = voiceCommand(transcript);
+        const caption = String(message.text ?? '').trim();
+        if (caption) {
+          info.suffix = `\n\n[Voice note transcript] ${transcript}`;
+          info.defaultText = '';
+        } else {
+          info.suffix = '';
+          info.defaultText = command || transcript;
+        }
+      } else {
+        const reason = why ? ` (${why})` : '';
+        info.suffix = savedPath
+          ? `\n\nThe user sent a voice note, saved at ${savedPath}. Automatic transcription is not available${reason}; ask for the text or inspect it with a tool if needed.`
+          : `\n\nThe user sent a voice note; automatic transcription is not available${reason}.`;
+        info.defaultText = savedPath
+          ? `The user sent a voice note, saved at ${savedPath}, but I could not transcribe it${reason}. Ask them to type it.`
+          : `The user sent a voice note that I cannot transcribe automatically${reason}. Ask them to type it.`;
+      }
     } else {
       info.suffix = savedPath
-        ? `\n\nThe user attached a file, saved at ${savedPath}. Read it if it is relevant.`
+        ? `\n\nThe user attached a file, saved at ${savedPath}. Read or extract its text if it is relevant.`
         : '\n\nThe user sent an attachment.';
       info.defaultText = 'Please read the attached file.';
     }
@@ -196,8 +273,17 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     if (typeof result?.follow === 'function') {
       const stopTyping = startTyping();
       void Promise.resolve(result.follow())
-        .then((more) => (more ? sendText(more, { chatId: ctx.chatId }) : null))
-        .catch((error) => sendText(`That failed: ${error?.message ?? error}`, { chatId: ctx.chatId }))
+        .then(async (more) => {
+          if (more) await sendText(more, { chatId: ctx.chatId });
+          await clearFailure();
+        })
+        .catch(async (error) => {
+          if (!/^\/?retry$/i.test(String(text ?? '').trim())) await noteFailure(ctx.chatId, text);
+          return sendText(`That failed: ${error?.message ?? error}`, {
+            chatId: ctx.chatId,
+            buttons: replyButtons('That failed'),
+          });
+        })
         .finally(() => stopTyping());
     }
     return result?.reply ?? '';
@@ -288,10 +374,25 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
             }, HEARTBEAT_MS)
           : null;
         heartbeat?.unref?.();
+        ctx.taskBubble = null;
         void Promise.resolve()
           .then(() => this.handle(text, opts))
-          .then((reply) => (reply ? sendText(reply, { chatId, replyTo: messageId, buttons: replyButtons(reply, kind) }) : null))
-          .catch((error) => sendText(`That failed: ${error?.message ?? error}`, { chatId }))
+          .then(async (reply) => {
+            if (!reply) return null;
+            const bubbleId = ctx.taskBubble;
+            ctx.taskBubble = null;
+            return deliverReply(reply, {
+              chatId,
+              replyTo: messageId,
+              buttons: replyButtons(reply, kind),
+              bubbleId,
+            });
+          })
+          .catch(async (error) => {
+            ctx.taskBubble = null;
+            await noteFailure(chatId, text);
+            return sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
+          })
           .finally(async () => {
             if (heartbeat) clearInterval(heartbeat);
             if (telegram.react) void Promise.resolve(telegram.react(messageId, '✅')).catch(() => {});
@@ -310,9 +411,13 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         void Promise.resolve()
           .then(() => this.handle(text, opts))
           .then((reply) => (reply ? sendText(reply, { chatId, replyTo: messageId, buttons: replyButtons(reply, kind) }) : null))
-          .catch((error) => {
+          .catch(async (error) => {
             log(`command failed: ${error?.message ?? error}`);
-            return sendText(`That failed: ${error?.message ?? error}`, { chatId });
+            await noteFailure(chatId, text);
+            return sendText(`That failed: ${error?.message ?? error}`, {
+              chatId,
+              buttons: replyButtons('That failed'),
+            });
           })
           .finally(() => finishInbox());
         return true;
@@ -323,7 +428,8 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         if (reply) await sendText(reply, { chatId, replyTo: messageId, buttons: replyButtons(reply, kind) });
       } catch (error) {
         log(`command failed: ${error?.message ?? error}`);
-        await sendText(`That failed: ${error?.message ?? error}`, { chatId });
+        await noteFailure(chatId, text);
+        await sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
       }
       await finishInbox();
       return true;
@@ -379,7 +485,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.sessionSignatures = saved.sessionSignatures ?? state.sessionSignatures ?? {};
       state.sessionTurns = saved.sessionTurns ?? state.sessionTurns ?? {};
       state.sessionUsage = saved.sessionUsage ?? state.sessionUsage ?? {};
+      state.taskUsage = saved.taskUsage ?? state.taskUsage ?? null;
       state.outbox = saved.outbox ?? state.outbox ?? [];
+      state.lastResume = saved.lastResume ?? state.lastResume ?? null;
+      state.lastFailed = saved.lastFailed ?? state.lastFailed ?? null;
       state.active = saved.active ?? null;
       const leftover = saved.inbox ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
@@ -440,13 +549,25 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         return;
       }
       if (!pending) return;
+      const fingerprint = `${pending.chatId}|${pending.lastRequest}|${(pending.tasks ?? []).join('|')}`.slice(0, 2000);
+      const cooldownMin = Number(String(values.RESUME_COOLDOWN_MINUTES ?? '180').trim());
+      const cooldownMs = Number.isFinite(cooldownMin) && cooldownMin >= 0 ? cooldownMin * 60_000 : 180 * 60_000;
+      if (cooldownMs > 0 && state.lastResume?.fingerprint === fingerprint) {
+        const age = Date.now() - Number(state.lastResume.at || 0);
+        if (age < cooldownMs) {
+          log(`skipping resume: the same unfinished work was resumed ${Math.max(1, Math.round(age / 60000))} min ago`);
+          return;
+        }
+      }
+      state.lastResume = { fingerprint, at: Date.now() };
+      await save('resume');
       ctx.chatId = pending.chatId || String(values.TELEGRAM_CHAT_ID || '').trim();
       const prompt = resumePrompt(pending);
       log(`resuming unfinished work: ${clipText(pending.lastRequest || pending.tasks?.[0] || 'the open task', 80)}`);
       await sendText('Back up. Looking at the unfinished task.');
       let result;
       try {
-        result = await (ctx.startTurn ?? runOneOff)({ ctx, text: prompt });
+        result = await (ctx.startTurn ?? runOneOff)({ ctx, text: prompt, resuming: true });
       } catch (error) {
         log(`could not resume: ${error?.message ?? error}`);
         await sendText(`Could not resume the unfinished task: ${error?.message ?? error}`);
@@ -471,7 +592,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
 // Ctrl-C or a service stop should not look like a crash in the chat, and the
 // in-memory running marker should not survive into the queue file.
-export function installShutdown({ bridge, telegram, exit = (code) => process.exit(code), log = console.log } = {}) {
+export function installShutdown({ bridge, telegram, exit = (code) => process.exit(code), log = console.log, lockPath = '' } = {}) {
   let stopping = false;
   const stop = async (signal) => {
     if (stopping) return;
@@ -497,6 +618,7 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
       bridge.state.childKill = null;
       await saveState(bridge.values ?? {}, stateSnapshot(bridge.state)).catch(() => {});
     }
+    await releaseBotLock(lockPath);
     exit(0);
   };
   process.once('SIGINT', () => void stop('SIGINT'));
@@ -533,8 +655,22 @@ export async function main() {
     return;
   }
 
+  let lock = await acquireBotLock({ dir: gatelaneHome(), token: values.TELEGRAM_BOT_TOKEN });
+  for (let wait = 0; !lock.ok && wait < 4; wait += 1) {
+    // A service restart can briefly overlap the old process shutting down; give
+    // the old pid a few seconds to release its lock before refusing to start.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    lock = await acquireBotLock({ dir: gatelaneHome(), token: values.TELEGRAM_BOT_TOKEN });
+  }
+  if (!lock.ok) {
+    console.error(lock.error);
+    process.exitCode = 1;
+    return;
+  }
+
   const built = createSource(values);
   if (!built.ok) {
+    await releaseBotLock(lock.path);
     console.error(built.error);
     process.exitCode = 1;
     return;
@@ -564,7 +700,16 @@ export async function main() {
   log(
     `model ${values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '(not set)'} · reasoning ${reasoningEffort(values)} · session rotates after ${sessionMaxTurns(values) || 'no'} turns`,
   );
-  const stop = installShutdown({ bridge, telegram: bridge.ctx.telegram, log });
+  const cliCap = await applyCliMaxTokens({
+    provider: values.CLINE_PROVIDER || 'openrouter',
+    maxTokens: cliMaxOutputTokens(values),
+  });
+  if (cliCap.changed) {
+    log(`cline cli output cap set to ${cliMaxOutputTokens(values)} tokens per call (${cliCap.path})`);
+  } else if (!cliCap.ok) {
+    log(`could not set the cline cli output cap: ${cliCap.error}`);
+  }
+  const stop = installShutdown({ bridge, telegram: bridge.ctx.telegram, log, lockPath: lock.path });
   const stopChecking = scheduleLicenseCheck({
     check: () => renewSeat({
       token: values.TELEGRAM_BOT_TOKEN,
@@ -610,18 +755,37 @@ const CALLBACK_COMMANDS = {
   status: 'status',
   diff: 'diff',
   logs: 'logs',
+  usage: 'usage',
+  approved: 'approved',
   retry: 'retry',
+  'rework-tests': 'rework fix the failing checks and re-run the gate',
+  'rework-review': 'rework review the diff for bugs and edge cases, then re-run the gate',
+  'rework-simplify': 'rework simplify the diff and re-run the gate',
 };
 export function callbackCommand(data) {
   const clean = String(data ?? '').trim();
   if (!clean) return '';
+  const numbered = /^start:(\d+)$/.exec(clean);
+  if (numbered) return `start ${numbered[1]}`;
   return CALLBACK_COMMANDS[clean] ?? '';
 }
 
+const reworkButtons = [
+  [
+    { text: 'Rework tests', callback_data: 'rework-tests' },
+    { text: 'Rework review', callback_data: 'rework-review' },
+  ],
+  [{ text: 'Rework simplify', callback_data: 'rework-simplify' }],
+];
+
 // One-tap follow-ups for the actions that come next, instead of making the user
-// type the command. Rework needs a note, so it stays a typed command.
+// type the command. Rework presets cover the common review/fix loops; a custom
+// note is still a typed `rework <note>`.
 export function replyButtons(reply, kind) {
   const text = String(reply ?? '');
+  if (/^That failed/.test(text)) {
+    return [[{ text: 'Retry', callback_data: 'retry' }, { text: 'Status', callback_data: 'status' }]];
+  }
   if (kind === 'start' || kind === 'rework') {
     if (/^Finished/.test(text)) {
       return [
@@ -629,11 +793,26 @@ export function replyButtons(reply, kind) {
           { text: 'Ship it', callback_data: 'ship' },
           { text: 'Diff', callback_data: 'diff' },
         ],
+        ...reworkButtons,
         [{ text: 'Status', callback_data: 'status' }],
       ];
     }
-    if (/^Stopped|^Not starting/.test(text)) {
-      return [[{ text: 'Status', callback_data: 'status' }, { text: 'Logs', callback_data: 'logs' }]];
+    if (/^Stopped/.test(text)) {
+      return [
+        ...reworkButtons,
+        [
+          { text: 'Status', callback_data: 'status' },
+          { text: 'Logs', callback_data: 'logs' },
+        ],
+      ];
+    }
+    if (/^Not starting/.test(text)) {
+      return [
+        [
+          { text: 'Status', callback_data: 'status' },
+          { text: 'Logs', callback_data: 'logs' },
+        ],
+      ];
     }
   }
   if (kind === 'status') {
@@ -642,18 +821,48 @@ export function replyButtons(reply, kind) {
         { text: 'Start next', callback_data: 'start-next' },
         { text: 'Stop', callback_data: 'stop' },
       ],
-    ];
-  }
-  if (kind === 'approved') {
-    return [
       [
-        { text: 'Start next', callback_data: 'start-next' },
-        { text: 'Status', callback_data: 'status' },
+        { text: 'Approved', callback_data: 'approved' },
+        { text: 'Usage', callback_data: 'usage' },
       ],
     ];
   }
-  if (kind === 'ship' && /^Shipped/.test(text)) {
-    return [[{ text: 'Status', callback_data: 'status' }]];
+  if (kind === 'approved') {
+    const numbers = [...text.matchAll(/^(\d+)\.\s+/gm)].map((match) => match[1]).slice(0, 3);
+    const rows = [];
+    if (numbers.length) {
+      rows.push(numbers.map((n) => ({ text: `Start ${n}`, callback_data: `start:${n}` })));
+    }
+    rows.push([
+      { text: 'Start next', callback_data: 'start-next' },
+      { text: 'Status', callback_data: 'status' },
+    ]);
+    return rows;
+  }
+  if (kind === 'usage') {
+    return [
+      [{ text: 'Status', callback_data: 'status' }],
+      [{ text: 'Stop', callback_data: 'stop' }],
+    ];
+  }
+  if (kind === 'logs') {
+    return [[{ text: 'Status', callback_data: 'status' }, { text: 'Retry', callback_data: 'retry' }]];
+  }
+  if (kind === 'ship') {
+    if (/^Shipped/.test(text)) {
+      return [
+        [
+          { text: 'Start next', callback_data: 'start-next' },
+          { text: 'Status', callback_data: 'status' },
+        ],
+      ];
+    }
+    if (/^Not shipping/.test(text)) {
+      return [[{ text: 'Diff', callback_data: 'diff' }, { text: 'Status', callback_data: 'status' }]];
+    }
+  }
+  if (kind === 'diff') {
+    return [[{ text: 'Ship it', callback_data: 'ship' }, { text: 'Status', callback_data: 'status' }]];
   }
   return null;
 }

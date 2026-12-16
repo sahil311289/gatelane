@@ -13,7 +13,8 @@ import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApprov
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
 import { describeUsage, todayUsage } from './usage.mjs';
-import { runOneOff, runShip, runStart, sessionMaxInputTokens, sessionMaxTurns } from './runs.mjs';
+import { chatMaxOutputTokens, runOneOff, runShip, runStart, sessionMaxInputTokens, sessionMaxTurns } from './runs.mjs';
+import { cliMaxOutputTokens } from './cli-config.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { capState, describeSpend, todaySpend } from './spend.mjs';
 import { saveState, stateSnapshot } from './state.mjs';
@@ -252,6 +253,11 @@ export async function handleCommand({ text, ctx }) {
       return newSessionReply({ ctx });
     case 'compact':
       return compactReply({ ctx });
+    case 'retry': {
+      const last = ctx.state?.lastFailed;
+      if (!last?.text) return { reply: 'Nothing to retry.' };
+      return runOneOff({ ctx, text: last.text });
+    }
     case 'rules':
       return {
         reply: `${describeRules(readWorkflowRules(values))}\n\nChange any of it: run ${'`'}make wizard${'`'} again; it shows these values and lets you keep or change each one.`,
@@ -495,6 +501,7 @@ async function usageReply({ ctx }) {
     `model: ${model}`,
     `reasoning effort: ${reasoningEffort(ctx.values)}`,
     `sort model: ${ctx.values.OPENROUTER_SORT_MODEL || model} (reasoning off)`,
+    `max output: ${chatMaxOutputTokens(ctx.values).toLocaleString('en-US')} chat · ${cliMaxOutputTokens(ctx.values).toLocaleString('en-US')} CLI tokens per call`,
     `session turns: ${turns}${maxTurns > 0 ? ` / ${maxTurns}` : ' (no rotation)'}`,
     `session: ${ctx.state?.sessions?.[key] || 'no session yet'}`,
   ];
@@ -516,6 +523,15 @@ async function usageReply({ ctx }) {
           ` over ${Number(usage.calls ?? 0)} model call(s)`,
       );
     }
+  }
+  const taskUsage = ctx.state?.taskUsage;
+  if (taskUsage && taskUsage.date === stampOf(new Date())) {
+    const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+    lines.push(
+      `tasks today: ${taskUsage.tasks} · ${fmt(taskUsage.inputTokens)} in / ${fmt(taskUsage.outputTokens)} out` +
+        (taskUsage.reasoningTokens ? ` (${fmt(taskUsage.reasoningTokens)} reasoning)` : '') +
+        (taskUsage.cost ? ` · $${Number(taskUsage.cost).toFixed(4)}` : ''),
+    );
   }
   const spend = await todaySpend(ctx.values, ctx).catch(() => null);
   if (spend) {

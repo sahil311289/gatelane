@@ -7,6 +7,7 @@ import { maxBridges } from './rules.mjs';
 import { engineLabel } from './local.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { maskSecret } from './secrets.mjs';
+import { voiceEnabled, voiceModelName } from './voice.mjs';
 
 export const ENV_KEYS = [
   'TELEGRAM_BOT_TOKEN',
@@ -37,8 +38,15 @@ export const ENV_KEYS = [
   'CHAT_ENABLE_SPAWN',
   'CHAT_ENABLE_TEAMS',
   'CHAT_MAX_OUTPUT_TOKENS',
+  'CLI_MAX_OUTPUT_TOKENS',
   'CHAT_COMPACTION_STRATEGY',
   'CLINE_COMPACTION',
+  'RESUME_COOLDOWN_MINUTES',
+  'VOICE_TRANSCRIBE',
+  'VOICE_MODEL',
+  'VOICE_LANGUAGE',
+  'VOICE_MODEL_MANIFEST',
+  'VOICE_MODEL_PATH',
   'TASK_TIMEOUT_MINUTES',
   'CHAT_TIMEOUT_MINUTES',
   'SORT_TIME',
@@ -157,6 +165,7 @@ function groupOf(key) {
   if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER' || key === 'REASONING_EFFORT') return 'Models';
   if (key === 'TASK_SOURCE' || key.startsWith('GITHUB_') || key.startsWith('JIRA_')) return 'Tasks come from';
   if (RAW_RULES.includes(key)) return 'Rules';
+  if (key.startsWith('VOICE_')) return 'Voice notes';
   return 'Behaviour';
 }
 
@@ -230,9 +239,12 @@ export function envSummary(values) {
     ['Session turns', `${values.SESSION_MAX_TURNS || '25'} before a fresh session`],
     ['Context cap', `${values.SESSION_MAX_INPUT_TOKENS || '100000'} input tokens before a fresh session`],
     ['Chat output cap', `${values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per model call`],
+    ['CLI output cap', `${values.CLI_MAX_OUTPUT_TOKENS || values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per CLI model call`],
+    ['Voice notes', voiceEnabled(values) ? `local whisper.cpp · ${voiceModelName(values)}` : 'off'],
     ['Chat compaction', values.CHAT_COMPACTION_STRATEGY || 'basic'],
     ['CLI compaction', values.CLINE_COMPACTION || 'basic'],
     ['Keep-going nudges', `${values.KEEP_GOING_NUDGES || '1'} on a cloud model`],
+    ['Resume cooldown', `${values.RESUME_COOLDOWN_MINUTES || '180'} min for the same unfinished work`],
     ['Evidence dir', `${values.EVIDENCE_DIR || '.evidence'} in the queue repo`],
   ];
   // The task-source tokens only appear when that source is in use.

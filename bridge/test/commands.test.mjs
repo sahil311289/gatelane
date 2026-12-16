@@ -77,6 +77,8 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.equal(parseCommand('usage').kind, 'usage');
   assert.equal(parseCommand('/compact').kind, 'compact');
   assert.equal(parseCommand('compact').kind, 'compact');
+  assert.equal(parseCommand('/retry').kind, 'retry');
+  assert.equal(parseCommand('retry').kind, 'retry');
   assert.equal(parseCommand('/logs file').asFile, true);
   assert.equal(parseCommand('/Users/me/repo').kind, 'message');
 });

@@ -186,6 +186,95 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
   }
 });
 
+test('the wizard installs missing voice tools with Homebrew when voice is chosen', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  let voiceInstalled = false;
+  const brewCalls = [];
+  const runCommand = (cmd, args, opts = {}) => {
+    if (cmd === 'which' || cmd === 'where') {
+      const name = args[0];
+      if (name === 'whisper-cli' || name === 'ffmpeg') {
+        return voiceInstalled
+          ? { status: 0, stdout: `/opt/homebrew/bin/${name}\n`, stderr: '' }
+          : { status: 1, stdout: '', stderr: '' };
+      }
+      return { status: 0, stdout: `/opt/homebrew/bin/${name}\n`, stderr: '' };
+    }
+    if (String(cmd).endsWith('brew')) {
+      brewCalls.push([cmd, args]);
+      voiceInstalled = true;
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+  };
+  const prompter = scripted([
+    ['Token', '123456789:AAHsecret'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', 'sk-or-testkey'],
+    ['Transcribe voice notes locally', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand,
+  });
+  assert.equal(result.written, true);
+  assert.equal(brewCalls.length, 1, 'the missing formulas were installed once');
+  assert.deepEqual(brewCalls[0][1], ['install', 'whisper.cpp', 'ffmpeg']);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.VOICE_TRANSCRIBE, 'true');
+  assert.equal(values.VOICE_MODEL, 'base.en');
+  const infos = prompter.asked.filter((line) => line.startsWith('info:')).join('\n');
+  assert.match(infos, /Running brew install whisper\.cpp ffmpeg/);
+});
+
+test('the wizard saves voice off if Homebrew cannot install the voice tools', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const brewCalls = [];
+  const runCommand = (cmd, args, opts = {}) => {
+    if (cmd === 'which' || cmd === 'where') {
+      const name = args[0];
+      if (name === 'whisper-cli' || name === 'ffmpeg') return { status: 1, stdout: '', stderr: '' };
+      return { status: 0, stdout: `/opt/homebrew/bin/${name}\n`, stderr: '' };
+    }
+    if (String(cmd).endsWith('brew')) {
+      brewCalls.push([cmd, args]);
+      return { status: 1, stdout: '', stderr: 'Error: no bottle available\n' };
+    }
+    return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+  };
+  const prompter = scripted([
+    ['Token', '123456789:AAHsecret'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', 'sk-or-testkey'],
+    ['Transcribe voice notes locally', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand,
+  });
+  assert.equal(result.written, true);
+  assert.equal(brewCalls.length, 1);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.VOICE_TRANSCRIBE, 'false', 'voice is not left enabled without its tools');
+  const infos = prompter.asked.filter((line) => line.startsWith('info:')).join('\n');
+  assert.match(infos, /Voice transcription turned off for now/);
+  assert.match(infos, /Try manually: brew install whisper\.cpp ffmpeg/);
+});
+
 test('a rerun keeps every answer and asks for no secret again', async () => {
   const repo = await gitRepo({ 'package.json': '{"scripts":{"test":"node --test"}}' });
   const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));

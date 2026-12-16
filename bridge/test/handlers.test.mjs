@@ -493,6 +493,21 @@ test('free text does not start a queue task; start still does', async () => {
   assert.equal(after.blocks.approved.entries.some((entry) => /Fix login/.test(entry.text)), false);
 });
 
+test('retry runs the last failed request again', async () => {
+  const prompts = [];
+  const { say } = await harness({
+    state: { lastFailed: { chatId: '42', text: 'fix the parser' } },
+    runCline: async (payload) => {
+      prompts.push(payload.args.at(-1));
+      return { ok: true, exitCode: 0, output: 'fixed it', timedOut: false };
+    },
+  });
+  assert.match(await say('retry'), /fixed it/);
+  assert.equal(prompts[0], 'fix the parser');
+  const empty = await harness();
+  assert.equal(await empty.say('retry'), 'Nothing to retry.');
+});
+
 test('a chat message during a task run is queued, not swallowed', async () => {
   const { say, ctx } = await harness({ state: { agentBusy: true, busyKind: 'task' } });
   const reply = await say('also rename the button');

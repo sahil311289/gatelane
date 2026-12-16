@@ -34,8 +34,11 @@ test('a missing or corrupt file is a clean start', async () => {
     sessionSignatures: {},
     sessionTurns: {},
     sessionUsage: {},
+    taskUsage: null,
     inbox: [],
     outbox: [],
+    lastResume: null,
+    lastFailed: null,
     active: null,
   });
 });
@@ -65,7 +68,18 @@ test('the offset and seen list survive a save', async () => {
         updatedAt: '2026-12-16T00:00:00.000Z',
       },
     },
+    taskUsage: {
+      date: '2026-12-16',
+      tasks: 2,
+      inputTokens: 7000,
+      outputTokens: 400,
+      reasoningTokens: 80,
+      peakInputTokens: 4000,
+      cost: 0.012,
+    },
     outbox: [{ chatId: '4242', text: 'queued reply', at: 1 }],
+    lastResume: { fingerprint: 'f1', at: 123 },
+    lastFailed: { chatId: '4242', text: 'fix the login' },
     active: { chatId: '4242', kind: 'task', text: '  fix the login  ', extra: 'no' },
   });
   const back = await readState(values);
@@ -81,6 +95,10 @@ test('the offset and seen list survive a save', async () => {
   assert.equal(back.sessionUsage['4242'].maxInputTokens, 5000);
   assert.equal(back.sessionUsage['4242'].totalInputTokens, 9000);
   assert.equal(back.sessionUsage['4242'].reasoningTokens, 120);
+  assert.equal(back.taskUsage.tasks, 2);
+  assert.equal(back.taskUsage.inputTokens, 7000);
+  assert.deepEqual(back.lastResume, { fingerprint: 'f1', at: 123 });
+  assert.deepEqual(back.lastFailed, { chatId: '4242', text: 'fix the login' });
   assert.deepEqual(back.outbox, [{ chatId: '4242', text: 'queued reply', at: 1 }], 'a queued reply survives a restart');
   assert.deepEqual(back.active, { chatId: '4242', kind: 'task', text: 'fix the login' });
 });

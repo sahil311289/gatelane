@@ -329,10 +329,11 @@ export function createTelegram({
 
     // One message is edited as the answer grows, the way the Cline Telegram
     // connector updates the same bubble while the turn is still running.
-    async edit(messageId, text, { plain = false } = {}) {
+    async edit(messageId, text, { plain = false, buttons = null } = {}) {
       const chunk = splitForTelegram(text)[0] ?? String(text ?? '').slice(0, 4000);
       const html = markdownToHtml(chunk);
       const useHtml = !plain && html.length <= MAX_HTML;
+      const markup = Array.isArray(buttons) && buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {};
       const result = useHtml
         ? await call('editMessageText', {
             chat_id: chat,
@@ -340,12 +341,14 @@ export function createTelegram({
             text: html,
             parse_mode: 'HTML',
             disable_web_page_preview: true,
+            ...markup,
           })
         : await call('editMessageText', {
             chat_id: chat,
             message_id: messageId,
             text: chunk,
             disable_web_page_preview: true,
+            ...markup,
           });
       if (!result.ok && useHtml && result.status === 400) {
         return call('editMessageText', {
@@ -353,6 +356,7 @@ export function createTelegram({
           message_id: messageId,
           text: chunk,
           disable_web_page_preview: true,
+          ...markup,
         });
       }
       return result;
@@ -400,6 +404,25 @@ export function createTelegram({
       if (caption) form.set('caption', caption.slice(0, 1000));
       form.set('video', new Blob([content]), filename);
       return postForm(`${apiBase}/bot${cleanToken}/sendVideo`, form, { timeoutMs: 120_000 });
+    },
+
+    // Several photos in one album message instead of a pile of bubbles.
+    async sendAlbum({ photos = [], caption = '' } = {}) {
+      const items = photos.slice(0, 10);
+      if (!items.length) return { ok: true };
+      const form = new FormData();
+      form.set('chat_id', chat);
+      const media = items.map((photo, index) => {
+        form.set(`photo${index}`, new Blob([photo.content]), photo.filename || `photo${index}.jpg`);
+        const itemCaption = String(photo.caption ?? (index === 0 ? caption : '')).trim();
+        return {
+          type: 'photo',
+          media: `attach://photo${index}`,
+          ...(itemCaption ? { caption: itemCaption.slice(0, 1000) } : {}),
+        };
+      });
+      form.set('media', JSON.stringify(media));
+      return postForm(`${apiBase}/bot${cleanToken}/sendMediaGroup`, form, { timeoutMs: 120_000 });
     },
 
     // Download a file Telegram told us about in an update (a photo, document or

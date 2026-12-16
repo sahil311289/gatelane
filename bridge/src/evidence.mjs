@@ -11,6 +11,8 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { workRepos, workspaceCwd } from './repo.mjs';
 
 export const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.webm', '.m4v'];
+export const MEDIA_EXTENSIONS = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS];
 
 // The queue repo owns the evidence: the queue file and its screenshots travel
 // together, so the media never lands in a code repo.
@@ -100,7 +102,8 @@ async function walkImages(dir, rootDir, level, depth, sinceMs, found) {
       continue;
     }
     if (!entry.isFile()) continue;
-    if (!IMAGE_EXTENSIONS.includes(extname(entry.name).toLowerCase())) continue;
+    const ext = extname(entry.name).toLowerCase();
+    if (!MEDIA_EXTENSIONS.includes(ext)) continue;
     try {
       const info = await stat(path);
       if (sinceMs && info.mtimeMs < sinceMs) continue;
@@ -113,6 +116,7 @@ async function walkImages(dir, rootDir, level, depth, sinceMs, found) {
         branch: cut > 0 ? rel.slice(0, cut) : '',
         bytes: info.size,
         mtimeMs: info.mtimeMs,
+        kind: VIDEO_EXTENSIONS.includes(ext) ? 'video' : 'photo',
       });
     } catch {
       // a file that vanished between readdir and stat is not worth a failure
@@ -157,19 +161,54 @@ export async function collectEvidence(dir, { sinceMs = 0, limit = 10, depth = 3 
   return found.slice(-limit);
 }
 
-// Posts each image with a caption naming the branch folder and the file. Returns
-// how many landed.
+// Posts each photo/video with a caption naming the branch folder and the file.
+// Photos are grouped into albums when the chat supports it; videos go with
+// sendVideo. Returns how many landed.
 export async function postEvidence({ dir, sinceMs = 0, limit = 10, telegram, caption = '' } = {}) {
-  if (!telegram?.sendPhoto) return 0;
-  const images = await collectEvidence(dir, { sinceMs, limit });
+  if (!telegram?.sendPhoto && !telegram?.sendVideo) return 0;
+  const media = await collectEvidence(dir, { sinceMs, limit });
+  const photos = media.filter((item) => item.kind !== 'video');
+  const videos = media.filter((item) => item.kind === 'video');
   let posted = 0;
-  for (const image of images) {
-    const result = await telegram.sendPhoto({
-      filename: image.name,
-      content: await readFile(image.path),
-      caption: caption ? `${caption} · ${image.rel}` : image.rel,
-    });
-    if (result?.ok) posted += 1;
+  const captionFor = (item) => (caption ? `${caption} · ${item.rel}` : item.rel);
+
+  if (photos.length >= 2 && telegram.sendAlbum) {
+    for (let index = 0; index < photos.length; index += 10) {
+      const batch = photos.slice(index, index + 10);
+      const items = [];
+      for (const photo of batch) {
+        items.push({ filename: photo.name, content: await readFile(photo.path), caption: captionFor(photo) });
+      }
+      const result = await telegram.sendAlbum({ photos: items });
+      if (result?.ok) posted += items.length;
+      else {
+        for (const item of items) {
+          if (!telegram.sendPhoto) break;
+          const one = await telegram.sendPhoto({ filename: item.filename, content: item.content, caption: item.caption });
+          if (one?.ok) posted += 1;
+        }
+      }
+    }
+  } else if (telegram.sendPhoto) {
+    for (const photo of photos) {
+      const result = await telegram.sendPhoto({
+        filename: photo.name,
+        content: await readFile(photo.path),
+        caption: captionFor(photo),
+      });
+      if (result?.ok) posted += 1;
+    }
+  }
+
+  if (telegram.sendVideo) {
+    for (const video of videos) {
+      const result = await telegram.sendVideo({
+        filename: video.name,
+        content: await readFile(video.path),
+        caption: captionFor(video),
+      });
+      if (result?.ok) posted += 1;
+    }
   }
   return posted;
 }

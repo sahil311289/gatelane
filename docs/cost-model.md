@@ -85,6 +85,37 @@ A provider that is rate limited or down is skipped while it cools down and the n
 ## Tracking it yourself
 
 Each provider has usage pages (OpenRouter: *Activity*; Ollama: local, free). The
-bridge tells you the branch, the gate result and the agent's exit code per task, so
-you can line up spend with outcomes and drop the tasks that cost more than they
-return.
+bridge tells you the branch, the gate result, the token totals and the agent's
+exit code per task, so you can line up spend with outcomes and drop the tasks that
+cost more than they return. `usage` in the chat shows the model, reasoning effort,
+the current context size, session token totals (including reasoning tokens), today's
+CLI task totals, and daily spend.
+
+## What keeps context from growing forever
+
+- **Session rotation**: `SESSION_MAX_TURNS` (25) and `SESSION_MAX_INPUT_TOKENS`
+  (100000) both start a fresh Cline session with a short handoff. A single request
+  that crosses the token cap mid-turn is aborted and continued in a fresh session
+  (up to 3 times per message). `/compact` rotates on the next message and keeps a
+  recap of the last exchanges.
+- **Compaction**: chat sessions and the `cline` CLI use deterministic `basic`
+  compaction (`CHAT_COMPACTION_STRATEGY`, `CLINE_COMPACTION`), which costs no extra
+  model call. `agentic` asks a model to summarise and costs tokens.
+- **Output cap**: `CHAT_MAX_OUTPUT_TOKENS` (16000) caps each chat model call,
+  including reasoning tokens; `CLI_MAX_OUTPUT_TOKENS` (16000) applies the same cap
+  to Cline CLI task/chat calls by writing `maxTokens` into the provider settings
+  file on bridge start (the CLI has no `--max-tokens` flag). `0` restores the model
+  default.
+- **Local voice notes**: Telegram voice notes are transcribed on this machine with
+  `whisper.cpp` and a ggml model cached from the free `gatelane-models` GitHub repo,
+  so voice commands add no transcription API cost. The first use downloads the model
+  once and needs `ffmpeg` to turn Ogg/Opus into WAV.
+- **Reasoning**: coding/chat runs at `REASONING_EFFORT` (default `high`); sorting
+  and task titles run on the same model with reasoning off and a small budget.
+- **Small tool schema**: `CHAT_ENABLE_SPAWN` and `CHAT_ENABLE_TEAMS` default off, so
+  subagent/team tool definitions are not sent on every chat call.
+- **Cheap handoff**: rotation/compact handoffs use the reasoning-off sort model for
+  a short summary when available, instead of replaying the transcript.
+- **Resume cooldown**: the same unfinished work is not auto-resumed again for
+  `RESUME_COOLDOWN_MINUTES` (180), so a stale In Progress task does not burn tokens
+  on every restart.
