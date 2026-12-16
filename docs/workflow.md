@@ -66,6 +66,14 @@ already open for that branch), and `ship it` becomes `gh pr merge --delete-branc
 The Done record says "pull request for `agent/...` merged" so the queue shows which
 path was taken. `make doctor` checks `gh` is installed when this is on.
 
+The pull request body is the **Gatelane proof card**: task, branch, commit, gate
+command and result, changed files, evidence, model and duration. A rework updates
+the body with the latest proof. Unless `PR_STATUS_CHECK=false`, the bridge also
+posts a `gatelane/gate` commit status on the PR commit, with the gate command in
+the description and the PR as the target link. The same proof is saved under the
+queue repo's `.gatelane/proofs/` and can be fetched with `proof` or
+`proof file` in the chat.
+
 ## Daily caps
 
 `MAX_TASKS_PER_DAY` and `MAX_RUN_MINUTES_PER_DAY` count today's runs in

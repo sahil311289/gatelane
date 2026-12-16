@@ -1,4 +1,4 @@
-.PHONY: help wizard doctor prune dev lint test smoke local stop logs clean
+.PHONY: help wizard doctor prune dev cli lint test smoke local stop logs clean
 
 NODE ?= node
 
@@ -8,6 +8,7 @@ help:
 	@echo "  make doctor   check an existing setup without changing anything"
 	@echo "  make prune    remove local Cline session artifacts older than 7 days (PRUNE_DAYS=N to change)"
 	@echo "  make dev      run the bridge in the foreground"
+	@echo "  make cli ARGS='status'  run the terminal/CI CLI without Telegram"
 	@echo "  make local    start a local model with docker compose"
 	@echo "  make lint     parse every file (what CI runs first)"
 	@echo "  make test     run the bridge tests"
@@ -27,6 +28,10 @@ prune:
 
 dev:
 	@$(NODE) bridge/src/bridge.mjs
+
+ARGS ?= help
+cli:
+	@$(NODE) bridge/src/cli.mjs $(ARGS)
 
 lint:
 	@for f in $$(find bridge scripts -name '*.mjs'); do $(NODE) --check $$f || exit 1; done

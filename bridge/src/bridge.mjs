@@ -755,6 +755,7 @@ const CALLBACK_COMMANDS = {
   status: 'status',
   diff: 'diff',
   logs: 'logs',
+  proof: 'proof',
   usage: 'usage',
   approved: 'approved',
   retry: 'retry',
@@ -792,6 +793,7 @@ export function replyButtons(reply, kind) {
         [
           { text: 'Ship it', callback_data: 'ship' },
           { text: 'Diff', callback_data: 'diff' },
+          { text: 'Proof', callback_data: 'proof' },
         ],
         ...reworkButtons,
         [{ text: 'Status', callback_data: 'status' }],

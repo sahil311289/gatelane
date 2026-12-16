@@ -12,6 +12,7 @@ import { describeRules, readRules as readWorkflowRules } from './rules.mjs';
 import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApproved, stampOf } from './sort.mjs';
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
+import { readLatestProof } from './proof.mjs';
 import { describeUsage, todayUsage } from './usage.mjs';
 import { chatMaxOutputTokens, runOneOff, runShip, runStart, sessionMaxInputTokens, sessionMaxTurns } from './runs.mjs';
 import { cliMaxOutputTokens } from './cli-config.mjs';
@@ -282,6 +283,19 @@ export async function handleCommand({ text, ctx }) {
       return stopReply({ ctx });
     case 'logs':
       return { reply: await logsReply({ ctx, asFile: command.asFile }) };
+    case 'proof': {
+      const proof = await readLatestProof(ctx.values);
+      if (!proof.ok) return { reply: proof.error };
+      if (command.asFile && ctx.telegram?.sendDocument) {
+        const sent = await ctx.telegram.sendDocument({
+          filename: proof.name,
+          content: proof.text,
+          caption: 'Latest Gatelane proof.',
+        });
+        return { reply: sent?.ok ? `Sent ${proof.name}.` : `Could not send it: ${sent?.error ?? 'unknown error'}` };
+      }
+      return { reply: proof.text };
+    }
     case 'bridges':
       return { reply: await bridgesReply({ ctx, command }) };
     case 'files': {

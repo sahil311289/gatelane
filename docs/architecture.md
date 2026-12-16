@@ -33,6 +33,12 @@ output cap (`maxTokens`) into Cline's provider settings file on start, since the
 CLI has no `--max-tokens` flag. Both keep the single-process shape and need no
 external API key.
 
+`proof.mjs` turns each run into a markdown proof card (task, gate, files,
+evidence, model, duration) stored under the queue repo's `.gatelane/proofs/` and
+used as the PR body. `cli.mjs` is the headless driver for the same commands when
+there is no Telegram bot: it builds the same context and calls `handleCommand`,
+so queue, rules, gates and proof stay one implementation.
+
 ## The one rule everything follows
 
 The queue file is the source of truth. A task exists in exactly one of four

@@ -26,6 +26,8 @@ test('a slash command is the same command, and /start alone is the list', () => 
   assert.equal(parseCommand('Work on 3').kind, 'message');
   assert.equal(parseCommand('work on the managed bridge workflow').kind, 'message');
   assert.equal(parseCommand('/status').kind, 'status');
+  assert.deepEqual(parseCommand('/proof'), { kind: 'proof', asFile: false });
+  assert.deepEqual(parseCommand('proof file'), { kind: 'proof', asFile: true });
   assert.deepEqual(parseCommand('/approved').detail, 'short');
   assert.deepEqual(parseCommand('approved short'), { kind: 'approved', detail: 'short' });
   assert.deepEqual(parseCommand('/approved_short'), { kind: 'approved', detail: 'short' });

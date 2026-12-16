@@ -1,10 +1,11 @@
 # Gatelane
 
-> The gate between a coding agent and your main branch. Driven from Telegram.
+> The gate between a coding agent and your main branch. Driven from Telegram or your terminal.
 
-Gatelane is owned by Zelo LLC. You text a bot from your phone, Cline does the
-work in a git repo on your machine, and the branch, the tests and the screenshots
-come back in the chat. You approve what happens next. Nothing merges itself.
+Gatelane is owned by Zelo LLC. You text a bot from your phone, or run one
+command in a terminal, Cline does the work in a git repo on your machine, and
+the branch, the tests and the screenshots come back with a verifiable proof
+card. You approve what happens next. Nothing merges itself.
 
 It is not tied to one codebase. Point it at any repo and it behaves the same way.
 
@@ -19,6 +20,32 @@ Telegram  ──►  bridge  ──►  cline CLI  ──►  your repo (git)
 ![The chat: start a task, see the result, ship it](docs/screenshots/telegram.svg)
 
 ![The end-to-end smoke run in a terminal](docs/screenshots/terminal.svg)
+
+## Proof, not just a diff
+
+Every task leaves a **Gatelane proof card**. It is saved under
+`.gatelane/proofs/` in the queue repo, sent by `proof` in the chat, and, with
+`PR_MODE=true`, replaces the pull request body on every rework and posts a
+`gatelane/gate` commit status on GitHub.
+
+```markdown
+## Gatelane proof
+
+**Task:** Add CSV export
+**Branch:** `agent/add-csv-export`
+**Commit:** `abc1234`
+**Gate:** ✅ passed — `npm test`
+**Changed files:** 2
+**Evidence:** 1
+
+### Files changed
+- `src/export.js`
+- `test/export.test.js`
+```
+
+A reviewer sees exactly what was asked, which gate command ran, what changed,
+and which screenshots the agent produced. No chat history or laptop access
+needed.
 
 ## Rather not run it yourself?
 
@@ -199,7 +226,8 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |
 | `KEEP_GOING_NUDGES` | `1` | how many times a cloud turn that stopped early is nudged to continue; a local model is not capped |
 | `RESUME_COOLDOWN_MINUTES` | `180` | the same unfinished work is not auto-resumed again for this long across restarts (`0` always resumes) |
-| `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR |
+| `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR, and the PR body carries the Gatelane proof card |
+| `PR_STATUS_CHECK` | `true` | with `PR_MODE`, post the gate result as the `gatelane/gate` commit status on the PR commit |
 | `MAX_TASKS_PER_DAY` | `0` | daily cap on tasks; `0` means no cap |
 | `MAX_RUN_MINUTES_PER_DAY` | `0` | daily cap on agent minutes, which is what a run costs in wall time |
 
@@ -276,6 +304,7 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here (`start all bridges` works too) |
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
+| `proof` | the latest Gatelane proof card: gate, files, evidence, model and duration; `proof file` sends the markdown file |
 
 Anything else, on every bridge, goes to that bot's own Cline session, in act
 mode, the same idea as `cline connect telegram`. Each bot keeps its own
@@ -284,6 +313,34 @@ bot's queue file so a sentence can change the list. A message while it is
 working steers that same session. The reply is edited in place as it grows.
 `start` and `rework` remain the direct task runs: a branch, the rules, and the
 gate.
+
+## From a terminal or CI (no Telegram)
+
+The same engine has a headless entry point. It reads the same `.env`, uses the
+same queue, rules and gate, and needs no bot token or polling process:
+
+```sh
+make cli ARGS='status'
+make cli ARGS='run next'
+make cli ARGS='run "fix the empty login email"'
+make cli ARGS='proof'
+make cli ARGS='ship'
+```
+
+Or call it directly:
+
+```sh
+node bridge/src/cli.mjs run next --repo ~/code/app
+node bridge/src/cli.mjs run "add a health endpoint" --repo . --gate 'npm test'
+node bridge/src/cli.mjs proof
+```
+
+`run "task text"` puts that task at the top of the queue file, runs the same
+branch → agent → gate → commit → PR pipeline, and exits non-zero when the gate
+or agent fails. Flags (`--repo`, `--queue`, `--file`, `--gate`, `--base`,
+`--model`, `--no-pr`, `--no-sync`) make it usable from a CI runner without a
+wizard-written `.env`. Full examples and a GitHub Actions recipe are in
+[docs/cli.md](docs/cli.md).
 
 ## Test it before you trust it
 

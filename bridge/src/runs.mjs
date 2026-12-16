@@ -8,9 +8,10 @@ import { basename, join } from 'node:path';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
-import { evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
+import { collectEvidence, evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
 import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
 import { reasoningEffort } from './reasoning.mjs';
+import { buildProofMarkdown, writeProof } from './proof.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
 import { capCheck, recordRun, todayUsage } from './usage.mjs';
@@ -488,13 +489,42 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   }
 
   const gatePassed = gate.ok || !rules.requireGate;
+  const proofGateCommand = gateSummary(values);
+  const proofModel =
+    values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '';
+  const queueRel = (values.QUEUE_REPO || '').trim() ? '' : String(values.QUEUE_FILE || 'README.md');
+  const groups = ctx.git?.changesByRepo?.() ?? null;
+  const changed = ctx.git
+    ? (groups
+        ? groups.flatMap((group) => taskChanges(group.lines, group.cwd === values.AGENT_REPO ? queueRel : ''))
+        : taskChanges(ctx.git.changedFiles(), queueRel))
+    : [];
+  const changedNames = groups
+    ? groups.flatMap((group) =>
+        taskChanges(group.lines, group.cwd === values.AGENT_REPO ? queueRel : '').map(
+          (line) => `${group.name}: ${changedPath(line)}`,
+        ),
+      )
+    : changed.map((line) => changedPath(line));
+  const evidenceItems = evidence.dir
+    ? await collectEvidence(evidence.dir, { limit: 20 }).catch(() => [])
+    : [];
+  const buildRunProof = (commit = '') =>
+    buildProofMarkdown({
+      task: parts.full || entry.text,
+      branch,
+      commit,
+      gateCommand: proofGateCommand,
+      gatePassed: gate.ok,
+      gateOutput: gate.output,
+      files: changedNames,
+      evidence: evidenceItems.map((item) => item.rel || item.name),
+      model: proofModel,
+      durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
+    });
+  let proofMarkdown = '';
   let commitNote = '';
   if (run.ok && gatePassed && ctx.git) {
-    const queueRel = (values.QUEUE_REPO || '').trim() ? '' : String(values.QUEUE_FILE || 'README.md');
-    const groups = ctx.git.changesByRepo?.() ?? null;
-    const changed = groups
-      ? groups.flatMap((group) => taskChanges(group.lines, group.cwd === values.AGENT_REPO ? queueRel : ''))
-      : taskChanges(ctx.git.changedFiles(), queueRel);
     const scanFiles = groups
       ? groups.flatMap((group) => taskChanges(group.lines, group.cwd === values.AGENT_REPO ? queueRel : '')
           .map((line) => ({ path: join(group.cwd, changedPath(line)) })))
@@ -514,20 +544,40 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
         const pushed = ctx.git.push({ remote: values.GIT_REMOTE || 'origin', branch });
         if (!pushed.ok) {
           commitNote = `committed, push failed: ${pushed.error}`;
-        } else if (rules.prMode && ctx.git.openPr) {
-          const pr = ctx.git.openPr({
-            branch,
-            base: values.GIT_BASE_BRANCH || 'main',
-            title: entry.text.split('\n')[0].slice(0, 70),
-            body: `Opened by Gatelane for the task in the queue.\n\nGate: ${values.GATE_COMMAND} passed.`,
-            ghCommand: values.GH_COMMAND || 'gh',
-          });
-          commitNote = pr.ok
-            ? `pushed \`${branch}\` and ${pr.reused ? 'reused' : 'opened'} the pull request ${pr.url || `#${pr.number}`}`
-            : `pushed \`${branch}\`, but the pull request failed: ${pr.error}`;
         } else {
-          const where = committed.repos?.length ? ` in ${committed.repos.join(', ')}` : '';
-          commitNote = `pushed \`${branch}\`${where}`;
+          const commitSha = ctx.git.headSha?.() || '';
+          proofMarkdown = buildRunProof(commitSha);
+          if (rules.prMode && ctx.git.openPr) {
+            const pr = ctx.git.openPr({
+              branch,
+              base: values.GIT_BASE_BRANCH || 'main',
+              title: entry.text.split('\n')[0].slice(0, 70),
+              body: proofMarkdown,
+              ghCommand: values.GH_COMMAND || 'gh',
+            });
+            commitNote = pr.ok
+              ? `pushed \`${branch}\` and ${pr.reused ? 'reused' : 'opened'} the pull request ${pr.url || `#${pr.number}`}`
+              : `pushed \`${branch}\`, but the pull request failed: ${pr.error}`;
+            const statusCheck = !['false', '0', 'no', 'off'].includes(
+              String(values.PR_STATUS_CHECK ?? '').trim().toLowerCase(),
+            );
+            if (pr.ok && statusCheck && ctx.git.setCommitStatus) {
+              const status = ctx.git.setCommitStatus({
+                sha: commitSha,
+                state: gate.ok ? 'success' : 'failure',
+                context: 'gatelane/gate',
+                description: `${gate.ok ? 'Gate passed' : 'Gate failed'}: ${proofGateCommand}`,
+                targetUrl: pr.url || '',
+                ghCommand: values.GH_COMMAND || 'gh',
+              });
+              if (!status.ok && status.error) {
+                commitNote += ` (GitHub status check failed: ${status.error})`;
+              }
+            }
+          } else {
+            const where = committed.repos?.length ? ` in ${committed.repos.join(', ')}` : '';
+            commitNote = `pushed \`${branch}\`${where}`;
+          }
         }
       } else {
         commitNote = `commit failed: ${committed.error}`;
@@ -536,6 +586,11 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
       commitNote = 'no file changes';
     }
   }
+  if (!proofMarkdown) proofMarkdown = buildRunProof(ctx.git?.headSha?.() || '');
+  await writeProof(values, branch, proofMarkdown).catch((error) => {
+    ctx.log?.(`could not save proof: ${error?.message ?? error}`);
+    return null;
+  });
 
   const title = entry.text.split('\n')[0].slice(0, 90);
   const lines = [`${run.ok ? 'Finished' : 'Stopped'}: ${title}`, `Branch \`${branch}\`.`];

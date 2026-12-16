@@ -50,6 +50,7 @@ export const BOT_COMMANDS = [
   { command: 'diff', description: 'Send the last task diff' },
   { command: 'rules', description: 'Show how the workflow is set' },
   { command: 'logs', description: 'Send the tail of the newest run log' },
+  { command: 'proof', description: 'Send the latest Gatelane proof card' },
   { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
   { command: 'new', description: 'Start a fresh chat session (clears old context)' },
   { command: 'compact', description: 'Rotate the session with a short recap of the recent chat' },
@@ -113,6 +114,7 @@ export function parseCommand(raw) {
   if (/^\/?compact$/i.test(text)) return { kind: 'compact' };
   if (/^\/?retry$/i.test(text)) return { kind: 'retry' };
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
+  if (/^\/?proof(\s+file)?$/i.test(text)) return { kind: 'proof', asFile: /\s+file$/i.test(text) };
   if (BRIDGES.test(text)) return { kind: 'bridges' };
   if (ENABLE_ALL_BRIDGES.test(text)) return { kind: 'bridges', enable: 'all' };
   const enableBridge = ENABLE_BRIDGE.exec(text) ?? START_BRIDGE.exec(text);
@@ -265,6 +267,7 @@ export const HELP = [
   'stop           kill the running task',
   'files, diff    what the last task changed',
   'logs           the tail of the newest run log ("logs file" sends it whole)',
+  'proof          the latest proof card: gate, files and evidence ("proof file" sends it)',
   '',
   'Anything else goes to the model as you typed it. The model does exactly that.',
   'A message while it works steers that same session.',

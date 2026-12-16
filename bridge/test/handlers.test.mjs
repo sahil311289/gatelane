@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { handleCommand, sortQueue } from '../src/handlers.mjs';
+import { writeProof } from '../src/proof.mjs';
 import { readQueue } from '../src/queue.mjs';
 
 const QUEUE = [
@@ -139,6 +140,15 @@ test('usage reports context tokens and session totals', async () => {
   assert.match(reply, /context: 45,000 input tokens now/);
   assert.match(reply, /rotates at 100,000/);
   assert.match(reply, /session total: 500,000 in \/ 12,000 out \(3,000 reasoning\) over 20 model call/);
+});
+
+test('proof returns the latest proof card', async () => {
+  const { say, dir, ctx } = await harness();
+  assert.match(await say('proof'), /No proof yet/);
+  await writeProof({ QUEUE_REPO: dir }, 'agent/demo', '## Gatelane proof\n\nGate passed.\n');
+  ctx.chatId = '42';
+  assert.match(await say('proof'), /## Gatelane proof/);
+  assert.match(await say('proof file'), /## Gatelane proof/);
 });
 
 test('stop answers with the words, not a wrapped object', async () => {
@@ -808,11 +818,17 @@ test('the daily task cap refuses the next start', async () => {
 test('with PR_MODE the run opens a pull request and ship merges it', async () => {
   const opened = [];
   const merged = [];
+  const statuses = [];
   const git = {
-    changedFiles: () => ['a.txt'],
+    changedFiles: () => [' M a.txt'],
     ensureBranch: () => ({ ok: true }),
     commit: () => ({ ok: true }),
     push: () => ({ ok: true }),
+    headSha: () => 'abc1234',
+    setCommitStatus: (args) => {
+      statuses.push(args);
+      return { ok: true };
+    },
     openPr: (args) => {
       opened.push(args);
       return { ok: true, url: 'https://github.com/me/app/pull/7' };
@@ -831,6 +847,14 @@ test('with PR_MODE the run opens a pull request and ship merges it', async () =>
   assert.match(ran, /opened the pull request https:\/\/github\.com\/me\/app\/pull\/7/);
   assert.equal(opened.length, 1);
   assert.equal(opened[0].base, 'main');
+  assert.match(opened[0].body, /## Gatelane proof/);
+  assert.match(opened[0].body, /a\.txt/);
+  assert.match(opened[0].body, /Gate.*passed/);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].context, 'gatelane/gate');
+  assert.equal(statuses[0].state, 'success');
+  assert.equal(statuses[0].sha, 'abc1234');
+  assert.match(statuses[0].description, /Gate passed/);
 
   assert.match(await say('ship it'), /Shipped/);
   assert.equal(merged.length, 1);

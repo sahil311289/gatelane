@@ -7,8 +7,12 @@
   "engines": {
     "node": ">=20"
   },
+  "bin": {
+    "gatelane": "./src/cli.mjs"
+  },
   "scripts": {
     "start": "node src/bridge.mjs",
+    "cli": "node src/cli.mjs",
     "doctor": "node ../../scripts/doctor.mjs",
     "test": "node --test test/*.test.mjs"
   },

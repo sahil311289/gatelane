@@ -48,6 +48,27 @@ export function createWorkspaceGit({ values, repos, runCommand = spawnSync } = {
       return gits.map((item) => ({ cwd: item.cwd, name: item.name, lines: item.git.changedFiles() }));
     },
 
+    headSha() {
+      const targets = lastCommitted.length ? lastCommitted : gits;
+      const found = targets
+        .map((item) => ({ name: item.name, sha: item.git.headSha?.() || '' }))
+        .filter((item) => item.sha);
+      if (!found.length) return '';
+      if (found.length === 1) return found[0].sha;
+      return found.map((item) => `${item.name}@${item.sha.slice(0, 12)}`).join(', ');
+    },
+
+    setCommitStatus(args) {
+      const targets = lastCommitted.length ? lastCommitted : gits;
+      const results = [];
+      for (const item of targets) {
+        const sha = item.git.headSha?.() || args.sha;
+        results.push(item.git.setCommitStatus({ ...args, sha }));
+      }
+      const errors = results.filter((result) => !result.ok).map((result) => result.error);
+      return errors.length ? { ok: false, error: errors.join('; ') } : { ok: true };
+    },
+
     changedFiles() {
       return this.changesByRepo().flatMap((repo) => repo.lines.map((line) => `${repo.name}: ${line}`));
     },

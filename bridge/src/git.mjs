@@ -15,6 +15,16 @@ function firstLine(text) {
     .find(Boolean) || '';
 }
 
+// HTTPS, SSH and ssh:// clone URLs all point at the same owner/repo. The proof
+// status check needs that slug; anything that is not GitHub returns empty.
+export function githubRepoSlugFromUrl(url) {
+  const clean = String(url ?? '').trim();
+  if (!clean) return '';
+  const match = /github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(clean);
+  if (!match) return '';
+  return `${match[1]}/${match[2].replace(/\.git$/i, '')}`;
+}
+
 // Unset means push, so a .env written before this question still publishes.
 export function queuePushEnabled(values) {
   const raw = String(values?.QUEUE_PUSH ?? '').trim().toLowerCase();
@@ -79,6 +89,11 @@ export function createGit({ runCommand = spawnSync, cwd } = {}) {
     run,
 
     currentBranch: () => run(['rev-parse', '--abbrev-ref', 'HEAD']).stdout,
+
+    headSha() {
+      const result = run(['rev-parse', 'HEAD']);
+      return result.ok ? result.stdout : '';
+    },
 
     isDirty: () => run(['status', '--porcelain']).stdout.length > 0,
 
@@ -146,7 +161,14 @@ export function createGit({ runCommand = spawnSync, cwd } = {}) {
 
     openPr({ branch, base = 'main', title, body = '', ghCommand = 'gh' }) {
       const existing = this.prFor({ branch, ghCommand });
-      if (existing.ok && existing.state === 'OPEN') return { ok: true, reused: true, ...existing };
+      if (existing.ok && existing.state === 'OPEN') {
+        // A rework replaces the old proof with the current run's proof. If the
+        // edit fails, the PR still exists and the task must not fail with it.
+        if (body) {
+          runCommand(ghCommand, ['pr', 'edit', branch, '--body', body], { cwd, encoding: 'utf8' });
+        }
+        return { ok: true, reused: true, ...existing };
+      }
       const created = runCommand(
         ghCommand,
         ['pr', 'create', '--base', base, '--head', branch, '--title', title, '--body', body],
@@ -157,6 +179,44 @@ export function createGit({ runCommand = spawnSync, cwd } = {}) {
       }
       const url = String(created.stdout ?? '').trim().split('\n').pop() ?? '';
       return { ok: true, url, reused: false };
+    },
+
+    // GitHub commit status: the PR shows `gatelane/gate` beside CI checks. The
+    // repo slug comes from the remote, so no extra configuration is needed.
+    setCommitStatus({
+      sha,
+      state = 'success',
+      context = 'gatelane/gate',
+      description = '',
+      targetUrl = '',
+      remote = 'origin',
+      ghCommand = 'gh',
+    }) {
+      const commit = String(sha ?? '').trim();
+      if (!commit) return { ok: false, error: 'no commit sha' };
+      if (!['error', 'failure', 'pending', 'success'].includes(state)) {
+        return { ok: false, error: `unknown commit status ${state}` };
+      }
+      const remoteUrl = run(['remote', 'get-url', remote]).stdout;
+      const slug = githubRepoSlugFromUrl(remoteUrl);
+      if (!slug) return { ok: true, skipped: true };
+      const args = [
+        'api',
+        '-X',
+        'POST',
+        `repos/${slug}/statuses/${commit}`,
+        '-f',
+        `state=${state}`,
+        '-f',
+        `context=${context}`,
+        '-f',
+        `description=${String(description ?? '').slice(0, 140)}`,
+      ];
+      if (targetUrl) args.push('-f', `target_url=${targetUrl}`);
+      const result = runCommand(ghCommand, args, { cwd, encoding: 'utf8' });
+      return result?.status === 0
+        ? { ok: true, slug }
+        : { ok: false, error: String(result?.stderr ?? result?.stdout ?? 'gh api status failed').trim() };
     },
 
     mergePr({ branch, style = 'merge', ghCommand = 'gh', deleteBranch = true }) {
