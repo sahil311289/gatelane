@@ -185,6 +185,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CLINE_COMPACTION` | `basic` | compaction passed to the `cline` CLI (`--compaction`) for task and CLI chat runs |
 | `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |
 | `KEEP_GOING_NUDGES` | `1` | how many times a cloud turn that stopped early is nudged to continue; a local model is not capped |
+| `RESUME_COOLDOWN_MINUTES` | `180` | the same unfinished work is not auto-resumed again for this long across restarts (`0` always resumes) |
 | `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR |
 | `MAX_TASKS_PER_DAY` | `0` | daily cap on tasks; `0` means no cap |
 | `MAX_RUN_MINUTES_PER_DAY` | `0` | daily cap on agent minutes, which is what a run costs in wall time |
