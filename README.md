@@ -215,7 +215,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed and can be continued with `continue` |
 | `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
 | `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh Cline session with a handoff note; `0` never rotates |
-| `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; `0` disables |
+| `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; after three mid-turn rotations the fresh session finishes the turn with Cline compaction; `0` disables |
 | `CHAT_MAX_OUTPUT_TOKENS` | `16000` | cap per chat model call, covering reasoning tokens too; `0` = model default |
 | `CLI_MAX_OUTPUT_TOKENS` | `16000` | cap per Cline CLI model call, applied to the provider settings file on bridge start; `0` = model default |
 | `VOICE_TRANSCRIBE` | `true` | transcribe Telegram voice notes locally with `whisper.cpp`; `false` only saves the audio file |

@@ -96,8 +96,10 @@ CLI task totals, and daily spend.
 - **Session rotation**: `SESSION_MAX_TURNS` (25) and `SESSION_MAX_INPUT_TOKENS`
   (100000) both start a fresh Cline session with a short handoff. A single request
   that crosses the token cap mid-turn is aborted and continued in a fresh session
-  (up to 3 times per message). `/compact` rotates on the next message and keeps a
-  recap of the last exchanges.
+  (up to 3 times per message); after that the session that is running is allowed
+  to finish the turn, with Cline's own compaction trimming the context, instead of
+  failing the message. `/compact` rotates on the next message and keeps a recap of
+  the last exchanges.
 - **Compaction**: chat sessions and the `cline` CLI use deterministic `basic`
   compaction (`CHAT_COMPACTION_STRATEGY`, `CLINE_COMPACTION`), which costs no extra
   model call. `agentic` asks a model to summarise and costs tokens.

@@ -79,7 +79,7 @@ you can see which one is broken.
 | `another bridge is already polling this bot token (pid N)` | two services share one bot token. Stop the older process/service, or give each bridge its own token with `make wizard` |
 | `Telegram 409 Conflict` in the log | another poller/webhook is using the token; the pid lock should now refuse a second local bridge, otherwise call `deleteWebhook` |
 | `skipping resume: the same unfinished work was resumed ... min ago` | expected after a restart: `RESUME_COOLDOWN_MINUTES` (default 180) stops the same stale In Progress task looping; set `0` to always resume |
-| A chat seems to lose old context after some turns | intentional rotation on `SESSION_MAX_TURNS`, `SESSION_MAX_INPUT_TOKENS`, a model/config change, or `/compact`. `usage` shows the current context size; `/new` clears with no recap |
+| A chat seems to lose old context after some turns | intentional rotation on `SESSION_MAX_TURNS`, `SESSION_MAX_INPUT_TOKENS`, a model/config change, or `/compact`. `usage` shows the current context size; `/new` clears with no recap. A message that still crosses the cap in its fresh session finishes the turn there and the next message rotates |
 | `That failed: ...` with a `Retry` button | tap it or send `retry`; the failed request is kept in state (`lastFailed`) until a later message succeeds |
 | A reply queued in the log (`reply queued`) | Telegram was down; the reply sits in `outbox` and is sent after reconnect or restart |
 | `Queue committed on this machine.` | `QUEUE_PUSH=false`. Re-run `make wizard`, step 5, and choose origin to push |

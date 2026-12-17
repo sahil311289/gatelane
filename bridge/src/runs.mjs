@@ -936,6 +936,11 @@ export function chatInstruction(values = {}) {
 
 const MODEL_FETCH_TRIES = 3;
 
+// A message whose fresh sessions keep crossing SESSION_MAX_INPUT_TOKENS is not
+// failed. After this many mid-turn rotations the session that is running is
+// allowed to finish the turn; Cline's own compaction keeps its context bounded.
+const MAX_CONTEXT_ROTATIONS = 3;
+
 async function runCliChat(ctx, text) {
   const { values } = ctx;
   const sleep = sleepOf(ctx);
@@ -1175,7 +1180,7 @@ async function ensureSession(ctx, client) {
   return sessionId;
 }
 
-async function speakOnSession(ctx, client, sessionId, text, live, delivery, flags) {
+async function speakOnSession(ctx, client, sessionId, text, live, delivery, flags, { canRotate = true } = {}) {
   const previous = ctx.state?.childKill;
   if (ctx.state) {
     ctx.state.childKill = () => {
@@ -1206,6 +1211,7 @@ async function speakOnSession(ctx, client, sessionId, text, live, delivery, flag
       recordSessionUsage(ctx.state, chatKey(ctx), payload);
     },
     shouldRotate: (payload) => {
+      if (!canRotate) return false;
       if (!(maxContext > 0)) return false;
       const usage = ctx.state?.sessionUsage?.[chatKey(ctx)];
       const input = Number(payload?.delta?.inputTokens ?? usage?.lastInputTokens ?? 0);
@@ -1231,6 +1237,10 @@ export function continueAfterRotate(text, history = '') {
   const note = String(history ?? '').trim();
   const recap = note ? `\n\nRecent conversation (for context only; do not repeat it):\n${note}` : '';
   return `This is a fresh session; the previous one was rotated to keep the context small. Continue from the repository as it is now.${recap}\n\n${text}`;
+}
+
+export function continueAfterLimit(text) {
+  return `The previous turn was stopped at the context limit. Continue the current work from the repository as it is now and finish it; do not redo steps that are already done.\n\n${text}`;
 }
 
 export function steerAfterDrop(text) {
@@ -1277,6 +1287,7 @@ async function runHubChat(ctx, text, live, flags) {
   let hubFailures = 0;
   let modelRetries = 0;
   let contextRotations = 0;
+  let interruptedAtLimit = false;
   let replacedSession = false;
   let rotatedSession = false;
   let droppedOnce = false;
@@ -1340,28 +1351,45 @@ async function runHubChat(ctx, text, live, flags) {
       // A replaced or rotated session has no memory of the task, so it is told
       // to pick the work up from the repository instead of starting cold. A
       // rotation also carries a short handoff of the recent chat as context.
-      const prompt = rotatedSession
-        ? continueAfterRotate(text, await handoff())
-        : replacedSession
-          ? continueAfterDrop(text)
-          : droppedOnce
-            ? reused
-              ? steerAfterDrop(text)
-              : continueAfterDrop(text)
-            : text;
+      let prompt = text;
+      if (interruptedAtLimit) {
+        interruptedAtLimit = false;
+        prompt = continueAfterLimit(text);
+      } else if (rotatedSession) {
+        prompt = continueAfterRotate(text, await handoff());
+      } else if (replacedSession) {
+        prompt = continueAfterDrop(text);
+      } else if (droppedOnce) {
+        prompt = reused ? steerAfterDrop(text) : continueAfterDrop(text);
+      }
       const delivery = droppedOnce && reused ? 'steer' : undefined;
-      return await speakOnSession(ctx, client, sessionId, prompt, live, delivery, flags);
+      return await speakOnSession(ctx, client, sessionId, prompt, live, delivery, flags, {
+        canRotate: contextRotations < MAX_CONTEXT_ROTATIONS,
+      });
     } catch (error) {
       if (ctx.state?.hubCancel || ctx.state?.stopping) return '';
       if (error?.code === 'CONTEXT_ROTATE') {
         contextRotations += 1;
-        if (contextRotations > 3) {
-          throw new Error('the context limit was reached repeatedly in one message; stopped');
+        if (contextRotations > MAX_CONTEXT_ROTATIONS) {
+          // The turn was aborted after rotation was already turned off for this
+          // message. Carry on in the same session rather than failing it.
+          interruptedAtLimit = true;
+          continue;
         }
         const usage = ctx.state?.sessionUsage?.[key];
         rotateSession(`session context reached ${usage?.maxInputTokens ?? 'the cap'} input tokens mid-turn; continuing in a fresh session`);
         live.reset?.();
-        live.status?.('Context limit reached: continuing in a fresh session…');
+        const last = contextRotations >= MAX_CONTEXT_ROTATIONS;
+        live.status?.(
+          last
+            ? 'Context limit reached: finishing this turn in the fresh session…'
+            : 'Context limit reached: continuing in a fresh session…',
+        );
+        if (last) {
+          ctx.log?.(
+            `context limit reached ${contextRotations} times in one message; the fresh session will finish the turn without rotating`,
+          );
+        }
         handoffCache = undefined;
         continue;
       }

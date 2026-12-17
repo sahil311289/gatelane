@@ -1007,6 +1007,79 @@ test('a turn that crosses the context cap mid-flight continues in a fresh sessio
   assert.equal(ctx.state.sessions['111'], 'fresh');
 });
 
+test('a turn that keeps hitting the context cap finishes in its last fresh session instead of failing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const listeners = new Set();
+  const sent = [];
+  const created = [];
+  const aborted = [];
+  const logs = [];
+  const ctx = {
+    chatId: '111',
+    values: {
+      TELEGRAM_CHAT_ID: '111',
+      AGENT_REPO: dir,
+      QUEUE_REPO: dir,
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      REASONING_EFFORT: 'high',
+      SESSION_MAX_INPUT_TOKENS: '100000',
+    },
+    state: { sessions: { 111: 'live' } },
+    log(line) {
+      logs.push(String(line));
+    },
+    readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
+    connectHub: async () => ({
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      listen() {},
+      async command(name, payload, sessionId) {
+        if (name === 'session.get') {
+          return { ok: true, payload: { session: { sessionId, metadata: { model: 'deepseek/deepseek-v4.1-flash-1214' } } } };
+        }
+        if (name === 'session.create') {
+          const next = `fresh-${created.length + 1}`;
+          created.push(next);
+          return { ok: true, payload: { session: { sessionId: next } } };
+        }
+        if (name === 'run.abort') {
+          aborted.push(sessionId);
+          return { ok: true, payload: {} };
+        }
+        if (name === 'session.send_input') {
+          sent.push([sessionId, payload.prompt]);
+          for (const listener of listeners) {
+            listener({
+              sessionId,
+              event: 'usage.updated',
+              payload: { delta: { inputTokens: 150000, outputTokens: 20 } },
+            });
+          }
+          if (sessionId !== 'fresh-3') return new Promise(() => {});
+          return { ok: true, payload: { result: { text: 'finished at the cap' } } };
+        }
+        return { ok: true, payload: {} };
+      },
+    }),
+  };
+  const reply = await (await runOneOff({ ctx, text: 'continue the payment work' })).follow();
+  assert.equal(reply, 'finished at the cap', 'the message is answered instead of failing');
+  assert.deepEqual(created, ['fresh-1', 'fresh-2', 'fresh-3'], 'three rotations, then no more');
+  assert.deepEqual(aborted, ['live', 'fresh-1', 'fresh-2'], 'the last fresh session is not aborted');
+  assert.equal(sent.length, 4);
+  assert.equal(sent[3][0], 'fresh-3');
+  assert.match(sent[0][1], /continue the payment work/);
+  assert.match(sent[3][1], /rotated to keep the context small/);
+  assert.equal(ctx.state.sessions['111'], 'fresh-3');
+  assert.equal(ctx.state.sessionUsage['111'].maxInputTokens, 150000, 'the cap still gets recorded for the next message');
+  assert.ok(
+    logs.some((line) => /will finish the turn without rotating/.test(line)),
+    'the log says the fresh session is finishing the turn',
+  );
+});
+
 test('a rotation handoff uses a cheap model summary when one is available', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
   const sent = [];
