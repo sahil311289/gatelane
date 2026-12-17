@@ -101,17 +101,28 @@ The wizard asks for, in this order, and verifies each one:
    issues** (labels, plus a Projects v2 column move when you give a board
    number), or **Jira** (a JQL search). Credentials are checked live before they
    are saved.
-7. **The models** - two picks from a list, both defaulting to DeepSeek
-   (`deepseek/deepseek-v4.1-flash-1214`): the model that **writes the code**, and
-   the model that **sorts the queue**. Any other id can be typed. OpenRouter keys
-   are checked against `/key`, local servers through `/v1/models`.
+7. **The models** - where the thinking happens (OpenRouter, a local model, or both),
+   then the two picks, both defaulting to DeepSeek (`deepseek/deepseek-v4.1-flash-1214`):
+   the model that **writes the code**, and the model that **sorts the queue**. Any
+   other id can be typed, and `REASONING_EFFORT` is chosen here too. OpenRouter keys
+   are checked against `/key`. For a local model the wizard asks **which local
+   engine** - Ollama, **Magnitude**, or another OpenAI-compatible server (LM Studio,
+   vLLM, llama.cpp) - fills in that engine's base URL (`http://127.0.0.1:10100/inference`
+   for Magnitude; a bare host is named with the right path when it is wrong), asks
+   the server through `/v1/models`, and offers to start Magnitude as a login service
+   when nothing answers.
 8. **The rules** - every workflow rule you might want to change: tasks open at
    once, whether the next task starts on its own, how often tasks may update
    automatically, whether a merge needs "ship it", whether the gate must pass,
-   commit message style, branch prefix. A re-run shows what you picked last time.
+   commit message style, branch prefix, daily caps on tasks and agent minutes, and
+   the **daily spend limits** in USD (`DAILY_SOFT_USD`, `DAILY_HARD_USD`). A re-run
+   shows what you picked last time.
 9. **Behaviour** - task timeout, the time each day the queue is sorted, gate
    output in chat, evidence folder (always `.evidence/` in the queue repo), log
-   level.
+   level, context compaction, output-token caps - and **voice notes**: `make wizard`
+   checks for `whisper-cli` and `ffmpeg`, offers to install missing Homebrew packages
+   (`brew install whisper.cpp ffmpeg`), asks for the Whisper model and language, and
+   turns voice off (with the manual command) if the tools still cannot be installed.
 10. **A summary to confirm** - then it writes `.env` with `0600`, runs `doctor`,
    and asks whether to start the bridge now.
 
@@ -128,7 +139,10 @@ you want to change.
 | `docs/workflow.md` | The queue: `Approved for Execution`, `In Progress` (cap 1), `Done`, `Backlog`, and the commands `start N`, `approve 1,4`, `done 1`, `add A`, `add+approve A`. |
 | `docs/the-stack.md` | The models we use, the fallback order, and when a local model is good enough. |
 | `stack/` | `docker compose` for a local model (Ollama) and the env it needs. |
-| `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git` and repo access, with a fix for each failure. |
+| `bridge/src/voice.mjs` | Local voice notes: Telegram voice notes are transcoded with `ffmpeg` and transcribed by `whisper-cli` (whisper.cpp) on this machine; the model comes from the free `gatelane-models` repo. Spoken commands work like typed ones. |
+| `bridge/src/local.mjs` | The local engines Gatelane can point at - Ollama, Magnitude (`/inference`), or any OpenAI-compatible server - with the right base URL and how to start each. |
+| `scripts/prune.mjs` | `make prune`: removes local Cline session folders and logs older than `PRUNE_DAYS` (default 7); running, recent, and queue-referenced sessions are kept. |
+| `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git`, repo access, the local engine, `whisper-cli`/`ffmpeg` and disk space, with a fix for each failure. |
 | `scripts/smoke.mjs` | `make smoke`: the whole loop end to end with a fake Telegram, a throwaway repo and a fake agent. No network. |
 | `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`. |
 | `CHANGELOG.md`, `LICENSING.md`, `TRADEMARK.md`, `SECURITY.md` | what changed, what the licence covers, what the name covers, how to report a problem. |
@@ -184,14 +198,8 @@ with a short recap. Chat sessions also run Cline's deterministic `basic` compact
 and cap each model call's output tokens, so a single long turn cannot grow without
 bound. CLI task and CLI chat runs get the same ceiling: Cline CLI has no
 `--max-tokens` flag, so the bridge writes `maxTokens` into Cline's provider settings
-file on start (`CLI_MAX_OUTPUT_TOKENS`). Voice notes sent to the bot are transcribed
-locally with `whisper.cpp` using a model cached from the free
-[`gatelane-models`](https://github.com/sahil311289/gatelane-models) repo, so a
-spoken `status` or `start next` becomes a command with no external transcription
-API call. When voice is chosen, `make wizard` checks for `whisper-cli` and
-`ffmpeg` and offers to install missing packages with Homebrew
-(`brew install whisper.cpp ffmpeg`); if they still cannot be installed it saves
-voice off with the manual command instead of leaving it broken.
+file on start (`CLI_MAX_OUTPUT_TOKENS`). Voice notes are handled separately, on this
+machine - see [Voice notes](#voice-notes-transcribed-on-this-machine).
 
 ## The rules are yours to set
 
@@ -205,6 +213,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `MAX_BRIDGES` | `1` | how many bridges this machine may start. The license service decides the cap. This number can only lower it. |
 | `AUTO_START_NEXT` | `false` | start the next approved task when one finishes |
 | `AUTO_UPDATE_MINUTES` | `0` | kept at 0: a task starts when you message the bot, not on a timer |
+| `ALLOW_DIRTY_TREE` | `true` | a dirty work tree does not stop `start`; set `false` to refuse that start |
 | `MERGE_REQUIRES_APPROVAL` | `true` | a finished branch waits for "ship it" |
 | `AUTO_SHIP` | `false` | the opposite of the row above; both are shown so nothing is implicit |
 | `REQUIRE_GATE` | `true` | a task is not done unless its gate passes |
@@ -213,6 +222,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `SORT_TIME` | | unused: reply `sort now` when you want the queue reordered |
 | `TASK_TIMEOUT_MINUTES` | `45` | how long one task may run before it is killed |
 | `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed and can be continued with `continue` |
+| `MODEL_ORDER` | `openrouter` | provider fallback order (`openrouter`, `local`, `local,openrouter`). A provider that fails is skipped while it cools down and the next one answers: a 429/5xx waits longer each time up to half an hour, a refused key rests for an hour and says which |
 | `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
 | `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh Cline session with a handoff note; `0` never rotates |
 | `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; after three mid-turn rotations the fresh session finishes the turn with Cline compaction; `0` disables |
@@ -230,6 +240,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `PR_STATUS_CHECK` | `true` | with `PR_MODE`, post the gate result as the `gatelane/gate` commit status on the PR commit |
 | `MAX_TASKS_PER_DAY` | `0` | daily cap on tasks; `0` means no cap |
 | `MAX_RUN_MINUTES_PER_DAY` | `0` | daily cap on agent minutes, which is what a run costs in wall time |
+| `DAILY_SOFT_USD` / `DAILY_HARD_USD` | `2` / `5` | daily spend limits, read from what your provider says the key spent today (not a price table). At the soft limit the chat asks you to slow down; at 90% of the hard limit it says to rest after this task; at the hard limit nothing new starts until 00:00 and the queue is left as it was. A local model costs nothing |
 
 ## The queue is sorted when you ask
 
@@ -286,6 +297,7 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 
 | Message | Effect |
 |---|---|
+| `help` | the command list, same as the `/` menu (`/start` shows it too) |
 | `start N` / `start next` | open approved item N (or the head) and run it |
 | `approved short` | the one-line title of each approved task. A title is written when the task is added, and again on this command if an older task does not have one yet. The same list is sent when a task finishes |
 | `approved long` | the full task text stored under that title |
@@ -293,10 +305,15 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `approved_add TEXT` / `approved_add_top TEXT` | add that text to the bottom, or the top, of approved. The same pair exists for `backlog`, `done`, and `inprogress` |
 | `approve 1,4` | move backlog items to the bottom of `Approved for Execution`, in that order |
 | `done 1` | mark approved task 1 `Done` without running it (`mark 1 as done` works too) |
+| `delete 3` | remove numbered task(s) from a queue section (`delete task 3 from backlog` works too; approved is the default). Deterministic, no model call, answered even while a turn is busy |
 | `ship it` | merge the finished branch into `main`, mark the task `Done` |
 | `rework <note>` | re-run the current task with your note |
 | `status` | queue counts, running task, last gate result |
 | `stop` | kill the running Cline process |
+| `new` / `new session` | start a fresh chat session (clears old context) |
+| `compact` | rotate the session on the next message, with a short recap of the recent chat |
+| `usage` | model, reasoning effort, session turns, context tokens, session token totals and today's spend |
+| `retry` | run the last request that failed again |
 | `files` | list the files the last task changed |
 | `diff` | send the last task's diff as a file |
 | `sort now` | re-sort the approved queue |
@@ -313,6 +330,44 @@ bot's queue file so a sentence can change the list. A message while it is
 working steers that same session. The reply is edited in place as it grows.
 `start` and `rework` remain the direct task runs: a branch, the rules, and the
 gate.
+
+## Voice notes, transcribed on this machine
+
+Send a voice note instead of typing. `ffmpeg` converts the Ogg/Opus note to 16 kHz mono
+WAV and `whisper-cli` (`whisper.cpp`) transcribes it locally - no transcription API is
+called and the audio never leaves the machine. The ggml model is fetched once from the
+free [`gatelane-models`](https://github.com/sahil311289/gatelane-models) repo as
+sha256-verified parts (its `model.json` manifest) into `~/.config/gatelane/models/`; the
+default is `base.en`.
+
+The transcript is dispatched like typed text:
+
+- A spoken command is normalized to the real one and answered locally, with no model
+  call: `status`, `approved tasks` / `show approved`, `show the backlog`,
+  `show in progress`, `show the done list`, `start next` / `run the next task`,
+  `start 3`, `approve task 3`, `delete task 3` (`delete 3 from backlog`),
+  `sort the queue`, `ship it` / `merge this`, `stop`, `retry`, `show the diff`,
+  `show the latest logs`, `usage`, `list bridges`, `show changed files`, `show rules`,
+  `help` / `commands`, `new session`, `compact`.
+- Anything else is the message for the model, on that bot's own Cline session, the same
+  as typing it.
+
+The polite forms are the point: "show me the approved tasks please" becomes `approved`,
+and "delete task 3" becomes `delete 3` without an agent turn eating it.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `VOICE_TRANSCRIBE` | `true` | transcribe voice notes locally; `false` only saves the audio file |
+| `VOICE_MODEL` | `base.en` | local ggml Whisper model (`tiny.en`, `base.en`, `small.en`) |
+| `VOICE_LANGUAGE` | `en` | spoken language (two-letter code; `auto` only with a multilingual model) |
+| `VOICE_MODEL_MANIFEST` | GitHub `model.json` | where the split model manifest is fetched once; override for a self-hosted or local model |
+| `VOICE_MODEL_PATH` | `~/.config/gatelane/models/ggml-<model>.bin` | use a model file already on disk |
+
+`make wizard` checks for `whisper-cli` and `ffmpeg` when voice is on and offers to
+install missing Homebrew packages (`brew install whisper.cpp ffmpeg`); if they still
+cannot be installed it saves `VOICE_TRANSCRIBE=false` with the manual command instead of
+leaving it broken. `make doctor` reports both tools. If transcription fails, the saved
+file under `.gatelane/inbox/` and the reason are passed to the agent.
 
 ## From a terminal or CI (no Telegram)
 
@@ -373,18 +428,40 @@ launchctl bootout gui/$UID/dev.gatelane.bridge
 - launchd on macOS: `docs/ops.md#launchd`
 - cron with a lockfile: `docs/ops.md#cron`
 
-One process, no database. State lives in the queue file and in `~/.cline`.
+One process, no database. State lives in the queue file and in `~/.cline`. Old local
+Cline session folders and logs are cleaned up with `make prune` (`PRUNE_DAYS=7` by
+default; `node scripts/prune.mjs --dry-run` previews). Running and recent sessions, and
+every session a queue repo's `.gatelane/state.json` still refers to, are always kept.
 
 ## Local model instead of OpenRouter
 
+Everything works the same; only the model call changes. `MODEL_ORDER=local` or
+`local,openrouter` (local first, OpenRouter as the fallback) is what the wizard writes
+when you choose a local model or both.
+
+| Engine | Base URL | Start it |
+|---|---|---|
+| **Ollama** | `http://localhost:11434` | `make local` (`docker compose`, pulls `qwen2.5-coder:7b`) |
+| **Magnitude** | `http://127.0.0.1:10100/inference` | install from [magnitude.dev](https://magnitude.dev), then `magnitude serve` |
+| Another OpenAI-compatible server | whatever it listens on (`/v1` is added if missing) | LM Studio, vLLM, llama.cpp, text-generation-webui, ... |
+
+**Magnitude** splits a mixture-of-experts model across VRAM, RAM and SSD, so an ordinary
+laptop can run a model several times larger than its memory would hold. Its OpenAI API
+lives under `/inference`, not at the bare host - a bare `http://127.0.0.1:10100` answers
+404. `make wizard` offers Magnitude by name and fills the base URL in; when nothing is
+answering on the port, it offers to start Magnitude and keep it running as a login
+service, with no sudo (a launchd agent on macOS, a systemd user unit on Linux, logs in
+`~/.gatelane/logs/magnitude.log`). The first request loads the model, so warm it first
+with `magnitude models load <model-id>`; and `LOCAL_LLM_MODEL` must be the exact id from
+`magnitude models list`. `make doctor` names the engine once it answers.
+
 ```sh
-cd stack && docker compose up -d       # ollama + qwen2.5-coder:7b
-make wizard                            # choose "local" when it asks
+cd stack && docker compose up -d       # Ollama: ollama + qwen2.5-coder:7b
+make wizard                            # choose "A local model" (or "Both"), then the engine
 ```
 
-What a local model can and cannot do on this stack, and the hardware it needs:
-`docs/local-llm.md`. What each OpenRouter model costs per task:
-`docs/cost-model.md`.
+What a local model can and cannot do, the hardware it needs, and the Magnitude details:
+`docs/local-llm.md`. What each OpenRouter model costs per task: `docs/cost-model.md`.
 
 ## What this is not
 
