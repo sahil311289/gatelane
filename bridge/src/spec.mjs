@@ -9,6 +9,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const SPEC_DIR = '.gatelane/specs';
+const CURRENT_SPEC = '.current';
 const SPEC_REF = /\.gatelane\/specs\/([A-Za-z0-9._-]+)\.md/g;
 const NONE_LINE = /^(?:[-*]|\d+[.)])?\s*none\.?$/i;
 
@@ -241,13 +242,22 @@ export async function readSpec(values, slug, { read = readFile } = {}) {
   }
 }
 
-export async function writeSpec(values, slug, doc, { write = writeFile, mkdirImpl = mkdir } = {}) {
+export async function writeSpec(
+  values,
+  slug,
+  doc,
+  { write = writeFile, mkdirImpl = mkdir, readdirImpl = readdir, statImpl = stat } = {},
+) {
   const dir = specDir(values);
   const file = specPath(values, slug);
   if (!dir || !file) return { ok: false, error: 'no work repo is configured' };
   await mkdirImpl(dir, { recursive: true });
   const text = renderSpec(doc);
   await write(file, text);
+  // Some filesystems (CI runners) stamp whole seconds, so two specs written in
+  // the same second would tie on mtime. The pointer names the spec that was
+  // written last, whatever the clock resolution.
+  await write(join(dir, CURRENT_SPEC), `${slug}\n`).catch(() => {});
   return { ok: true, slug, name: specName(slug), file, text, doc: parseSpec(text) };
 }
 
@@ -259,6 +269,11 @@ export async function newestSpec(
   const dir = specDir(values);
   const missing = { ok: false, error: 'No spec yet. Start with /specify what you are building.' };
   if (!dir) return missing;
+  const current = String(await read(join(dir, CURRENT_SPEC), 'utf8').catch(() => '')).trim();
+  if (current) {
+    const pointed = await readSpec(values, current, { read });
+    if (pointed.ok) return pointed;
+  }
   let names = [];
   try {
     names = (await readdirImpl(dir)).filter((name) => name.endsWith('.md'));

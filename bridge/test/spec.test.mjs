@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -170,6 +170,12 @@ test('the slug is the title, and the newest spec is the one just written', async
   const newest = await newestSpec(values);
   assert.equal(newest.ok, true);
   assert.equal(newest.slug, 'second-one');
+  // A filesystem that stamps whole seconds gives both files the same mtime, as
+  // the CI runners do; the spec written last is still the newest.
+  const same = new Date('2026-01-01T00:00:00Z');
+  await utimes(join(dir, '.gatelane', 'specs', 'first-one.md'), same, same);
+  await utimes(join(dir, '.gatelane', 'specs', 'second-one.md'), same, same);
+  assert.equal((await newestSpec(values)).slug, 'second-one');
   const none = await newestSpec({ AGENT_REPO: join(dir, 'empty') });
   assert.equal(none.ok, false);
   assert.match(none.error, /No spec yet/);
