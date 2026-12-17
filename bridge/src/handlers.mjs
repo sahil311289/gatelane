@@ -22,6 +22,7 @@ import { saveState, stateSnapshot } from './state.mjs';
 import { ensureInstallId, gatelaneHome, listBridges } from './instances.mjs';
 import { getAllowance, licenseBase, seatDirectory } from './license.mjs';
 import { startBridge } from './daemon.mjs';
+import { clarifySpec, draftSpec, newestSpec, planSpec, specReady, specSlug, tasksSpec, writeSpec } from './spec.mjs';
 
 export async function summarizeTask(llm, full) {
   const text = String(full ?? '').trim();
@@ -231,6 +232,113 @@ export async function writeQueueFile(values, text, { write = writeFile, commitMe
   return { ok: true, file, published };
 }
 
+// The spec-kit pipeline in chat: /specify writes a spec, /clarify asks or takes
+// answers, /plan and /tasks fill it in, and /implement turns a ready spec into a
+// queued task and starts it. Each stage refuses to skip the one before it.
+async function specReply({ ctx, command }) {
+  const { values, llm } = ctx;
+  const stage = command.stage;
+  const note = String(command.text ?? '').trim();
+
+  if (stage === 'specify') {
+    if (!note) return 'Specify what you are building: /specify <one or two sentences>.';
+    if (!llm?.chat) return 'No model configured, so no spec was written.';
+    const drafted = await draftSpec(llm, note);
+    if (!drafted.ok) return `Could not write the spec: ${drafted.error}`;
+    const slug = specSlug(drafted.doc.title || note);
+    const saved = await writeSpec(values, slug, drafted.doc);
+    if (!saved.ok) return saved.error;
+    const questions = saved.doc.openQuestions;
+    const lines = [`Spec written: ${saved.name} (stage: ${saved.doc.stage})`];
+    if (questions.length) {
+      lines.push(`${questions.length} open question${questions.length === 1 ? '' : 's'}:`);
+      questions.forEach((q, i) => lines.push(`${i + 1}. ${q}`));
+      lines.push('', 'Answer with /clarify <answers>, or go on with /plan.');
+    } else {
+      lines.push('No open questions. Next: /plan.');
+    }
+    return lines.join('\n');
+  }
+
+  const current = await newestSpec(values);
+  if (!current.ok) return current.error;
+  const doc = current.doc;
+  const name = current.name;
+
+  if (stage === 'clarify') {
+    if (!llm?.chat) return 'No model configured, so the spec was left as it is.';
+    const updated = await clarifySpec(llm, doc, note);
+    if (!updated.ok) return `Could not update the spec: ${updated.error}`;
+    const merged = { ...updated.doc, plan: doc.plan, tasks: doc.tasks };
+    const saved = await writeSpec(values, current.slug, merged);
+    if (!saved.ok) return saved.error;
+    const questions = saved.doc.openQuestions;
+    const lines = [`Spec updated: ${saved.name} (stage: ${saved.doc.stage})`];
+    if (questions.length) {
+      lines.push(`${questions.length} open question${questions.length === 1 ? '' : 's'} left:`);
+      questions.forEach((q, i) => lines.push(`${i + 1}. ${q}`));
+      lines.push('', 'Answer with /clarify <answers>.');
+    } else {
+      lines.push('No open questions remain. Next: /plan.');
+    }
+    return lines.join('\n');
+  }
+
+  if (stage === 'plan') {
+    if (doc.openQuestions.length) {
+      const count = doc.openQuestions.length;
+      const lines = [`Not planning yet: ${name} has ${count} open question${count === 1 ? '' : 's'}:`];
+      doc.openQuestions.forEach((q, i) => lines.push(`${i + 1}. ${q}`));
+      lines.push('', 'Answer with /clarify <answers>.');
+      return lines.join('\n');
+    }
+    if (!llm?.chat) return 'No model configured, so no plan was written.';
+    const planned = await planSpec(llm, doc, note);
+    if (!planned.ok) return `Could not write the plan: ${planned.error}`;
+    const saved = await writeSpec(values, current.slug, { ...doc, plan: planned.text });
+    if (!saved.ok) return saved.error;
+    return [`Plan written to ${saved.name} (stage: ${saved.doc.stage})`, '', saved.doc.plan, '', 'Next: /tasks.'].join('\n');
+  }
+
+  if (stage === 'tasks') {
+    if (!doc.plan) return `Not writing tasks yet: ${name} has no plan. Run /plan first.`;
+    if (!llm?.chat) return 'No model configured, so no task list was written.';
+    const broken = await tasksSpec(llm, doc, note);
+    if (!broken.ok) return `Could not write the tasks: ${broken.error}`;
+    const saved = await writeSpec(values, current.slug, { ...doc, tasks: broken.tasks });
+    if (!saved.ok) return saved.error;
+    const lines = [`Tasks written to ${saved.name} (stage: ${saved.doc.stage})`];
+    saved.doc.tasks.forEach((task, i) => lines.push(`${i + 1}. ${task.text}`));
+    lines.push('', 'Next: /implement.');
+    return lines.join('\n');
+  }
+
+  const ready = specReady(doc);
+  if (!ready.ok) return `Not implementing yet: ${ready.reason}.`;
+  const queue = await readQueueFile(values, ctx);
+  if (!queue.ok) return queue.error;
+  const parsed = readQueue(queue.text);
+  if (!parsed.ok) return `queue is missing: ${parsed.missing.join(', ')}`;
+  const index = parsed.blocks.approved.entries.length + 1;
+  const body = [
+    `Implement the spec at \`${name}\`.`,
+    '',
+    'Requirements:',
+    ...doc.requirements.map((item) => `- ${item}`),
+    '',
+    'Tasks:',
+    ...doc.tasks.map((task) => `- [${task.done ? 'x' : ' '}] ${task.text}`),
+  ].join('\n');
+  const stored = storeTask(`Implement spec: ${doc.title}`, body);
+  const added = addToSection(queue.text, 'approved', [stored], 0);
+  if (!added.ok) return added.error;
+  const saved = await writeQueueFile(values, added.text, {
+    commitMessage: `queue: implement ${current.slug}`.slice(0, 72),
+  });
+  const started = await runStart({ ctx, target: index });
+  return `Added spec task #${index} and started it.${queueNote(saved.published)}\n\n${started}`;
+}
+
 export async function handleCommand({ text, ctx }) {
   const command = parseCommand(text);
   const { values } = ctx;
@@ -277,6 +385,8 @@ export async function handleCommand({ text, ctx }) {
       return { reply: await runStart({ ctx, target: command.target }) };
     case 'rework':
       return { reply: await runStart({ ctx, target: 'next', note: command.note, rework: true }) };
+    case 'spec':
+      return { reply: await specReply({ ctx, command }) };
     case 'ship':
       return { reply: await runShip({ ctx }) };
     case 'stop':

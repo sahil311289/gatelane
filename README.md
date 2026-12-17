@@ -308,6 +308,11 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `delete 3` | remove numbered task(s) from a queue section (`delete task 3 from backlog` works too; approved is the default). Deterministic, no model call, answered even while a turn is busy |
 | `ship it` | merge the finished branch into `main`, mark the task `Done` |
 | `rework <note>` | re-run the current task with your note |
+| `/specify WHAT` | write a spec into `.gatelane/specs/` before any code is written |
+| `/clarify [ANSWER]` | ask about, or answer, the current spec's open questions |
+| `/plan [NOTE]` | write the approach for the current spec |
+| `/tasks [NOTE]` | break the plan into an ordered checklist |
+| `/implement` | queue the ready spec as a task and start it |
 | `status` | queue counts, running task, last gate result |
 | `stop` | kill the running Cline process |
 | `new` / `new session` | start a fresh chat session (clears old context) |
@@ -330,6 +335,14 @@ bot's queue file so a sentence can change the list. A message while it is
 working steers that same session. The reply is edited in place as it grows.
 `start` and `rework` remain the direct task runs: a branch, the rules, and the
 gate.
+
+The spec commands are a pipeline, one stage each: `/specify` drafts the spec
+(title, problem, requirements, open questions), `/clarify` folds your answers
+in, `/plan` writes the approach, `/tasks` writes the checklist, and
+`/implement` queues the spec as a task and runs it. Each stage refuses to skip
+the one before it, and a task whose text names a spec file
+(`.gatelane/specs/<slug>.md`) will not start until that spec has requirements,
+no open questions, a plan and a task list. The specs live in the work repo.
 
 ## Voice notes, transcribed on this machine
 

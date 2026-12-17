@@ -72,6 +72,11 @@ export const BOT_COMMANDS = [
   { command: 'approve', description: 'Approve backlog items, for example /approve 1,4' },
   { command: 'delete', description: 'Remove tasks by number, for example /delete 3 (approved by default)' },
   { command: 'rework', description: 'Run the current task again: /rework your note' },
+  { command: 'specify', description: 'Write a spec before any code: /specify what you are building' },
+  { command: 'clarify', description: 'Ask or answer the open questions in the current spec' },
+  { command: 'plan', description: 'Write the approach for the current spec' },
+  { command: 'tasks', description: 'Break the spec plan into an ordered checklist' },
+  { command: 'implement', description: 'Queue the ready spec as a task and start it' },
 ];
 
 const SLASH_NAMES = new Set([
@@ -87,11 +92,22 @@ const SLASH_NAMES = new Set([
   'remove',
 ]);
 
+// Spec-kit's pipeline, one command per stage: /specify writes the spec, /clarify
+// asks about what is missing, /plan picks the approach, /tasks writes the work
+// order, /implement turns a ready spec into a queued task and runs it. A bare
+// word ("plan the trip") still goes to the model; these need the slash.
+const SPEC_COMMAND = /^\/(specify|clarify|plan|tasks|implement)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+
 export function parseCommand(raw) {
   const original = String(raw ?? '').trim();
   if (!original) return { kind: 'empty' };
   // Telegram sends /start when the chat is opened. That must not launch a task.
   if (/^\/start(?:@[A-Za-z0-9_]+)?$/i.test(original)) return { kind: 'help' };
+
+  const spec = SPEC_COMMAND.exec(original);
+  if (spec) {
+    return { kind: 'spec', stage: spec[1].toLowerCase(), text: String(spec[2] ?? '').trim() };
+  }
 
   const text = stripKnownSlash(original);
   if (!text) return { kind: 'empty' };
@@ -254,6 +270,11 @@ export const HELP = [
   'backlog_add, done_add, inprogress_add, and the same names with _top, do that for the other sections',
   'ship it        merge the finished branch and mark the task done',
   'rework NOTE    run the current task again with your note',
+  '/specify WHAT  write a spec into .gatelane/specs/ before any code',
+  '/clarify [ANS]  ask, or answer, the spec\'s open questions',
+  '/plan [NOTE]    write the approach for the current spec',
+  '/tasks [NOTE]   break the plan into an ordered checklist',
+  '/implement      queue the ready spec as a task and start it',
   'sort now       re-sort the approved queue',
   'rules          how the workflow is configured right now',
   'status         queue counts, running task, last gate result',

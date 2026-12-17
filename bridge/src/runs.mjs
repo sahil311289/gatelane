@@ -26,6 +26,7 @@ import { queuePaths, readQueueFile, writeQueueFile } from './handlers.mjs';
 import { saveState, stateSnapshot } from './state.mjs';
 import { capState, describeSpend, markWarned, todaySpend, warnedToday } from './spend.mjs';
 import { splitForTelegram } from './telegram.mjs';
+import { specGate } from './spec.mjs';
 
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
@@ -410,6 +411,10 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     if (!pick.ok) return pick.error;
     entry = pick.entry;
   }
+
+  // A task that names a spec file cannot start until that spec is ready.
+  const specCheck = await specGate(values, entry.text);
+  if (!specCheck.ok) return `Not starting: ${specCheck.reason}.`;
 
   const parts = taskParts(entry.text);
   const branch = branchNameFor(values.BRANCH_PREFIX, parts.short || entry.text);
