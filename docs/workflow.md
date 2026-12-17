@@ -49,6 +49,11 @@ the oldest approved task stays at the head and is what `start next` runs.
 | `done 1` | approved item 1 moves to Done without a run; `mark 1 as done` says the same |
 | `ship it` | merges the finished branch into the base branch, writes the Done record |
 | `rework <note>` | runs the current task again with your note in the prompt |
+| `/specify WHAT` | drafts a spec in `.gatelane/specs/` before any code is written |
+| `/clarify [ANSWER]` | asks about, or folds your answers into, the current spec |
+| `/plan [NOTE]` | writes the approach for the current spec |
+| `/tasks [NOTE]` | breaks the plan into an ordered checklist |
+| `/implement` | queues the ready spec as a task and starts it |
 | `status` | counts, what is running, the last gate, when it last sorted |
 | `rules` | the live configuration |
 | `sort now` | re-sort the approved list today |
@@ -57,6 +62,26 @@ the oldest approved task stays at the head and is what `start next` runs.
 | `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here, in one reply |
 | `files`, `diff` | what changed on the branch |
 | anything else | one Cline session for this chat. The model does exactly what you wrote. A message while it works steers that session |
+
+## Spec before code
+
+A vague prompt costs hours. The spec commands make the thinking happen in chat
+first, one stage at a time, and each stage refuses to skip the one before it:
+
+1. `/specify add CSV export to the list page` writes
+   `.gatelane/specs/add-csv-export.md` in the work repo with a title, the
+   problem, requirements, and the open questions the model still has.
+2. `/clarify cap it at 10000 rows` folds your answer in and drops the question.
+   `/clarify` on its own just asks again.
+3. `/plan` refuses while a question is open. Once none are, it writes the
+   approach: numbered steps naming the files and how it will be checked.
+4. `/tasks` turns the plan into an ordered checklist.
+5. `/implement` queues the spec as an approved task and starts it.
+
+The gate is on the task, not only on the command: a task whose text names a spec
+(`.gatelane/specs/<slug>.md`) will not start until that spec has requirements,
+no open questions, a plan and a task list. The newest spec is the one written
+last, so `/clarify`, `/plan` and `/tasks` always act on what you just worked on.
 
 ## Pull requests, when you have a team
 
