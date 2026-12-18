@@ -233,6 +233,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `VOICE_MODEL_MANIFEST` | GitHub `model.json` | where the split model manifest is fetched once; override for a self-hosted or local model |
 | `CHAT_COMPACTION_STRATEGY` | `basic` | Cline compaction inside chat sessions: `basic` (no extra model call), `agentic` (summariser; costs tokens), `off` |
 | `CLINE_COMPACTION` | `basic` | compaction passed to the `cline` CLI (`--compaction`) for task and CLI chat runs |
+| `TOKEN_SAVINGS` | `on` | harness-side token savings after [MiniMax Code](https://github.com/MiniMax-AI/minimax-code): a long `.clinerules` is sent as the lead of each rule, finished work is kept in a ledger beside the queue (`.gatelane/ledger.json`) instead of in the conversation, rotation handoffs are compacted to the last exchange, and the agent is told about `bridge/src/toolrun.mjs`, a sandboxed script that batches many reads/greps into one short result; `off` sends everything as before |
 | `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |
 | `KEEP_GOING_NUDGES` | `1` | how many times a cloud turn that stopped early is nudged to continue; a local model is not capped |
 | `RESUME_COOLDOWN_MINUTES` | `180` | the same unfinished work is not auto-resumed again for this long across restarts (`0` always resumes) |
