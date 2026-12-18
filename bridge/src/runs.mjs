@@ -5,6 +5,9 @@
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { compactHistory, emptyLedger, ledgerBlock, ledgerEntry, readLedger, recordLedger, rulesDigest, tokenSavingsEnabled, toolRunnerNote } from './efficiency.mjs';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
@@ -27,6 +30,9 @@ import { saveState, stateSnapshot } from './state.mjs';
 import { capState, describeSpend, markWarned, todaySpend, warnedToday } from './spend.mjs';
 import { splitForTelegram } from './telegram.mjs';
 import { specGate } from './spec.mjs';
+
+// The batched tool runner the agent is told about when savings are on.
+const TOOL_RUNNER = fileURLToPath(new URL('./toolrun.mjs', import.meta.url));
 
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
@@ -438,6 +444,11 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
 
   const repos = workRepos(values);
   const ruleText = await readRules(values, ctx);
+  // Token savings: a rulebook is disclosed as a digest of its own rule leads
+  // (TOKEN_SAVINGS=off sends all of it), and state from earlier runs is injected
+  // from the ledger instead of being kept in a conversation.
+  const lean = tokenSavingsEnabled(values);
+  const ledger = lean ? await readLedger(values, ctx) : emptyLedger();
   // Media for this run: the queue repo's evidence folder, named after the branch,
   // created and gitignored before the agent starts so it has somewhere to write.
   const evidence = await prepareEvidenceForBranch(values, branch).catch((error) => ({
@@ -446,12 +457,14 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   }));
   const prompt = buildPrompt({
     task: parts.summarized ? `${parts.short}\n\n${parts.full}` : entry.text,
-    rules: ruleText,
+    rules: lean ? rulesDigest(ruleText) : ruleText,
     queueFile: values.QUEUE_FILE || 'README.md',
     branch,
     evidenceDir: evidence.dir,
     gateCommand: gateSummary(values),
     repos,
+    workingState: lean ? ledgerBlock(ledger) : '',
+    toolNote: lean ? toolRunnerNote(TOOL_RUNNER) : '',
     extra: note || (rework ? 'The user asked for a rework of this task.' : ''),
     picked: true,
   });
@@ -592,6 +605,17 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     }
   }
   if (!proofMarkdown) proofMarkdown = buildRunProof(ctx.git?.headSha?.() || '');
+  // Leave the state the next run needs in the ledger, outside any conversation.
+  if (lean) {
+    await recordLedger(values, ledgerEntry({
+      task: entry.text,
+      branch,
+      gate: gate.ok,
+      commit: ctx.git?.headSha?.() || '',
+      files: changedNames,
+      note: commitNote,
+    }), ctx);
+  }
   await writeProof(values, branch, proofMarkdown).catch((error) => {
     ctx.log?.(`could not save proof: ${error?.message ?? error}`);
     return null;
@@ -936,7 +960,8 @@ export function chatInstruction(values = {}) {
   ];
   if (repos.length) parts.push(`The code is in ${repos.join(', ')}.`);
   if (queue) parts.push(`The queue file is ${queue}.`);
-  return parts.join(' ');
+  const base = parts.join(' ');
+  return tokenSavingsEnabled(values) ? `${base}\n\n${toolRunnerNote(TOOL_RUNNER)}` : base;
 }
 
 const MODEL_FETCH_TRIES = 3;
@@ -1258,7 +1283,11 @@ export function steerAfterDrop(text) {
 // same DeepSeek with reasoning off, so this costs fractions of a cent; if no
 // model is available the raw recent turns are used instead.
 async function buildHandoff(ctx) {
-  const raw = recentHandoff(ctx.state);
+  // Savings on: the recap is compacted to a token budget by keeping the last
+  // exchange whole and older turns as one line each.
+  const raw = tokenSavingsEnabled(ctx.values ?? {})
+    ? compactHistory(ctx.state?.chat, { budget: 220 })
+    : recentHandoff(ctx.state);
   if (!raw) return '';
   const llm = ctx.llm;
   if (!llm?.chat) return raw;

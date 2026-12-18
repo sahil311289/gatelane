@@ -121,3 +121,13 @@ CLI task totals, and daily spend.
 - **Resume cooldown**: the same unfinished work is not auto-resumed again for
   `RESUME_COOLDOWN_MINUTES` (180), so a stale In Progress task does not burn tokens
   on every restart.
+- **Token savings** (`TOKEN_SAVINGS=off` turns them off), after MiniMax Code's
+  harness: a long `.clinerules` is sent as the lead of each rule instead of the
+  whole file; finished work is recorded in a small ledger beside the queue
+  (`.gatelane/ledger.json`) and injected as "Working state" so the next run does
+  not have to ask again; a rotation handoff is compacted to the last exchange;
+  and the agent is told about `bridge/src/toolrun.mjs`, which runs a small
+  sandboxed script to batch reads, greps and listings and return only the short
+  result. `node bridge/src/efficiency-bench.mjs --repo <path>` measures the same
+  workloads with and without the savings; it prints token estimates, not a
+  provider bill.
