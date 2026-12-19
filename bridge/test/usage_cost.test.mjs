@@ -4,11 +4,12 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createBridge } from '../src/bridge.mjs';
 import { runCli } from '../src/cli.mjs';
 import { handleCommand } from '../src/handlers.mjs';
 import { runStart } from '../src/runs.mjs';
 import { stampOf } from '../src/sort.mjs';
-import { costUsageLine, readCostUsage, recordCostUsage } from '../src/usage.mjs';
+import { costUsageLine, readCostUsage, recordCostUsage, usageFooter, withUsageFooter } from '../src/usage.mjs';
 
 const QUEUE = '# Tasks\n\n### Approved for Execution\n\n1. A0 — Do the thing\n\n### In Progress\n\n_Empty._\n\n### Done\n\n### Backlog\n';
 
@@ -135,4 +136,50 @@ test('Telegram usage and status show today\'s usage cost', async () => {
 
   const status = await handleCommand({ text: 'status', ctx });
   assert.match(status.reply, /today usage: 1,000 in \/ 200 out/);
+});
+
+test('every terminal reply carries the daily tokens and cost footer', async () => {
+  const dir = await workspace();
+  await recordCostUsage({ QUEUE_REPO: dir }, { inputTokens: 1000, outputTokens: 200, reasoningTokens: 30, cost: 0.0025, calls: 1 });
+  const out = [];
+  const result = await runCli({
+    argv: ['rules'],
+    values: { AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md', GATE_COMMAND: 'true' },
+    stdout: (line) => out.push(line),
+    stderr: () => {},
+  });
+  assert.equal(result.code, 0);
+  assert.match(result.reply, /today usage: 1,000 in \/ 200 out \(30 reasoning\) · \$0\.0025$/);
+  assert.match(out.join('\n'), /today usage: 1,000 in \/ 200 out \(30 reasoning\) · \$0\.0025$/);
+
+  const cost = await readCostUsage({ QUEUE_REPO: dir });
+  assert.equal(usageFooter(cost), 'today usage: 1,000 in / 200 out (30 reasoning) · $0.0025');
+  assert.equal(await withUsageFooter({ QUEUE_REPO: dir }, `${costUsageLine(cost)}`), costUsageLine(cost), 'a reply that already has the detailed line is not given a second one');
+});
+
+test('every Telegram reply carries the daily tokens and cost footer', async () => {
+  const dir = await workspace();
+  const saved = await recordCostUsage({ QUEUE_REPO: dir }, { inputTokens: 900, outputTokens: 100, cost: 0.0012, calls: 1 });
+  assert.equal(saved.ok, true);
+  const sent = [];
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram: {
+      async send(text) {
+        sent.push(text);
+        return { ok: true, result: { message_id: 1 } };
+      },
+    },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  await bridge.dispatchUpdate({
+    update_id: 1,
+    message: { message_id: 1, chat: { id: 4242, type: 'private' }, text: 'rules', date: 1 },
+  });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /today usage: 900 in \/ 100 out · \$0\.0012$/);
+  assert.equal((sent[0].match(/today usage:/g) ?? []).length, 1);
 });

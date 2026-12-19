@@ -60,7 +60,7 @@ test('a task start does not block the poll: stop is reachable while it runs', as
   assert.ok(telegram.sent.some((m) => /On it: start next/.test(m)));
   assert.ok(telegram.sent.some((m) => /Nothing is running|Stopped/.test(m)), 'stop is answered directly, not with a second ack');
   await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.ok(telegram.sent.includes('Finished: the task'), 'the task reply still arrives');
+  assert.ok(telegram.sent.some((m) => m.startsWith('Finished: the task')), 'the task reply still arrives');
 });
 
 test('a message from another chat is ignored', async () => {
@@ -137,7 +137,7 @@ test('a long run sends a heartbeat while it works', async () => {
   await new Promise((resolve) => setTimeout(resolve, 460));
   const sent = telegram.sent.slice(before);
   assert.ok(sent.some((m) => /On it: start next/.test(m)));
-  assert.ok(sent.includes('Finished: slow task'), 'the result still arrives');
+  assert.ok(sent.some((m) => m.startsWith('Finished: slow task')), 'the result still arrives');
 });
 
 
@@ -227,7 +227,8 @@ test('a reply Telegram refuses is queued and sent when it answers again', async 
   assert.equal(bridge.state.outbox.length, 1, 'the undelivered reply is kept');
   fail = false;
   await bridge.flushOutbox();
-  assert.deepEqual(sent, ['the answer']);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^the answer\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
   assert.equal(bridge.state.outbox.length, 0);
 });
 
@@ -278,5 +279,6 @@ test('a photo sent to the bot is downloaded and attached to the turn', async () 
   assert.match(captured[0].text, /^what is this\?/);
   assert.match(captured[0].text, /saved at/);
   assert.match(captured[0].opts.attachments.userImages[0], /^data:image\/jpeg;base64,/);
-  assert.deepEqual(sent, ['looked at it']);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^looked at it\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });

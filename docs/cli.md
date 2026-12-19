@@ -40,6 +40,19 @@ make cli ARGS='proof'
 Environment variables for any key in `.env.example` are read too, so a CI secret
 such as `OPENROUTER_API_KEY` does not need to live in a file.
 
+## Daily usage footer
+
+Every command's output ends with today's token and cost total kept in
+`.gatelane/cost.json` beside the queue, for example:
+
+```
+today usage: 1,500 in / 250 out · $0.0035
+```
+
+`usage` and `status` print the fuller line instead (calls, tasks, session
+context) and do not repeat the footer. The footer is read from a local file, so
+showing it makes no model or API call and resets at midnight.
+
 ## Exit codes
 
 - `0`: command completed and, for `run`/`ship`, the gate passed.

@@ -123,6 +123,25 @@ export function costUsageLine(cost = {}) {
   return bits.join(' ');
 }
 
+// The compact line carried by every reply: today's tokens and cost, nothing
+// else. Read from the local daily ledger, so it costs no model tokens.
+export function usageFooter(cost = {}) {
+  const c = { ...emptyCostUsage(), ...cost };
+  const fmt = (value) => Number(value || 0).toLocaleString('en-US');
+  const reasoning = c.reasoningTokens ? ` (${fmt(c.reasoningTokens)} reasoning)` : '';
+  return `today usage: ${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out${reasoning} · $${Number(c.cost || 0).toFixed(4)}`;
+}
+
+// Appends the daily usage footer to a reply. A reply that already carries the
+// detailed `today usage:` line (the usage/status command) is left as it is.
+export async function withUsageFooter(values = {}, text = '', { now = new Date(), read = readFile } = {}) {
+  const body = String(text ?? '').trimEnd();
+  if (!body) return '';
+  if (body.includes('today usage:')) return body;
+  const cost = await readCostUsage(values, { now, read });
+  return `${body}\n\n${usageFooter(cost)}`;
+}
+
 export function usagePath(values = {}) {
   const root = String(values.QUEUE_REPO || '').trim() || values.AGENT_REPO || '';
   if (!root) return '';

@@ -27,6 +27,7 @@ import { createSource } from './sources/index.mjs';
 import { createTelegram, readCallback, readMessage, splitForTelegram } from './telegram.mjs';
 import { BOT_COMMANDS, parseCommand } from './commands.mjs';
 import { alreadyHandled, readState, remember, saveState, stateSnapshot } from './state.mjs';
+import { withUsageFooter } from './usage.mjs';
 import { CHAT_ID_RE } from './validate.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -84,9 +85,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
   // A reply that Telegram refuses stays in the outbox and is sent when the
   // connection comes back, instead of disappearing.
-  const sendText = async (text, { chatId, replyTo = 0, buttons = null } = {}) => {
-    const clean = String(text ?? '').trim();
-    if (!clean) return { ok: true };
+  const sendText = async (text, { chatId, replyTo = 0, buttons = null, footer = true } = {}) => {
+    const raw = String(text ?? '').trim();
+    if (!raw) return { ok: true };
+    const clean = footer ? await withUsageFooter(values, raw) : raw;
     const to = String(chatId || values.TELEGRAM_CHAT_ID || '').trim();
     let result;
     try {
@@ -107,7 +109,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   // it (no second "Finished" bubble); if the edit fails, the full reply is sent
   // as a normal message instead.
   const deliverReply = async (reply, { chatId, replyTo = 0, buttons = null, bubbleId = null } = {}) => {
-    const text = String(reply ?? '').trim();
+    const text = await withUsageFooter(values, reply);
     if (!text) return { ok: true };
     if (bubbleId && telegram.edit) {
       const chunks = splitForTelegram(text);
@@ -117,13 +119,13 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           .catch(() => null);
         if (first?.ok) {
           for (let i = 1; i < chunks.length; i += 1) {
-            await sendText(chunks[i], { chatId, buttons: i === chunks.length - 1 ? buttons : null });
+            await sendText(chunks[i], { chatId, buttons: i === chunks.length - 1 ? buttons : null, footer: false });
           }
           return { ok: true, edited: true };
         }
       }
     }
-    return sendText(text, { chatId, replyTo, buttons });
+    return sendText(text, { chatId, replyTo, buttons, footer: false });
   };
 
   const flushOutbox = async () => {

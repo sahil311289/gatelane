@@ -18,7 +18,7 @@ import { reasoningEffort } from './reasoning.mjs';
 import { buildProofMarkdown, writeProof } from './proof.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
-import { capCheck, recordCostUsage, recordRun, todayUsage } from './usage.mjs';
+import { capCheck, recordCostUsage, recordRun, todayUsage, withUsageFooter } from './usage.mjs';
 import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, sessionCwd, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
@@ -1751,7 +1751,10 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null } = 
   if (handedBack) last = `${last}\n\n${handedBackNote}`.trim();
   if (cancelled && !last) last = '';
   if (!cancelled && !failed && last) rememberChat(ctx, text, last);
-  const shown = await live.finish(last, { cancelled });
+  // The live bubble is edited directly, not through the bridge's sendText, so
+  // the daily usage footer is added here; when the bubble is absent the same
+  // text goes back through sendText, which adds it instead.
+  const shown = await live.finish(await withUsageFooter(ctx.values, last), { cancelled });
   const captured = await postRunMedia(ctx, { sinceMs: startedAt, caption: String(text ?? '').trim().slice(0, 40) });
   const note = captured ? `${captured} screenshot${captured === 1 ? '' : 's'} posted.` : '';
   if (shown) return note;

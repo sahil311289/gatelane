@@ -230,8 +230,8 @@ test('a restart asks the model to resume, and an idle queue does not', async () 
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /Look at the current unfinished task and resume it/);
   assert.match(prompts[0], /In progress: Finish the export/);
-  assert.ok(sent.includes('Back up. Looking at the unfinished task.'));
-  assert.ok(sent.includes('Resumed the export.'));
+  assert.ok(sent.some((m) => m.startsWith('Back up. Looking at the unfinished task.')));
+  assert.ok(sent.some((m) => m.startsWith('Resumed the export.')));
 
   const idleDir = await mkdtemp(join(tmpdir(), 'gatelane-resume-idle-'));
   await writeFile(join(idleDir, 'QUEUE.md'), EMPTY);

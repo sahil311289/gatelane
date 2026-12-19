@@ -66,7 +66,7 @@ test('a reasoning delta shows in the live thinking placeholder', async () => {
   assert.equal(reply, '');
   assert.match(sent[0], /Thinking: checking the failing tests carefully/);
   assert.match(sent[0], /· 0s/);
-  assert.equal(edits.at(-1).text, 'done');
+  assert.match(edits.at(-1).text, /^done\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });
 
 test('a tool event shows step count in the live status bubble', async () => {
@@ -98,5 +98,5 @@ test('a tool event shows step count in the live status bubble', async () => {
   const reply = await (await runOneOff({ ctx, text: 'run the gate' })).follow();
   assert.equal(reply, '');
   assert.match(sent[0], /Step 1: run command/);
-  assert.equal(edits.at(-1).text, 'all done');
+  assert.match(edits.at(-1).text, /^all done\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });

@@ -39,11 +39,12 @@ test('a long answer reaches the chat in as many messages as it needs', async () 
   };
   const result = await runOneOff({ ctx, text: 'show me everything' });
   assert.equal(await result.follow(), '');
-  const chunks = splitForTelegram(long);
+  const shown = `${long}\n\ntoday usage: 0 in / 0 out · $0.0000`;
+  const chunks = splitForTelegram(shown);
   assert.ok(chunks.length > 1, 'the answer needs more than one message');
   assert.deepEqual(sent, chunks);
   assert.equal(edits.length, 0, 'a fresh answer is sent directly; no bubble had to be edited');
-  assert.equal(sent.join(' ').replace(/\s+/g, ' '), long);
+  assert.equal(sent.join(' ').replace(/\s+/g, ' '), shown.replace(/\s+/g, ' '));
 });
 
 test('Markdown becomes Telegram HTML, with code left literal', () => {

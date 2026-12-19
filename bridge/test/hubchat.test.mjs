@@ -332,7 +332,7 @@ test('the same telegram message is edited as the answer grows', async () => {
   assert.equal(await result.follow(), '');
   assert.deepEqual(sent, ['Hel']);
   assert.equal(edits.at(-1).id, 9);
-  assert.equal(edits.at(-1).text, 'Hello there');
+  assert.match(edits.at(-1).text, /^Hello there\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });
 
 test('editMessageText updates the bubble already on screen', async () => {

@@ -14,6 +14,7 @@ import { handleCommand } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
 import { createSource } from './sources/index.mjs';
 import { readState } from './state.mjs';
+import { withUsageFooter } from './usage.mjs';
 import { createWorkspaceGit } from './workspace.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -255,6 +256,7 @@ export async function runCli({
       if (more) reply = reply ? `${reply}\n\n${more}` : String(more);
     }
   }
+  reply = await withUsageFooter(values, reply);
   if (reply) stdout(reply);
   return { code: exitCodeForCli(parsed.command, reply), reply, command: parsed.command };
 }

@@ -61,7 +61,8 @@ test('a transcribed voice note becomes the command text', async () => {
   assert.equal(handled, true);
   assert.equal(captured[0].text, 'status', 'trailing punctuation is stripped so it parses as a command');
   assert.match(heardPaths[0], /voice\.ogg$/);
-  assert.deepEqual(sent, ['the status']);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^the status\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });
 
 test('a voice note that cannot be transcribed is saved with a clear note', async () => {
