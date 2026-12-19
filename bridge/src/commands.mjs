@@ -54,7 +54,7 @@ export const BOT_COMMANDS = [
   { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
   { command: 'new', description: 'Start a fresh chat session (clears old context)' },
   { command: 'compact', description: 'Rotate the session with a short recap of the recent chat' },
-  { command: 'usage', description: 'Model, reasoning effort, session tokens and daily spend' },
+  { command: 'usage', description: 'Model, reasoning, session tokens, lifetime cost and daily spend' },
   { command: 'retry', description: 'Retry the last request that failed' },
   { command: 'sort', description: 'Re-sort the approved queue' },
   { command: 'ship', description: 'Merge the finished branch and mark the task done' },

@@ -18,7 +18,7 @@ import { reasoningEffort } from './reasoning.mjs';
 import { buildProofMarkdown, writeProof } from './proof.mjs';
 import { writeRunLog } from './runlog.mjs';
 import { scanForSecrets } from './secrets.mjs';
-import { capCheck, recordRun, todayUsage } from './usage.mjs';
+import { capCheck, recordCostUsage, recordRun, todayUsage } from './usage.mjs';
 import { branchNameFor, queueNote, syncNote } from './git.mjs';
 import { gateFor, gateSummary, sessionCwd, workRepos, workspaceCwd } from './repo.mjs';
 import { syncWorkRepos } from './workspace.mjs';
@@ -579,7 +579,10 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   });
   if (state) state.childKill = null;
   const cliUsage = hermes ? await extractHermesUsage(usageFile) : extractCliUsage(run.output);
-  if (cliUsage.ok) recordTaskUsage(ctx.state, cliUsage);
+  if (cliUsage.ok) {
+    recordTaskUsage(ctx.state, cliUsage);
+    await recordCostUsage(values, { ...cliUsage, tasks: 1 }).catch(() => {});
+  }
 
   const gate = await runGates(values, ctx);
   if (state) {
@@ -1156,7 +1159,10 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     const cliUsage = hermes
       ? stream.usage
       : extractCliUsage(run.output);
-    if (cliUsage.ok) recordCliSessionUsage(ctx.state, chatKey(ctx), cliUsage);
+    if (cliUsage.ok) {
+      recordCliSessionUsage(ctx.state, chatKey(ctx), cliUsage);
+      await recordCostUsage(values, cliUsage).catch(() => {});
+    }
     const speech = hermes ? stream.speech : agentSpeech(run.output);
     const failure = speech || run.error || '';
     if (modelFetchReset(failure)) {
@@ -1390,7 +1396,10 @@ async function speakOnSession(ctx, client, sessionId, text, live, delivery, flag
     };
   }
   const maxContext = sessionMaxInputTokens(ctx.values);
-  const result = await runHubTurn({
+  const turnUsage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: 0, calls: 0 };
+  let result;
+  try {
+    result = await runHubTurn({
     client,
     sessionId,
     prompt: text,
@@ -1405,17 +1414,42 @@ async function speakOnSession(ctx, client, sessionId, text, live, delivery, flag
     },
     onUsage: (payload) => {
       recordSessionUsage(ctx.state, chatKey(ctx), payload);
+      const delta = payload?.delta && typeof payload.delta === 'object' ? payload.delta : {};
+      const totals = payload?.totals && typeof payload.totals === 'object' ? payload.totals : {};
+      const acc = payload?.usage && typeof payload.usage === 'object' ? payload.usage : {};
+      const n = (x) => {
+        const v = Number(x);
+        return Number.isFinite(v) && v >= 0 ? v : 0;
+      };
+      const input = Math.round(n(delta.inputTokens ?? acc.inputTokens ?? totals.inputTokens));
+      const output = Math.round(n(delta.outputTokens ?? acc.outputTokens ?? totals.outputTokens));
+      const reasoningTokens = Math.round(
+        n(delta.reasoningTokenCount ?? acc.reasoningTokens ?? totals.reasoningTokenCount),
+      );
+      const cost = n(delta.cost ?? acc.cost ?? totals.cost ?? payload?.cost);
+      if (input || output || reasoningTokens || cost) {
+        turnUsage.inputTokens += input;
+        turnUsage.outputTokens += output;
+        turnUsage.reasoningTokens += reasoningTokens;
+        turnUsage.cost = Number((turnUsage.cost + cost).toFixed(6));
+        turnUsage.calls += 1;
+      }
     },
-    shouldRotate: (payload) => {
-      if (!canRotate) return false;
-      if (!(maxContext > 0)) return false;
-      const usage = ctx.state?.sessionUsage?.[chatKey(ctx)];
-      const input = Number(payload?.delta?.inputTokens ?? usage?.lastInputTokens ?? 0);
-      if (!(input >= maxContext)) return false;
-      live.status?.('Context limit reached: continuing in a fresh session…');
-      return true;
-    },
-  });
+      shouldRotate: (payload) => {
+        if (!canRotate) return false;
+        if (!(maxContext > 0)) return false;
+        const usage = ctx.state?.sessionUsage?.[chatKey(ctx)];
+        const input = Number(payload?.delta?.inputTokens ?? usage?.lastInputTokens ?? 0);
+        if (!(input >= maxContext)) return false;
+        live.status?.('Context limit reached: continuing in a fresh session…');
+        return true;
+      },
+    });
+  } finally {
+    if (ctx.values && (turnUsage.inputTokens || turnUsage.outputTokens || turnUsage.cost || turnUsage.calls)) {
+      await recordCostUsage(ctx.values, turnUsage).catch(() => {});
+    }
+  }
   if (ctx.state) {
     const key = chatKey(ctx);
     if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};

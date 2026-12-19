@@ -25,6 +25,7 @@ Usage:
   gatelane run 2                 run approved task 2
   gatelane run "fix the login"   add to approved and run it now
   gatelane status                queue and last gate
+  gatelane usage                 persistent usage cost and session tokens (no model call)
   gatelane approved [long]       list approved tasks
   gatelane proof                 print the latest Gatelane proof card
   gatelane ship                  merge the finished branch and mark it done
@@ -140,6 +141,7 @@ function commandForCli(command) {
     case 'approved':
       return 'approved';
     case 'status':
+    case 'usage':
     case 'rules':
     case 'proof':
     case 'ship':

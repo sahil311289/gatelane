@@ -75,11 +75,29 @@ export async function todaySpend(values = {}, { now = new Date(), read = readFil
 
   // Nothing to ask: a local model, or no key. Zero, without inventing a number.
   if (drawn.skipped) {
-    return { ok: true, date: today, usd: 0, measured: false, reason: 'a local model costs nothing', caps: spendCaps(values) };
+    return {
+      ok: true,
+      date: today,
+      usd: 0,
+      measured: false,
+      reason: 'a local model costs nothing',
+      totalUsd: stored && Number.isFinite(Number(stored.providerUsd)) ? Number(stored.providerUsd) : null,
+      totalStale: false,
+      caps: spendCaps(values),
+    };
   }
   if (!drawn.ok) {
     const fallback = sameDay ? Number(stored?.usd ?? 0) || 0 : 0;
-    return { ok: true, date: today, usd: fallback, measured: false, reason: drawn.error, caps: spendCaps(values) };
+    return {
+      ok: true,
+      date: today,
+      usd: fallback,
+      measured: false,
+      reason: drawn.error,
+      totalUsd: stored && Number.isFinite(Number(stored.providerUsd)) ? Number(stored.providerUsd) : null,
+      totalStale: true,
+      caps: spendCaps(values),
+    };
   }
 
   const baseline = sameDay && Number.isFinite(Number(stored?.baselineUsd)) ? Number(stored.baselineUsd) : drawn.usage;
@@ -94,7 +112,15 @@ export async function todaySpend(values = {}, { now = new Date(), read = readFil
   if (stored?.softWarnedOn === today) entry.softWarnedOn = today;
   if (stored?.nearWarnedOn === today) entry.nearWarnedOn = today;
   await writeSpend(values, entry, { write, mkdirImpl });
-  return { ok: true, date: today, usd, measured: true, caps: spendCaps(values) };
+  return {
+    ok: true,
+    date: today,
+    usd,
+    measured: true,
+    totalUsd: drawn.usage,
+    totalStale: false,
+    caps: spendCaps(values),
+  };
 }
 
 // Records a one-off warning for the day, so the chat is told once, not every run.

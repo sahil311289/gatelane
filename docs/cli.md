@@ -6,6 +6,7 @@ uses the same `.env`, queue file, rules and gate command.
 ```sh
 # after make wizard (or with --repo/--queue/--file/--gate flags)
 node bridge/src/cli.mjs status
+node bridge/src/cli.mjs usage
 node bridge/src/cli.mjs approved long
 node bridge/src/cli.mjs run next
 node bridge/src/cli.mjs run 2

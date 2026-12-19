@@ -13,7 +13,7 @@ import { dueForSort, lastSortedAt, parseOrderAnswer, readApproved, reorderApprov
 import { applyOrder, readOrder, saveOrder } from './order.mjs';
 import { listRunLogs, readRunLog, tailLines } from './runlog.mjs';
 import { readLatestProof } from './proof.mjs';
-import { describeUsage, todayUsage } from './usage.mjs';
+import { costUsageLine, describeUsage, readCostUsage, todayUsage } from './usage.mjs';
 import { chatMaxOutputTokens, runOneOff, runShip, runStart, sessionMaxInputTokens, sessionMaxTurns } from './runs.mjs';
 import { cliMaxOutputTokens } from './cli-config.mjs';
 import { reasoningEffort } from './reasoning.mjs';
@@ -661,10 +661,16 @@ async function usageReply({ ctx }) {
         (taskUsage.cost ? ` · $${Number(taskUsage.cost).toFixed(4)}` : ''),
     );
   }
+  lines.push(costUsageLine(await readCostUsage(ctx.values)));
   const spend = await todaySpend(ctx.values, ctx).catch(() => null);
   if (spend) {
     const state = capState({ spend });
     lines.push(describeSpend(spend));
+    if (spend.totalUsd != null && Number.isFinite(Number(spend.totalUsd))) {
+      lines.push(
+        `provider total: $${Number(spend.totalUsd).toFixed(2)} on this key${spend.totalStale ? ' (last measured)' : ''}`,
+      );
+    }
     if (state.level === 'hard' || state.level === 'soft' || state.level === 'near') lines.push(state.message);
   }
   return lines.join('\n');
@@ -682,6 +688,7 @@ async function statusReply({ ctx }) {
     }
     if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
     if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
+    lines.push(costUsageLine(await readCostUsage(ctx.values)));
     return lines.join('\n');
   }
   const queue = await readQueueFile(ctx.values, ctx);
@@ -692,6 +699,7 @@ async function statusReply({ ctx }) {
   if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
   if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
   lines.push(describeUsage(await todayUsage(ctx.values, ctx), readWorkflowRules(ctx.values)));
+  lines.push(costUsageLine(await readCostUsage(ctx.values)));
   const sorted = lastSortedAt(queue.text);
   lines.push(sorted ? `last sort: ${sorted}` : 'never sorted');
   return lines.join('\n');
