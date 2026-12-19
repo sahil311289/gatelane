@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { runCli } from '../src/cli.mjs';
 import { handleCommand } from '../src/handlers.mjs';
 import { runStart } from '../src/runs.mjs';
+import { stampOf } from '../src/sort.mjs';
 import { costUsageLine, readCostUsage, recordCostUsage } from '../src/usage.mjs';
 
 const QUEUE = '# Tasks\n\n### Approved for Execution\n\n1. A0 — Do the thing\n\n### In Progress\n\n_Empty._\n\n### Done\n\n### Backlog\n';
@@ -17,14 +18,16 @@ async function workspace() {
   return dir;
 }
 
-test('the persistent cost ledger accumulates across runs and survives a corrupt file', async () => {
+test('the daily cost ledger accumulates across runs, survives a corrupt file and resets at midnight', async () => {
   const dir = await workspace();
   const values = { QUEUE_REPO: dir, AGENT_REPO: dir };
-  assert.equal((await readCostUsage(values)).calls, 0);
+  const DAY = new Date('2026-12-12T10:00:00Z');
+  const NEXT = new Date('2026-12-13T09:00:00Z');
+  assert.equal((await readCostUsage(values, { now: DAY })).calls, 0);
 
-  await recordCostUsage(values, { inputTokens: 1000, outputTokens: 200, reasoningTokens: 10, cost: 0.0025, calls: 2 });
-  await recordCostUsage(values, { inputTokens: 500, outputTokens: 50, cost: 0.001, tasks: 1, calls: 1 });
-  const saved = await readCostUsage(values);
+  await recordCostUsage(values, { inputTokens: 1000, outputTokens: 200, reasoningTokens: 10, cost: 0.0025, calls: 2 }, { now: DAY });
+  await recordCostUsage(values, { inputTokens: 500, outputTokens: 50, cost: 0.001, tasks: 1, calls: 1 }, { now: DAY });
+  const saved = await readCostUsage(values, { now: DAY });
   assert.equal(saved.inputTokens, 1500);
   assert.equal(saved.outputTokens, 250);
   assert.equal(saved.reasoningTokens, 10);
@@ -34,10 +37,21 @@ test('the persistent cost ledger accumulates across runs and survives a corrupt 
   assert.ok(saved.updatedAt);
   const raw = JSON.parse(await readFile(join(dir, '.gatelane', 'cost.json'), 'utf8'));
   assert.equal(raw.cost, 0.0035);
-  assert.match(costUsageLine(saved), /lifetime usage: 1,500 in \/ 250 out \(10 reasoning\) over 3 model calls · 1 task · \$0\.0035 estimated/);
+  assert.match(costUsageLine(saved), /today usage: 1,500 in \/ 250 out \(10 reasoning\) over 3 model calls · 1 task · \$0\.0035 estimated/);
+
+  assert.equal((await readCostUsage(values, { now: NEXT })).inputTokens, 0, 'a new day starts at zero');
+  await recordCostUsage(
+    values,
+    { inputTokens: 400, outputTokens: 40, cost: 0.001, calls: 1 },
+    { now: NEXT },
+  );
+  const fresh = await readCostUsage(values, { now: NEXT });
+  assert.equal(fresh.inputTokens, 400, 'the new day does not carry yesterday\'s tokens');
+  assert.equal(fresh.cost, 0.001);
+  assert.equal(fresh.date, stampOf(NEXT));
 
   await writeFile(join(dir, '.gatelane', 'cost.json'), 'not json');
-  assert.equal((await readCostUsage(values)).inputTokens, 0, 'a corrupt ledger reads as empty');
+  assert.equal((await readCostUsage(values, { now: NEXT })).inputTokens, 0, 'a corrupt ledger reads as empty');
 });
 
 test('a task run adds its usage to the persistent cost ledger', async () => {
@@ -90,11 +104,11 @@ test('the terminal usage command prints the persistent cost without running the 
     },
   });
   assert.equal(result.code, 0);
-  assert.match(result.reply, /lifetime usage: 1,000 in \/ 200 out over 1 model call · \$0\.0025 estimated/);
-  assert.match(out.join('\n'), /lifetime usage:/);
+  assert.match(result.reply, /today usage: 1,000 in \/ 200 out over 1 model call · \$0\.0025 estimated/);
+  assert.match(out.join('\n'), /today usage:/);
 });
 
-test('Telegram usage and status show lifetime cost and the provider total', async () => {
+test('Telegram usage and status show today\'s usage cost', async () => {
   const dir = await workspace();
   await recordCostUsage({ QUEUE_REPO: dir }, { inputTokens: 1000, outputTokens: 200, cost: 0.0025, calls: 1 });
   const ctx = {
@@ -116,14 +130,9 @@ test('Telegram usage and status show lifetime cost and the provider total', asyn
     }),
   };
   const usage = await handleCommand({ text: 'usage', ctx });
-  assert.match(usage.reply, /lifetime usage: 1,000 in \/ 200 out/);
-  assert.match(usage.reply, /provider total: \$12\.50 on this key/);
+  assert.match(usage.reply, /today usage: 1,000 in \/ 200 out/);
+  assert.match(usage.reply, /today \$0\.00/);
 
   const status = await handleCommand({ text: 'status', ctx });
-  assert.match(status.reply, /lifetime usage: 1,000 in \/ 200 out/);
-
-  // Provider unreachable next time: the stored total still shows, marked stale.
-  ctx.fetchImpl = async () => ({ ok: false, status: 500, text: async () => 'down' });
-  const later = await handleCommand({ text: 'usage', ctx });
-  assert.match(later.reply, /provider total: \$12\.50 on this key \(last measured\)/);
+  assert.match(status.reply, /today usage: 1,000 in \/ 200 out/);
 });

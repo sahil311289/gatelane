@@ -666,11 +666,6 @@ async function usageReply({ ctx }) {
   if (spend) {
     const state = capState({ spend });
     lines.push(describeSpend(spend));
-    if (spend.totalUsd != null && Number.isFinite(Number(spend.totalUsd))) {
-      lines.push(
-        `provider total: $${Number(spend.totalUsd).toFixed(2)} on this key${spend.totalStale ? ' (last measured)' : ''}`,
-      );
-    }
     if (state.level === 'hard' || state.level === 'soft' || state.level === 'near') lines.push(state.message);
   }
   return lines.join('\n');

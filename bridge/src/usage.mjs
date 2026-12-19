@@ -7,10 +7,10 @@ import { dirname, join } from 'node:path';
 
 import { stampOf } from './sort.mjs';
 
-// Persistent, lifetime usage ledger (tokens and estimated cost) kept beside the
-// queue. It survives session rotation, restarts and day changes, and is only
-// read from disk when `usage` or `status` asks for it: showing it costs no
-// model tokens and no API call.
+// Persistent daily usage ledger (tokens and estimated cost) kept beside the
+// queue. It survives session rotation and restarts inside a day, and starts
+// from zero again when the date changes at midnight. Reading it is local file
+// work: showing usage costs no model tokens and no API call.
 export function costPath(values = {}) {
   const root = String(values.QUEUE_REPO || '').trim() || values.AGENT_REPO || '';
   if (!root) return '';
@@ -18,15 +18,18 @@ export function costPath(values = {}) {
 }
 
 export function emptyCostUsage() {
-  return { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: 0, calls: 0, tasks: 0, updatedAt: '' };
+  return { date: '', inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: 0, calls: 0, tasks: 0, updatedAt: '' };
 }
 
-function cleanCostUsage(value) {
+function cleanCostUsage(value, today = stampOf(new Date())) {
   const n = (x) => {
     const v = Number(x);
     return Number.isFinite(v) && v > 0 ? v : 0;
   };
+  const date = String(value?.date ?? '').trim();
+  if (date && date !== today) return emptyCostUsage();
   return {
+    date: date || today,
     inputTokens: Math.round(n(value?.inputTokens)),
     outputTokens: Math.round(n(value?.outputTokens)),
     reasoningTokens: Math.round(n(value?.reasoningTokens)),
@@ -37,21 +40,24 @@ function cleanCostUsage(value) {
   };
 }
 
-export async function readCostUsage(values = {}, { read = readFile } = {}) {
+export async function readCostUsage(values = {}, { now = new Date(), read = readFile } = {}) {
+  const today = stampOf(now);
   const path = costPath(values);
-  if (!path) return { ok: true, ...emptyCostUsage() };
+  if (!path) return { ok: true, ...emptyCostUsage(), date: today };
   try {
-    return { ok: true, ...cleanCostUsage(JSON.parse(await read(path, 'utf8'))) };
+    const saved = cleanCostUsage(JSON.parse(await read(path, 'utf8')), today);
+    return { ok: true, ...saved, date: today };
   } catch {
-    return { ok: true, ...emptyCostUsage() };
+    return { ok: true, ...emptyCostUsage(), date: today };
   }
 }
 
 const costWrites = new Map();
 
-// Adds one run's usage to the lifetime ledger. Writes are serialized per file
-// and go through a temp file + rename, so two turns in one bridge cannot clobber
-// each other or leave half a JSON file behind.
+// Adds one run's usage to today's ledger. A stored file from an earlier day is
+// treated as empty, so usage resets at midnight without a timer. Writes are
+// serialized per file and go through a temp file + rename, so two turns in one
+// bridge cannot clobber each other or leave half a JSON file behind.
 export async function recordCostUsage(
   values,
   usage = {},
@@ -59,6 +65,7 @@ export async function recordCostUsage(
 ) {
   const path = costPath(values);
   if (!path) return { ok: false, error: 'no queue repo to keep cost in' };
+  const today = stampOf(now);
   const n = (x) => {
     const v = Number(x);
     return Number.isFinite(v) && v > 0 ? v : 0;
@@ -72,14 +79,15 @@ export async function recordCostUsage(
     tasks: Math.round(n(usage.tasks)),
   };
   if (!add.inputTokens && !add.outputTokens && !add.reasoningTokens && !add.cost && !add.calls && !add.tasks) {
-    return { ok: true, skipped: true, ...(await readCostUsage(values, { read })) };
+    return { ok: true, skipped: true, ...(await readCostUsage(values, { now, read })) };
   }
   const previous = costWrites.get(path) ?? Promise.resolve();
   const task = previous
     .catch(() => {})
     .then(async () => {
-      const before = await readCostUsage(values, { read });
+      const before = await readCostUsage(values, { now, read });
       const after = {
+        date: today,
         inputTokens: before.inputTokens + add.inputTokens,
         outputTokens: before.outputTokens + add.outputTokens,
         reasoningTokens: before.reasoningTokens + add.reasoningTokens,
@@ -106,7 +114,7 @@ export function costUsageLine(cost = {}) {
   const c = { ...emptyCostUsage(), ...cost };
   const fmt = (value) => Number(value || 0).toLocaleString('en-US');
   const bits = [
-    `lifetime usage: ${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out`,
+    `today usage: ${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out`,
   ];
   if (c.reasoningTokens) bits.push(`(${fmt(c.reasoningTokens)} reasoning)`);
   bits.push(`over ${fmt(c.calls)} model call${c.calls === 1 ? '' : 's'}`);
