@@ -13,10 +13,12 @@ import {
   hermesReasoning,
   hermesSessionName,
   hermesSpeech,
+  parseHermesStream,
   parseHermesUsage,
 } from '../src/hermes.mjs';
 import { runCline } from '../src/cline.mjs';
-import { readRules, runOneOff } from '../src/runs.mjs';
+import { createBridge } from '../src/bridge.mjs';
+import { readRules, runOneOff, runStart } from '../src/runs.mjs';
 
 test('the agent backend defaults to cline and switches on AGENT_CLI=hermes', () => {
   assert.equal(agentBackend({}), 'cline');
@@ -41,6 +43,7 @@ test('hermes args run one-shot with usage file and a named chat session', () => 
     '--model', 'deepseek/deepseek-v4.1-flash-1214',
     '--reasoning', 'high',
     '--usage-file', '/tmp/u.json',
+    '--ignore-rules',
     '--yolo',
     '-z', 'do it',
   ]);
@@ -58,10 +61,31 @@ test('hermes args run one-shot with usage file and a named chat session', () => 
   assert.ok(chat.includes('--create-if-missing'));
   assert.ok(chat.includes('--oneshot'));
   assert.ok(chat.includes('-Q'));
+  assert.ok(chat.includes('--ignore-rules'), 'the prompt already carries the rules');
+  assert.equal(chat[chat.indexOf('--format') + 1], 'stream-json');
   assert.equal(chat[chat.indexOf('-q') + 1], 'Be brief.\n\nwhy?');
   assert.ok(!chat.includes('--model'), 'Hermes refuses model overrides with a named session');
   assert.ok(!chat.includes('--provider'));
   assert.ok(!chat.includes('--reasoning'));
+});
+
+test('hermes stream-json yields the answer, tool activity and token usage', () => {
+  const output = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'tool_use', name: 'terminal', input: { command: 'ls' } }),
+    JSON.stringify({ type: 'text', text: 'Done.' }),
+    JSON.stringify({ type: 'result', text: 'All done.', tokens: { input: 12000, output: 30 } }),
+  ].join('\n');
+  const parsed = parseHermesStream(output);
+  assert.equal(parsed.stream, true);
+  assert.equal(parsed.speech, 'All done.');
+  assert.equal(parsed.sawTool, true);
+  assert.deepEqual(parsed.tools, ['terminal']);
+  assert.equal(parsed.usage.ok, true);
+  assert.equal(parsed.usage.inputTokens, 12000);
+  assert.equal(parsed.usage.outputTokens, 30);
+  assert.equal(parsed.usage.peakInputTokens, 12000);
+  assert.equal(parseHermesStream('plain answer').speech, 'plain answer');
 });
 
 test('hermes reasoning uses the same levels the bridge saves', () => {
@@ -167,4 +191,241 @@ test('a hermes chat turn runs the hermes chat command, not the Cline hub', async
   assert.ok(seen[0].args.includes('--continue'));
   assert.ok(seen[0].args.includes('--create-if-missing'));
   assert.match(seen[0].args.at(-1), /hello there/);
+});
+
+function streamOutput({ text = 'Done.', input = 1000, output = 10, tools = [] } = {}) {
+  return [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    ...tools.map((name) => JSON.stringify({ type: 'tool_use', name })),
+    JSON.stringify({ type: 'text', text }),
+    JSON.stringify({ type: 'result', text, tokens: { input, output } }),
+  ].join('\n');
+}
+
+const LONG_RULES = [
+  '# Rules',
+  '',
+  ...Array.from(
+    { length: 60 },
+    (_, i) => `- **Rule ${i}:** Do the thing number ${i}. EXPLANATION_MARKER ${'this sentence is the detail behind the rule and costs tokens every turn. '.repeat(2)}`,
+  ),
+].join('\n');
+
+async function hermesTaskWorkspace(task = 'Add a health endpoint') {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hermes-task-'));
+  await writeFile(
+    join(dir, 'QUEUE.md'),
+    [
+      '# Tasks',
+      '',
+      '### Approved for Execution',
+      '',
+      `1. ${task}`,
+      '',
+      '### In Progress',
+      '',
+      '_Empty._',
+      '',
+      '### Done',
+      '',
+      '### Backlog',
+      '',
+    ].join('\n'),
+  );
+  await writeFile(join(dir, '.clinerules'), LONG_RULES);
+  await writeFile(join(dir, 'AGENTS.md'), `# Agent rules\n${LONG_RULES}`);
+  return dir;
+}
+
+function hermesTaskCtx(dir, { values = {}, ran = [], state = {} } = {}) {
+  return {
+    values: {
+      AGENT_CLI: 'hermes',
+      HERMES_COMMAND: 'hermes',
+      QUEUE_REPO: dir,
+      QUEUE_FILE: 'QUEUE.md',
+      AGENT_REPO: dir,
+      GATE_COMMAND: 'true',
+      BRANCH_PREFIX: 'agent/',
+      MODEL_ORDER: 'openrouter',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      ...values,
+    },
+    state,
+    log: () => {},
+    syncRepos: async () => ({ repos: [] }),
+    git: null,
+    runCline: async ({ args }) => {
+      ran.push(args);
+      return { ok: true, output: 'did the work', exitCode: 0 };
+    },
+    runGate: async () => ({ ok: true, output: 'ok' }),
+  };
+}
+
+test('hermes tasks use the token-savings prompt and pass --ignore-rules', async () => {
+  const leanDir = await hermesTaskWorkspace();
+  const leanRan = [];
+  await runStart({ ctx: hermesTaskCtx(leanDir, { values: { TOKEN_SAVINGS: 'on' }, ran: leanRan }), target: 'next' });
+  const args = leanRan[0];
+  assert.ok(args.includes('--ignore-rules'), 'Hermes must not load AGENTS.md a second time');
+  assert.ok(args.includes('-z'));
+  const prompt = args.at(-1);
+  assert.doesNotMatch(prompt, /EXPLANATION_MARKER/, 'the rulebook is sent as a digest');
+  assert.match(prompt, /toolrun\.mjs --script/, 'the batched tool runner is offered');
+  assert.equal(args.includes('--usage-file'), true);
+  assert.ok((await readFile(join(leanDir, '.gatelane', 'ledger.json'), 'utf8')).includes('Add a health endpoint'));
+
+  const fullDir = await hermesTaskWorkspace();
+  const fullRan = [];
+  await runStart({ ctx: hermesTaskCtx(fullDir, { values: { TOKEN_SAVINGS: 'off' }, ran: fullRan }), target: 'next' });
+  assert.match(fullRan[0].at(-1), /EXPLANATION_MARKER/, 'savings off: the whole rulebook');
+  await assert.rejects(readFile(join(fullDir, '.gatelane', 'ledger.json'), 'utf8'));
+});
+
+test('hermes chat records usage and rotates after SESSION_MAX_TURNS with a compact handoff', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-rotate-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const seen = [];
+  let call = 0;
+  const ctx = {
+    values: {
+      AGENT_CLI: 'hermes',
+      AGENT_REPO: repo,
+      TELEGRAM_CHAT_ID: '42',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      SESSION_MAX_TURNS: '1',
+      SESSION_MAX_INPUT_TOKENS: '100000',
+      KEEP_GOING_NUDGES: '0',
+      TOKEN_SAVINGS: 'on',
+    },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async (payload) => {
+      seen.push(payload);
+      call += 1;
+      return {
+        ok: true,
+        exitCode: 0,
+        output: streamOutput({
+          text: call === 1 ? 'First answer.' : 'Second answer.',
+          input: call === 1 ? 5000 : 6000,
+          output: 20,
+          tools: ['terminal'],
+        }),
+      };
+    },
+  };
+  const first = await (await runOneOff({ ctx, text: 'first question' })).follow();
+  assert.equal(first, 'First answer.');
+  assert.equal(state.sessionTurns['42'], 1);
+  assert.equal(state.sessionUsage['42'].maxInputTokens, 5000, 'stream tokens are recorded for /usage');
+
+  const second = await (await runOneOff({ ctx, text: 'second question' })).follow();
+  assert.equal(second, 'Second answer.');
+  const nameOf = (payload) => payload.args[payload.args.indexOf('--continue') + 1];
+  assert.notEqual(nameOf(seen[0]), nameOf(seen[1]), 'a fresh Hermes session starts at the turn cap');
+  assert.match(seen[1].args.at(-1), /fresh session/);
+  assert.match(seen[1].args.at(-1), /first question/, 'the compact handoff carries the recent chat');
+  assert.match(seen[1].args.at(-1), /second question/);
+  assert.equal(state.sessionTurns['42'], 1, 'the fresh session starts at turn one');
+  assert.equal(state.sessionUsage['42'].maxInputTokens, 6000);
+});
+
+test('hermes keeps a turn going on the same session when it stopped with work left', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-keepgoing-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const seen = [];
+  let call = 0;
+  const ctx = {
+    values: {
+      AGENT_CLI: 'hermes',
+      AGENT_REPO: repo,
+      TELEGRAM_CHAT_ID: '42',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      KEEP_GOING_NUDGES: '1',
+    },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async (payload) => {
+      seen.push(payload);
+      call += 1;
+      return {
+        ok: true,
+        exitCode: 0,
+        output: streamOutput({
+          text: call === 1 ? 'Did the edit.' : 'All finished.',
+          input: 4000,
+          output: 10,
+          tools: call === 1 ? ['terminal'] : [],
+        }),
+      };
+    },
+  };
+  const reply = await (await runOneOff({ ctx, text: 'fix the thing' })).follow();
+  assert.equal(seen.length, 2, 'the bridge nudged once on the same Hermes session');
+  const nameOf = (payload) => payload.args[payload.args.indexOf('--continue') + 1];
+  assert.equal(nameOf(seen[0]), nameOf(seen[1]));
+  assert.match(seen[1].args.at(-1), /Keep going:/);
+  assert.match(reply, /All finished\./);
+  assert.match(reply, /Stopped without asking/);
+});
+
+test('a locally transcribed voice note reaches the hermes chat', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-voice-'));
+  const sent = [];
+  const seen = [];
+  const bridge = createBridge({
+    values: {
+      AGENT_CLI: 'hermes',
+      TELEGRAM_CHAT_ID: '4242',
+      AGENT_REPO: repo,
+      QUEUE_REPO: repo,
+      QUEUE_FILE: 'QUEUE.md',
+      KEEP_GOING_NUDGES: '0',
+    },
+    telegram: {
+      async send(text) {
+        sent.push(text);
+        return { ok: true, result: { message_id: 11 } };
+      },
+      async edit() {
+        return { ok: true };
+      },
+      async typing() {
+        return { ok: true };
+      },
+      async downloadFile() {
+        return { ok: true, content: Buffer.from('fake-ogg'), filename: 'voice.ogg' };
+      },
+    },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+    transcribe: async () => ({ ok: true, text: 'what is in the readme file?' }),
+  });
+  bridge.ctx.runCline = async (payload) => {
+    seen.push(payload);
+    return { ok: true, exitCode: 0, output: streamOutput({ text: 'The readme says hello.' }) };
+  };
+  await bridge.dispatchUpdate({
+    update_id: 77,
+    message: {
+      message_id: 78,
+      chat: { id: 4242, type: 'private' },
+      voice: { file_id: 'v1', mime_type: 'audio/ogg' },
+    },
+  });
+  for (let i = 0; i < 50 && !sent.length; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].command, 'hermes');
+  assert.match(seen[0].args.at(-1), /what is in the readme file/);
+  assert.ok(sent.some((line) => /The readme says hello\./.test(line)));
 });

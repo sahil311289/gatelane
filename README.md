@@ -198,8 +198,14 @@ with a short recap. Chat sessions also run Cline's deterministic `basic` compact
 and cap each model call's output tokens, so a single long turn cannot grow without
 bound. CLI task and CLI chat runs get the same ceiling: Cline CLI has no
 `--max-tokens` flag, so the bridge writes `maxTokens` into Cline's provider settings
-file on start (`CLI_MAX_OUTPUT_TOKENS`). Voice notes are handled separately, on this
-machine - see [Voice notes](#voice-notes-transcribed-on-this-machine).
+file on start (`CLI_MAX_OUTPUT_TOKENS`). With `AGENT_CLI=hermes` the same harness
+runs the agent: the rule digest and ledger are in the prompt, Hermes is told about the
+same batched tool runner, chat listens to `stream-json` for tool steps and token usage
+and rotates with a compacted handoff at `SESSION_MAX_TURNS`/`SESSION_MAX_INPUT_TOKENS`,
+keep-going nudges continue a stopped turn on the same Hermes session, and
+`--ignore-rules` keeps Hermes from loading `AGENTS.md` a second time. Voice notes are
+handled separately, on this machine, for either agent - see
+[Voice notes](#voice-notes-transcribed-on-this-machine).
 
 ## The rules are yours to set
 
@@ -224,7 +230,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed and can be continued with `continue` |
 | `MODEL_ORDER` | `openrouter` | provider fallback order (`openrouter`, `local`, `local,openrouter`). A provider that fails is skipped while it cools down and the next one answers: a 429/5xx waits longer each time up to half an hour, a refused key rests for an hour and says which |
 | `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
-| `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh Cline session with a handoff note; `0` never rotates |
+| `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh session (Cline hub or Hermes) with a handoff note; `0` never rotates |
 | `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; after three mid-turn rotations the fresh session finishes the turn with Cline compaction; `0` disables |
 | `CHAT_MAX_OUTPUT_TOKENS` | `16000` | cap per chat model call, covering reasoning tokens too; `0` = model default |
 | `CLI_MAX_OUTPUT_TOKENS` | `16000` | cap per Cline CLI model call, applied to the provider settings file on bridge start; `0` = model default |
@@ -363,8 +369,8 @@ The transcript is dispatched like typed text:
   `sort the queue`, `ship it` / `merge this`, `stop`, `retry`, `show the diff`,
   `show the latest logs`, `usage`, `list bridges`, `show changed files`, `show rules`,
   `help` / `commands`, `new session`, `compact`.
-- Anything else is the message for the model, on that bot's own Cline session, the same
-  as typing it.
+- Anything else is the message for the model, on that bot's own session (Cline hub or
+  Hermes chat), the same as typing it.
 
 The polite forms are the point: "show me the approved tasks please" becomes `approved`,
 and "delete task 3" becomes `delete 3` without an agent turn eating it.

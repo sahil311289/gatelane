@@ -59,10 +59,12 @@ export function buildHermesArgs({
   const args = [];
   if (sessionName) {
     args.push('chat');
-    // Hermes refuses model/provider/reasoning overrides with a named session
-    // (creation overrides are unsupported on the resume path). Chat uses the
-    // Hermes config the wizard points at the same model and provider.
-    args.push('--continue', sessionName, '--create-if-missing', '--oneshot', '-Q');
+    // The bridge already carries the rules, ledger and task in the prompt, and
+    // Hermes would inject AGENTS.md/memory again. Skip that copy so tokens are
+    // not paid twice. Hermes also refuses model/provider/reasoning overrides
+    // with a named session (creation overrides are unsupported on resume), so
+    // chat uses the Hermes config the wizard points at the same model/provider.
+    args.push('--ignore-rules', '--continue', sessionName, '--create-if-missing', '--oneshot', '-Q', '--format', 'stream-json');
     args.push(...extraArgs);
     args.push('-q', full);
     return args;
@@ -72,16 +74,25 @@ export function buildHermesArgs({
   if (baseUrl) args.push('--base-url', baseUrl);
   if (thinking) args.push('--reasoning', thinking);
   if (usageFile) args.push('--usage-file', usageFile);
-  args.push('--yolo');
+  // The prompt already has the rulebook digest and working state; do not let
+  // Hermes load AGENTS.md/memory a second time.
+  args.push('--ignore-rules', '--yolo');
   args.push(...extraArgs);
   args.push('-z', full);
   return args;
 }
 
-// `hermes -z` prints only the final answer on stdout. The chat form runs with
-// -Q the same way; a session_id trailer is stripped if a Hermes build writes it
-// to stdout too.
-export function hermesSpeech(output) {
+const EMPTY_USAGE = {
+  ok: false,
+  inputTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+  peakInputTokens: 0,
+  cost: 0,
+  calls: 0,
+};
+
+function plainHermesSpeech(output) {
   const lines = String(output ?? '').split('\n');
   const kept = [];
   for (const line of lines) {
@@ -90,6 +101,65 @@ export function hermesSpeech(output) {
     kept.push(line);
   }
   return kept.join('\n').trim();
+}
+
+// `hermes chat --format stream-json` prints one event per line: tool_use as the
+// agent works, text as it answers, and a final result carrying the answer and
+// token counts. Plain `hermes -z` prints only the final answer on stdout.
+export function parseHermesStream(output) {
+  const events = [];
+  for (const raw of String(output ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') events.push(parsed);
+    } catch {
+      // not a stream event
+    }
+  }
+  if (!events.length) {
+    return { stream: false, speech: plainHermesSpeech(output), tools: [], sawTool: false, usage: { ...EMPTY_USAGE } };
+  }
+  const texts = [];
+  const tools = [];
+  let resultText = '';
+  let usage = { ...EMPTY_USAGE };
+  for (const event of events) {
+    if (event.type === 'tool_use') {
+      const name = String(event.name ?? event.toolName ?? '').trim();
+      if (name) tools.push(name);
+      continue;
+    }
+    if (event.type === 'text' && typeof event.text === 'string') {
+      texts.push(event.text);
+      continue;
+    }
+    if (event.type === 'result') {
+      if (typeof event.text === 'string') resultText = event.text;
+      const tokens = event.tokens && typeof event.tokens === 'object' ? event.tokens : {};
+      const input = Number(tokens.input ?? event.input_tokens ?? 0) || 0;
+      const output = Number(tokens.output ?? event.output_tokens ?? 0) || 0;
+      const calls = Number(event.api_calls ?? event.calls ?? 0) || 0;
+      if (input || output || calls) {
+        usage = {
+          ok: true,
+          inputTokens: input,
+          outputTokens: output,
+          reasoningTokens: Number(tokens.reasoning ?? event.reasoning_tokens ?? 0) || 0,
+          peakInputTokens: input,
+          cost: Number(event.estimated_cost_usd ?? event.cost ?? event.cost_usd ?? 0) || 0,
+          calls: calls || 1,
+        };
+      }
+    }
+  }
+  const speech = (resultText || texts.join('')).trim() || plainHermesSpeech(output);
+  return { stream: true, speech, tools, sawTool: tools.length > 0, usage };
+}
+
+export function hermesSpeech(output) {
+  return parseHermesStream(output).speech;
 }
 
 export function parseHermesUsage(raw) {

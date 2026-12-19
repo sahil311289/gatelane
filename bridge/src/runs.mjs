@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { compactHistory, emptyLedger, ledgerBlock, ledgerEntry, readLedger, recordLedger, rulesDigest, tokenSavingsEnabled, toolRunnerNote } from './efficiency.mjs';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
-import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath } from './hermes.mjs';
+import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath, parseHermesStream } from './hermes.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { collectEvidence, evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
 import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
@@ -118,6 +118,31 @@ function hermesSessionFor(ctx, key) {
   entry.signature = signature;
   ctx.state.hermesSessions[key] = entry;
   return entry.name;
+}
+
+// Same rotation the Cline hub does: a fresh Hermes session with a compact
+// handoff, so a long chat does not re-send its whole transcript every turn.
+function rotateHermesSession(ctx, key, why) {
+  const base = hermesSessionName(ctx?.values ?? {}, key);
+  const signature = sessionSignature(ctx.values ?? {});
+  if (!ctx.state) return;
+  if (!ctx.state.hermesSessions || typeof ctx.state.hermesSessions !== 'object' || Array.isArray(ctx.state.hermesSessions)) {
+    ctx.state.hermesSessions = {};
+  }
+  ctx.state.hermesSessions[key] = { name: `${base}-${Date.now().toString(36)}`, signature };
+  if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};
+  ctx.state.sessionTurns[key] = 0;
+  if (!ctx.state.sessionUsage || typeof ctx.state.sessionUsage !== 'object') ctx.state.sessionUsage = {};
+  ctx.state.sessionUsage[key] = blankUsage();
+  ctx.log?.(why);
+}
+
+// Recent chat for a fresh Hermes session, inside the token-savings budget when
+// savings are on.
+function hermesHandoff(ctx) {
+  return tokenSavingsEnabled(ctx.values ?? {})
+    ? compactHistory(ctx.state?.chat, { budget: 220 })
+    : recentHandoff(ctx.state);
 }
 
 export function clineCompaction(values = {}) {
@@ -1024,15 +1049,60 @@ const MODEL_FETCH_TRIES = 3;
 // allowed to finish the turn; Cline's own compaction keeps its context bounded.
 const MAX_CONTEXT_ROTATIONS = 3;
 
-async function runCliChat(ctx, text) {
+async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
   const { values } = ctx;
   const sleep = sleepOf(ctx);
   const minutes = chatTimeoutMinutes(values);
-  const prompt = String(text ?? '').trim();
   const backend = agentBackend(values);
   const hermes = backend === 'hermes';
   const key = chatKey(ctx);
+  let prompt = String(text ?? '').trim();
+  if (hermes && ctx.state) {
+    const maxTurns = sessionMaxTurns(values);
+    const turns = Number(ctx.state.sessionTurns?.[key] ?? 0);
+    const maxInput = sessionMaxInputTokens(values);
+    const usage = ctx.state.sessionUsage?.[key];
+    const overInput = maxInput > 0 && Number(usage?.maxInputTokens ?? 0) >= maxInput;
+    const overTurns = maxTurns > 0 && turns >= maxTurns;
+    if (overInput || overTurns) {
+      rotateHermesSession(
+        ctx,
+        key,
+        overInput
+          ? `hermes session context reached ${usage.maxInputTokens} input tokens (cap ${maxInput}); starting a fresh one`
+          : `hermes session reached ${maxTurns} turns; starting a fresh one`,
+      );
+      prompt = continueAfterRotate(prompt, hermesHandoff(ctx));
+    }
+  }
+  const noteHermesTurn = () => {
+    if (!hermes || !ctx.state) return;
+    if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};
+    ctx.state.sessionTurns[key] = (Number(ctx.state.sessionTurns[key]) || 0) + 1;
+    if (ctx.values) saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+  };
   for (let attempt = 1; attempt <= MODEL_FETCH_TRIES; attempt++) {
+    let streamBuffer = '';
+    const onOutput = hermes
+      ? (chunk) => {
+          streamBuffer += String(chunk ?? '');
+          let newline;
+          while ((newline = streamBuffer.indexOf('\n')) >= 0) {
+            const line = streamBuffer.slice(0, newline).trim();
+            streamBuffer = streamBuffer.slice(newline + 1);
+            if (!line.startsWith('{')) continue;
+            try {
+              const event = JSON.parse(line);
+              if (event?.type !== 'tool_use') continue;
+              const name = String(event.name ?? event.toolName ?? 'tool').trim() || 'tool';
+              if (flags) flags.sawTool = true;
+              live?.tool?.(name);
+            } catch {
+              // a partial or non-event line
+            }
+          }
+        }
+      : undefined;
     const args = hermes
       ? (ctx.buildArgs ?? buildHermesArgs)(
           hermesOptions(values, prompt, {
@@ -1055,15 +1125,18 @@ async function runCliChat(ctx, text) {
       timeoutMs: minutes * 60_000,
       mergeStderr: !hermes,
       env: hermes ? hermesEnv(values) : process.env,
+      onOutput,
       onChild: (child) => {
         if (ctx.state) ctx.state.childKill = () => child.kill('SIGTERM');
       },
     });
+    const stream = hermes ? parseHermesStream(run.output) : null;
+    if (stream?.sawTool && flags) flags.sawTool = true;
     const cliUsage = hermes
-      ? { ok: false, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, peakInputTokens: 0, cost: 0, calls: 0 }
+      ? stream.usage
       : extractCliUsage(run.output);
     if (cliUsage.ok) recordCliSessionUsage(ctx.state, chatKey(ctx), cliUsage);
-    const speech = hermes ? hermesSpeech(run.output) : agentSpeech(run.output);
+    const speech = hermes ? stream.speech : agentSpeech(run.output);
     const failure = speech || run.error || '';
     if (modelFetchReset(failure)) {
       if (attempt < MODEL_FETCH_TRIES) {
@@ -1072,8 +1145,10 @@ async function runCliChat(ctx, text) {
         await sleep(wait);
         continue;
       }
+      noteHermesTurn();
       return 'The model connection dropped before the answer arrived. Send that again.';
     }
+    noteHermesTurn();
     if (speech) return speech;
     return run.ok
       ? 'The model finished without a reply of its own.'
@@ -1565,7 +1640,9 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null } = 
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
   const live = liveReply(ctx.telegram, { replyTo: Number(replyTo) || 0 });
   const limit = keepGoingLimit(ctx.values);
-  const viaHub = agentBackend(ctx.values) !== 'hermes' && !(ctx.skipHub ?? Boolean(ctx.runCline));
+  const viaHermes = agentBackend(ctx.values) === 'hermes';
+  const viaHub = !viaHermes && !(ctx.skipHub ?? Boolean(ctx.runCline));
+  const keepsGoing = viaHub || viaHermes;
   const flags = { sawTool: false, attachments: attachments ?? null };
   let nudges = 0;
   let waiting = false;
@@ -1600,14 +1677,14 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null } = 
     const clean = speech ? stripWaiting(speech) : '';
     waiting = asksForUser(speech) || asksAQuestion(clean);
     if (cancelled) last = '';
-    else if (speech == null) last = await runCliChat(ctx, current);
+    else if (speech == null) last = await runCliChat(ctx, current, { live, flags });
     else last = clean || 'The model finished without a reply of its own.';
     let next = String(ctx.state?.pendingSteer ?? '').trim();
     if (ctx.state) ctx.state.pendingSteer = '';
     // A turn that did work and then stopped without asking anything is continued,
     // on the same session, until it either asks or runs out of allowance. A local
     // model is free, so there the allowance is unlimited.
-    if (!next && viaHub && speech && flags.sawTool && !waiting && !cancelled && nudges < limit) {
+    if (!next && keepsGoing && (speech || last) && flags.sawTool && !waiting && !cancelled && nudges < limit) {
       nudges += 1;
       ctx.log?.(`reply asked nothing; keeping it going (${Number.isFinite(limit) ? `${nudges}/${limit}` : `nudge ${nudges}`})`);
       next = keepGoingPrompt();
@@ -1615,7 +1692,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null } = 
     }
     pending = next;
   }
-  const handedBack = viaHub && !waiting && !cancelled && Number.isFinite(limit) && nudges >= limit && limit > 0;
+  const handedBack = keepsGoing && !waiting && !cancelled && Number.isFinite(limit) && nudges >= limit && limit > 0;
   if (handedBack) last = `${last}\n\n${handedBackNote}`.trim();
   if (cancelled && !last) last = '';
   if (!cancelled && !failed && last) rememberChat(ctx, text, last);
