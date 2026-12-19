@@ -57,7 +57,7 @@ export function ruleLead(line, max = 130) {
 // The rulebook as headings plus the lead of each rule, cut to the budget. Every
 // line is a rule's own words. When the whole rulebook already fits, it is sent
 // untouched.
-export function rulesDigest(rules, { budget = 900 } = {}) {
+export function rulesDigest(rules, { budget = 900, where = '.clinerules' } = {}) {
   const text = String(rules ?? '');
   if (!text.trim()) return '';
   if (estimateTokens(text) <= budget) return text.trim();
@@ -86,8 +86,8 @@ export function rulesDigest(rules, { budget = 900 } = {}) {
   }
   if (!out.length) return text.trim();
   const tail = dropped
-    ? `(${dropped} more rules, and the details behind these, are in the repo's .clinerules — read that file when a rule matters.)`
-    : "(The full rulebook is the repo's .clinerules — read that file when a rule matters.)";
+    ? `(${dropped} more rules, and the details behind these, are in the repo's ${where} — read that file when a rule matters.)`
+    : `(The full rulebook is the repo's ${where} — read that file when a rule matters.)`;
   out.push('', tail);
   return out.join('\n');
 }

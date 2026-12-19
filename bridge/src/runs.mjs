@@ -114,6 +114,10 @@ function hermesSessionFor(ctx, key) {
   if (typeof entry === 'string') entry = { name: entry, signature: '' };
   if (!entry || !entry.name || (entry.signature && entry.signature !== signature)) {
     entry = { name: `${base}-${Date.now().toString(36)}`, signature };
+    if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};
+    ctx.state.sessionTurns[key] = 0;
+    if (!ctx.state.sessionUsage || typeof ctx.state.sessionUsage !== 'object') ctx.state.sessionUsage = {};
+    ctx.state.sessionUsage[key] = blankUsage();
   }
   entry.signature = signature;
   ctx.state.hermesSessions[key] = entry;
@@ -526,7 +530,7 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   }));
   const prompt = buildPrompt({
     task: parts.summarized ? `${parts.short}\n\n${parts.full}` : entry.text,
-    rules: lean ? rulesDigest(ruleText) : ruleText,
+    rules: lean ? rulesDigest(ruleText, { where: agentBackend(values) === 'hermes' ? '.clinerules/AGENTS.md' : '.clinerules' }) : ruleText,
     queueFile: values.QUEUE_FILE || 'README.md',
     branch,
     evidenceDir: evidence.dir,
@@ -1072,7 +1076,24 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
           ? `hermes session context reached ${usage.maxInputTokens} input tokens (cap ${maxInput}); starting a fresh one`
           : `hermes session reached ${maxTurns} turns; starting a fresh one`,
       );
-      prompt = continueAfterRotate(prompt, hermesHandoff(ctx));
+      // Same handoff the Cline hub uses: an LLM summary of the compacted
+      // recent chat when a model is available, the compact longest-kept turns
+      // otherwise. The fresh session starts with enough context to continue.
+      const handoff = await buildHandoff(ctx).catch(() => hermesHandoff(ctx));
+      prompt = continueAfterRotate(prompt, handoff);
+    }
+  }
+  let chatSystem = chatInstruction(values);
+  if (hermes) {
+    // --ignore-rules skips Hermes's own AGENTS.md/memory injection so the
+    // rulebook is not paid for twice. Put the repo rules back into the chat
+    // prompt, as a digest when savings are on, so chat still follows them.
+    const ruleText = await readRules(values, ctx).catch(() => '');
+    if (ruleText.trim()) {
+      const shown = tokenSavingsEnabled(values)
+        ? rulesDigest(ruleText, { where: '.clinerules/AGENTS.md' })
+        : ruleText;
+      chatSystem = `${chatSystem}\n\n# Project rules (from .clinerules/AGENTS.md)\n${shown}`;
     }
   }
   const noteHermesTurn = () => {
@@ -1107,7 +1128,7 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
       ? (ctx.buildArgs ?? buildHermesArgs)(
           hermesOptions(values, prompt, {
             timeoutMinutes: minutes,
-            system: chatInstruction(values),
+            system: chatSystem,
             sessionName: hermesSessionFor(ctx, key),
           }),
         )

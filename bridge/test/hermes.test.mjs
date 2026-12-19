@@ -429,3 +429,40 @@ test('a locally transcribed voice note reaches the hermes chat', async () => {
   assert.match(seen[0].args.at(-1), /what is in the readme file/);
   assert.ok(sent.some((line) => /The readme says hello\./.test(line)));
 });
+
+test('hermes chat gets the repo rules as a digest, since --ignore-rules skips Hermes auto-load', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-chat-rules-'));
+  await mkdir(join(repo, '.git'));
+  await writeFile(join(repo, '.clinerules'), LONG_RULES);
+  await writeFile(join(repo, 'AGENTS.md'), `# Agent rules\n${LONG_RULES}`);
+  const run = async (values) => {
+    const seen = [];
+    const ctx = {
+      values: {
+        AGENT_CLI: 'hermes',
+        AGENT_REPO: repo,
+        TELEGRAM_CHAT_ID: '42',
+        OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+        KEEP_GOING_NUDGES: '0',
+        ...values,
+      },
+      state: {},
+      telegram: null,
+      log: () => {},
+      runCline: async (payload) => {
+        seen.push(payload);
+        return { ok: true, exitCode: 0, output: streamOutput({ text: 'ok' }) };
+      },
+    };
+    await (await runOneOff({ ctx, text: 'what are the rules?' })).follow();
+    return seen[0].args.at(-1);
+  };
+  const lean = await run({ TOKEN_SAVINGS: 'on' });
+  assert.match(lean, /# Project rules \(from \.clinerules\/AGENTS\.md\)/);
+  assert.match(lean, /Rule 0: Do the thing number 0/);
+  assert.doesNotMatch(lean, /EXPLANATION_MARKER/, 'the digest drops the rule explanations');
+  assert.match(lean, /\.clinerules\/AGENTS\.md — read that file when a rule matters/);
+
+  const full = await run({ TOKEN_SAVINGS: 'off' });
+  assert.match(full, /EXPLANATION_MARKER/, 'savings off keeps the whole rulebook');
+});
