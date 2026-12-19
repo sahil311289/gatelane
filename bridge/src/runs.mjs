@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { compactHistory, emptyLedger, ledgerBlock, ledgerEntry, readLedger, recordLedger, rulesDigest, tokenSavingsEnabled, toolRunnerNote } from './efficiency.mjs';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
+import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath } from './hermes.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { collectEvidence, evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
 import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
@@ -37,14 +38,18 @@ const TOOL_RUNNER = fileURLToPath(new URL('./toolrun.mjs', import.meta.url));
 export async function readRules(values, ctx) {
   if (ctx.readRules) return ctx.readRules(values);
   const repos = workRepos(values);
+  const files = agentBackend(values) === 'hermes' ? ['.clinerules', 'AGENTS.md'] : ['.clinerules'];
   const chunks = [];
   for (const repo of repos) {
-    try {
-      const text = await readFile(join(repo, '.clinerules'), 'utf8');
-      if (!text.trim()) continue;
-      chunks.push(repos.length > 1 ? `# ${basename(repo)}\n${text.trim()}` : text);
-    } catch {
-      // a repo with no rules file is normal
+    for (const file of files) {
+      try {
+        const text = await readFile(join(repo, file), 'utf8');
+        if (!text.trim()) continue;
+        const label = repos.length > 1 ? `${basename(repo)}/${file}` : file;
+        chunks.push(`# ${label}\n${text.trim()}`);
+      } catch {
+        // a repo with no rules file is normal
+      }
     }
   }
   return chunks.join('\n\n');
@@ -74,6 +79,45 @@ function clineOptions(values, prompt, { timeoutMinutes } = {}) {
     json: values.CLINE_JSON !== 'false',
     extraArgs: (values.CLINE_EXTRA_ARGS || '').split(' ').filter(Boolean),
   };
+}
+
+function hermesOptions(values, prompt, { timeoutMinutes, sessionName = '', usageFile = '', system = '' } = {}) {
+  const minutes = Number(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES ?? 45) || 45;
+  const local = String(values.MODEL_ORDER || 'openrouter').split(',').map((part) => part.trim())[0] === 'local';
+  const provider = values.CLINE_PROVIDER || (local ? 'custom' : 'openrouter');
+  return {
+    prompt,
+    model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '',
+    provider,
+    baseUrl: provider === 'custom' ? values.LOCAL_LLM_BASE_URL || '' : '',
+    system,
+    thinking: hermesReasoning(values),
+    sessionName,
+    usageFile,
+    extraArgs: (values.HERMES_EXTRA_ARGS || values.CLINE_EXTRA_ARGS || '').split(' ').filter(Boolean),
+  };
+}
+
+// A chat's Hermes session name is stored the first time it is used, so /new
+// throws it away and the next message starts a clean Hermes session. A model or
+// reasoning change starts a fresh session too, because Hermes binds the launch
+// policy to a resumed session. Without state (CLI runs, tests) the name is
+// derived from the bot token and chat id.
+function hermesSessionFor(ctx, key) {
+  const base = hermesSessionName(ctx?.values ?? {}, key);
+  if (!ctx?.state) return base;
+  if (!ctx.state.hermesSessions || typeof ctx.state.hermesSessions !== 'object' || Array.isArray(ctx.state.hermesSessions)) {
+    ctx.state.hermesSessions = {};
+  }
+  const signature = sessionSignature(ctx.values ?? {});
+  let entry = ctx.state.hermesSessions[key];
+  if (typeof entry === 'string') entry = { name: entry, signature: '' };
+  if (!entry || !entry.name || (entry.signature && entry.signature !== signature)) {
+    entry = { name: `${base}-${Date.now().toString(36)}`, signature };
+  }
+  entry.signature = signature;
+  ctx.state.hermesSessions[key] = entry;
+  return entry.name;
 }
 
 export function clineCompaction(values = {}) {
@@ -485,18 +529,27 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   if (state) state.clearActiveOnDone = true;
   const progress = taskProgress(ctx, parts.short || entry.text);
 
+  const backend = agentBackend(values);
+  const hermes = backend === 'hermes';
+  const usageFile = hermes ? hermesUsagePath() : '';
+  const args = hermes
+    ? (ctx.buildArgs ?? buildHermesArgs)(hermesOptions(values, prompt, { usageFile }))
+    : (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt));
   const run = await (ctx.runCline ?? runCline)({
-    args: (ctx.buildArgs ?? buildClineArgs)(clineOptions(values, prompt)),
+    args,
     cwd: workspaceCwd(values),
-    command: values.CLINE_COMMAND || 'cline',
+    command: agentCommand(values, backend),
+    label: backend,
     timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
+    mergeStderr: !hermes,
+    env: hermes ? hermesEnv(values) : process.env,
     onOutput: (chunk) => progress.output(chunk),
     onChild: (child) => {
       if (state) state.childKill = () => child.kill('SIGTERM');
     },
   });
   if (state) state.childKill = null;
-  const cliUsage = extractCliUsage(run.output);
+  const cliUsage = hermes ? await extractHermesUsage(usageFile) : extractCliUsage(run.output);
   if (cliUsage.ok) recordTaskUsage(ctx.state, cliUsage);
 
   const gate = await runGates(values, ctx);
@@ -634,7 +687,7 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     const tail = tailOutput(gate.output, 12);
     if (tail) lines.push('', 'Gate output:', '```', tail.slice(0, 1500), '```');
   }
-  const summary = agentSpeech(run.output).trim();
+  const summary = (hermes ? hermesSpeech(run.output) : agentSpeech(run.output)).trim();
   if (summary) {
     lines.push('', summary.length > 1500 ? `${summary.slice(0, 1500)}\n… (full log: logs)` : summary);
   }
@@ -976,24 +1029,41 @@ async function runCliChat(ctx, text) {
   const sleep = sleepOf(ctx);
   const minutes = chatTimeoutMinutes(values);
   const prompt = String(text ?? '').trim();
+  const backend = agentBackend(values);
+  const hermes = backend === 'hermes';
+  const key = chatKey(ctx);
   for (let attempt = 1; attempt <= MODEL_FETCH_TRIES; attempt++) {
+    const args = hermes
+      ? (ctx.buildArgs ?? buildHermesArgs)(
+          hermesOptions(values, prompt, {
+            timeoutMinutes: minutes,
+            system: chatInstruction(values),
+            sessionName: hermesSessionFor(ctx, key),
+          }),
+        )
+      : (ctx.buildArgs ?? buildClineArgs)({
+          ...clineOptions(values, prompt, { timeoutMinutes: minutes }),
+          system: chatInstruction(values),
+          thinking: reasoningEffort(values),
+          act: true,
+        });
     const run = await (ctx.runCline ?? runCline)({
-      args: (ctx.buildArgs ?? buildClineArgs)({
-        ...clineOptions(values, prompt, { timeoutMinutes: minutes }),
-        system: chatInstruction(values),
-        thinking: reasoningEffort(values),
-        act: true,
-      }),
+      args,
       cwd: sessionCwd(values),
-      command: values.CLINE_COMMAND || 'cline',
+      command: agentCommand(values, backend),
+      label: backend,
       timeoutMs: minutes * 60_000,
+      mergeStderr: !hermes,
+      env: hermes ? hermesEnv(values) : process.env,
       onChild: (child) => {
         if (ctx.state) ctx.state.childKill = () => child.kill('SIGTERM');
       },
     });
-    const cliUsage = extractCliUsage(run.output);
+    const cliUsage = hermes
+      ? { ok: false, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, peakInputTokens: 0, cost: 0, calls: 0 }
+      : extractCliUsage(run.output);
     if (cliUsage.ok) recordCliSessionUsage(ctx.state, chatKey(ctx), cliUsage);
-    const speech = agentSpeech(run.output);
+    const speech = hermes ? hermesSpeech(run.output) : agentSpeech(run.output);
     const failure = speech || run.error || '';
     if (modelFetchReset(failure)) {
       if (attempt < MODEL_FETCH_TRIES) {
@@ -1495,7 +1565,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null } = 
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
   const live = liveReply(ctx.telegram, { replyTo: Number(replyTo) || 0 });
   const limit = keepGoingLimit(ctx.values);
-  const viaHub = !(ctx.skipHub ?? Boolean(ctx.runCline));
+  const viaHub = agentBackend(ctx.values) !== 'hermes' && !(ctx.skipHub ?? Boolean(ctx.runCline));
   const flags = { sawTool: false, attachments: attachments ?? null };
   let nudges = 0;
   let waiting = false;

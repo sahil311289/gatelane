@@ -582,6 +582,7 @@ async function newSessionReply({ ctx }) {
     if (ctx.state.sessionSignatures) delete ctx.state.sessionSignatures[key];
     if (ctx.state.sessionTurns) ctx.state.sessionTurns[key] = 0;
     if (ctx.state.sessionUsage) delete ctx.state.sessionUsage[key];
+    if (ctx.state.hermesSessions) delete ctx.state.hermesSessions[key];
     if (Array.isArray(ctx.state.chat)) ctx.state.chat = [];
     if (ctx.state.clineSessionId) ctx.state.clineSessionId = '';
   }
@@ -624,6 +625,7 @@ async function usageReply({ ctx }) {
   const maxTurns = sessionMaxTurns(ctx.values);
   const maxInput = sessionMaxInputTokens(ctx.values);
   const lines = [
+    `agent: ${String(ctx.values.AGENT_CLI ?? '').trim().toLowerCase() === 'hermes' ? 'hermes' : 'cline'}`,
     `model: ${model}`,
     `reasoning effort: ${reasoningEffort(ctx.values)}`,
     `sort model: ${ctx.values.OPENROUTER_SORT_MODEL || model} (reasoning off)`,

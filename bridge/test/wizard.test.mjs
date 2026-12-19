@@ -850,3 +850,51 @@ async function githubCheckout(parent, folder, slug, url = `https://github.com/${
   await writeFile(join(path, '.git', 'config'), `[remote "origin"]\n\turl = ${url}\n`);
   return path;
 }
+
+test('the wizard can pick Hermes, sets it up and saves AGENT_CLI=hermes', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const hermesCalls = [];
+  const installed = [];
+  const runCommand = (cmd, args, opts = {}) => {
+    if (cmd === 'which' || cmd === 'where') {
+      const name = args[0];
+      installed.push(name);
+      return { status: 0, stdout: `/Users/sam/.local/bin/${name}\n`, stderr: '' };
+    }
+    if (String(cmd).includes('hermes')) {
+      hermesCalls.push([cmd, ...args]);
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+  };
+  const prompter = scripted([
+    ['Which agent CLI should Gatelane run?', 'hermes'],
+    ['Token', '123456789:AAHsecret'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', 'sk-or-secret-key-123456'],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    runCommand,
+  });
+  assert.equal(result.written, true, prompter.asked.join('\n'));
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.AGENT_CLI, 'hermes');
+  assert.equal(values.HERMES_COMMAND, 'hermes');
+  assert.equal(values.CLINE_COMMAND, undefined);
+  assert.ok(installed.includes('hermes'), 'the wizard looks for the hermes binary');
+  assert.ok(!installed.includes('cline'), 'the wizard does not require cline when Hermes is picked');
+  assert.deepEqual(hermesCalls, [
+    ['hermes', 'config', 'set', 'model.provider', 'openrouter'],
+    ['hermes', 'config', 'set', 'model.default', DEFAULT_MODEL],
+  ]);
+  const infos = prompter.asked.join('\n');
+  assert.match(infos, /passes OPENROUTER_API_KEY from \.env to Hermes/);
+});

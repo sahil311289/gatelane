@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
 import { applyCliMaxTokens, cliMaxOutputTokens } from './cli-config.mjs';
+import { agentBackend, agentCommand } from './hermes.mjs';
 import { transcribeVoiceFile, voiceCommand } from './voice.mjs';
 import { gatelaneHome } from './instances.mjs';
 import { acquireBotLock, releaseBotLock } from './lock.mjs';
@@ -700,14 +701,18 @@ export async function main() {
   log(
     `model ${values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '(not set)'} · reasoning ${reasoningEffort(values)} · session rotates after ${sessionMaxTurns(values) || 'no'} turns`,
   );
-  const cliCap = await applyCliMaxTokens({
-    provider: values.CLINE_PROVIDER || 'openrouter',
-    maxTokens: cliMaxOutputTokens(values),
-  });
-  if (cliCap.changed) {
-    log(`cline cli output cap set to ${cliMaxOutputTokens(values)} tokens per call (${cliCap.path})`);
-  } else if (!cliCap.ok) {
-    log(`could not set the cline cli output cap: ${cliCap.error}`);
+  if (agentBackend(values) === 'hermes') {
+    log(`agent hermes (${agentCommand(values)})`);
+  } else {
+    const cliCap = await applyCliMaxTokens({
+      provider: values.CLINE_PROVIDER || 'openrouter',
+      maxTokens: cliMaxOutputTokens(values),
+    });
+    if (cliCap.changed) {
+      log(`cline cli output cap set to ${cliMaxOutputTokens(values)} tokens per call (${cliCap.path})`);
+    } else if (!cliCap.ok) {
+      log(`could not set the cline cli output cap: ${cliCap.error}`);
+    }
   }
   const stop = installShutdown({ bridge, telegram: bridge.ctx.telegram, log, lockPath: lock.path });
   const stopChecking = scheduleLicenseCheck({

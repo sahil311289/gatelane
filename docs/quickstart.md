@@ -7,7 +7,7 @@ page is what it is doing, for when you want to see the pieces.
 
 - Node 20 or newer (`node --version`)
 - git, and a repo you want worked on
-- the Cline CLI: `npm i -g cline` (or `brew install cline`), then `cline --version`
+- an agent CLI: either Cline (`npm i -g cline`, or `brew install cline`) or Hermes (`hermes --version`; see hermes-agent.nousresearch.com/docs). The wizard asks which one to run and checks it.
 - a Telegram account
 - either an OpenRouter key or a machine that can run a local model
 
@@ -28,7 +28,7 @@ Ten questions, each checked before it is saved:
 
 | Step | What it asks | How it is checked |
 |---|---|---|
-| 1 | node, git, cline on PATH | it looks for them |
+| 1 | node, git, and Cline or Hermes on PATH | asks which agent CLI, then looks for it |
 | 2 | bot token | `getMe`, and it shows the bot's username |
 | 3 | your chat id | reads your next message from `getUpdates`, or you type it |
 | 4 | the repo to work in | a local path only; must already be a git repo (Gatelane never clones the work repo, so no git auth is involved) |

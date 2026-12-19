@@ -80,7 +80,7 @@ make wizard        # or: node scripts/wizard.mjs
 
 The wizard asks for, in this order, and verifies each one:
 
-1. **Node, git and `cline`** - checks the three tools are on your PATH.
+1. **Node, git and the agent CLI** - asks whether to run Cline or Hermes, then checks it and the tools are on your PATH.
 2. **Telegram bot token** - calls `getMe`, so a typo is caught immediately and
    you see the bot's username before moving on.
 3. **Your chat id** - you send your bot any message, the wizard reads it from

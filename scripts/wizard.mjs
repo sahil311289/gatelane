@@ -74,6 +74,35 @@ function commandPath(name, runCommand = spawnSync) {
   return String(out.stdout ?? '').split('\n')[0].trim();
 }
 
+// Point the installed Hermes CLI at the model this bridge was just configured
+// with. The API key stays in .env and is passed to the child process at run
+// time, so it is never copied into another file.
+async function setupHermesAgent({ prompter, values, runCommand }) {
+  const command = String(values.HERMES_COMMAND || 'hermes').trim() || 'hermes';
+  const order = String(values.MODEL_ORDER || 'openrouter').split(',').map((part) => part.trim()).filter(Boolean);
+  const provider = order[0] === 'local' ? '' : values.CLINE_PROVIDER || 'openrouter';
+  const model = values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '';
+  const sets = [];
+  if (provider) sets.push(['provider', 'model.provider', provider]);
+  if (model) sets.push(['model', 'model.default', model]);
+  for (const [label, key, value] of sets) {
+    let result;
+    try {
+      result = runCommand(command, ['config', 'set', key, value], { encoding: 'utf8' });
+    } catch (error) {
+      result = { status: 1, stderr: error?.message ?? String(error) };
+    }
+    if (result?.status === 0) prompter.ok(`Hermes ${label} set to ${value}.`);
+    else {
+      const detail = String(result?.stderr || result?.stdout || '').trim();
+      prompter.warn(`Could not set Hermes ${key}${detail ? `: ${detail.split('\n')[0]}` : ''}.`);
+    }
+  }
+  if (values.OPENROUTER_API_KEY) {
+    prompter.info('The bridge passes OPENROUTER_API_KEY from .env to Hermes on every run.');
+  }
+}
+
 export async function runWizard({
   prompter,
   fetchImpl = fetch,
@@ -123,24 +152,46 @@ export async function runWizard({
   prompter.line(dim(`  Writing ${envPath}`));
 
   // 1. tools ---------------------------------------------------------------
-  prompter.step(1, STEPS, 'The three tools');
+  prompter.step(1, STEPS, 'The tools and the agent');
+  const savedAgent = String(values.AGENT_CLI ?? '').trim().toLowerCase();
+  const agentChoice = await prompter.choice(
+    'Which agent CLI should Gatelane run?',
+    [
+      { value: 'cline', label: 'Cline', hint: 'the cline CLI (npm i -g cline)' },
+      { value: 'hermes', label: 'Hermes', hint: 'the hermes CLI (hermes-agent.nousresearch.com)' },
+    ],
+    { defaultValue: savedAgent === 'hermes' ? 'hermes' : 'cline' },
+  );
+  const agentBackend = agentChoice === 'hermes' ? 'hermes' : 'cline';
+  values.AGENT_CLI = agentBackend;
+  const agentKey = agentBackend === 'hermes' ? 'HERMES_COMMAND' : 'CLINE_COMMAND';
+  if (!String(values[agentKey] ?? '').trim()) values[agentKey] = agentBackend;
+  const agentBin = String(values[agentKey] || agentBackend).trim();
   const nodeVersion = process.version.replace(/^v/, '');
   const found = {
     node: nodeVersion,
     git: commandPath('git', runCommand),
-    cline: commandPath('cline', runCommand),
+    agent: commandPath(agentBin, runCommand),
   };
-  for (const name of ['node', 'git', 'cline']) {
+  for (const name of ['node', 'git']) {
     if (found[name]) prompter.ok(name === 'node' ? `node v${nodeVersion}` : `${name} at ${found[name]}`);
     else prompter.fail(`${name} not found on PATH`);
   }
+  if (found.agent) prompter.ok(`${agentBackend} at ${found.agent}`);
+  else prompter.fail(`${agentBackend} not found on PATH`);
   if (!found.node) {
     prompter.fail('Node 20 or newer is required. Install it from nodejs.org, then run make wizard again.');
     return { written: false, reason: 'node-missing' };
   }
-  const missing = ['git', 'cline'].filter((name) => !found[name]);
+  const missing = [];
+  if (!found.git) missing.push('git');
+  if (!found.agent) missing.push(agentBackend);
   if (missing.length) {
-    prompter.info(`Install the rest first: ${missing.join(', ')}. Cline: npm i -g cline`);
+    const hint =
+      agentBackend === 'hermes'
+        ? 'Hermes: https://hermes-agent.nousresearch.com/docs'
+        : 'Cline: npm i -g cline';
+    prompter.info(`Install the rest first: ${missing.join(', ')}. ${hint}`);
     const goOn = await prompter.yesNo('Continue anyway and fix it later?', { defaultValue: false });
     if (!goOn) return { written: false, reason: `missing:${missing.join(',')}` };
   }
@@ -853,9 +904,13 @@ export async function runWizard({
     help: 'Caps a runaway reply or reasoning burst. 0 leaves the model default.',
     validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
   });
-  values.CLI_MAX_OUTPUT_TOKENS = await prompter.ask('Maximum output tokens per Cline CLI model call', {
+  const agentLabel = agentBackend === 'hermes' ? 'Hermes' : 'Cline';
+  values.CLI_MAX_OUTPUT_TOKENS = await prompter.ask(`Maximum output tokens per ${agentLabel} CLI model call`, {
     defaultValue: values.CLI_MAX_OUTPUT_TOKENS || values.CHAT_MAX_OUTPUT_TOKENS || '16000',
-    help: 'Applied to the Cline provider settings file on bridge start, so task and CLI chat calls get the same cap.',
+    help:
+      agentBackend === 'hermes'
+        ? 'Saved for Hermes task and chat runs alongside the chat cap.'
+        : 'Applied to the Cline provider settings file on bridge start, so task and CLI chat calls get the same cap.',
     validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
   });
   values.VOICE_TRANSCRIBE = String(
@@ -900,9 +955,13 @@ export async function runWizard({
   values.CHAT_COMPACTION_STRATEGY = await prompter.choice('Chat context compaction', compactionOptions, {
     defaultValue: values.CHAT_COMPACTION_STRATEGY || 'basic',
   });
-  values.CLINE_COMPACTION = await prompter.choice('Task (CLI) context compaction', compactionOptions, {
-    defaultValue: values.CLINE_COMPACTION || 'basic',
-  });
+  if (agentBackend === 'cline') {
+    values.CLINE_COMPACTION = await prompter.choice('Task (CLI) context compaction', compactionOptions, {
+      defaultValue: values.CLINE_COMPACTION || 'basic',
+    });
+  } else {
+    values.CLINE_COMPACTION = values.CLINE_COMPACTION || 'basic';
+  }
   values.KEEP_GOING_NUDGES = await prompter.ask('Keep-going nudges on a cloud model', {
     defaultValue: values.KEEP_GOING_NUDGES || '1',
     help: 'How many times a turn that stopped early is continued. Each nudge re-sends the whole context. 0 turns it off.',
@@ -961,6 +1020,9 @@ export async function runWizard({
   }
   await writeEnvFile(envPath, values, order);
   prompter.ok(`Saved ${envPath} (mode 0600).`);
+  if (agentBackend === 'hermes') {
+    await setupHermesAgent({ prompter, values, runCommand });
+  }
   const evidence = await prepareEvidenceForBranch(values).catch((error) => ({ error: error?.message ?? String(error) }));
   if (evidence.dir) {
     prompter.ok(

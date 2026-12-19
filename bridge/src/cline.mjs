@@ -110,6 +110,8 @@ export function runCline({
   onOutput,
   onChild,
   env = process.env,
+  mergeStderr = true,
+  label = '',
 } = {}) {
   return new Promise((resolve) => {
     let child;
@@ -120,6 +122,7 @@ export function runCline({
       return;
     }
     let output = '';
+    let errorOutput = '';
     let timedOut = false;
     const append = (chunk) => {
       if (output.length >= maxOutputBytes) return;
@@ -127,9 +130,13 @@ export function runCline({
       output += text;
       onOutput?.(text);
     };
+    const appendError = (chunk) => {
+      if (errorOutput.length >= maxOutputBytes) return;
+      errorOutput += chunk.toString();
+    };
     onChild?.(child);
     child.stdout?.on('data', append);
-    child.stderr?.on('data', append);
+    child.stderr?.on('data', mergeStderr ? append : appendError);
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -147,9 +154,12 @@ export function runCline({
     });
     child.on?.('close', (code, signal) => {
       clearTimeout(timer);
+      const ok = code === 0 && !timedOut;
+      const shown = !mergeStderr && !ok && errorOutput ? `${output}${errorOutput}` : output;
+      const name = String(label || command.split('/').pop() || 'cline').trim() || 'cline';
       resolve({
-        ok: code === 0 && !timedOut,
-        output,
+        ok,
+        output: shown,
         exitCode: code,
         signal,
         timedOut,
@@ -159,7 +169,7 @@ export function runCline({
             ? ''
             : signal
               ? `the agent was stopped (${signal})`
-              : `cline exited ${code ?? 'without a code'}`,
+              : `${name} exited ${code ?? 'without a code'}`,
       });
     });
   });

@@ -48,9 +48,16 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
     // a platform without statfs is not a failure
   }
 
+  const preloaded = existsSync(envPath) ? (await readEnvFile(envPath)).values : {};
+  const agent = String(preloaded.AGENT_CLI ?? '').trim().toLowerCase() === 'hermes' ? 'hermes' : 'cline';
+  const agentTool =
+    agent === 'hermes'
+      ? String(preloaded.HERMES_COMMAND ?? '').trim() || 'hermes'
+      : String(preloaded.CLINE_COMMAND ?? '').trim() || 'cline';
+  const agentFix = agent === 'hermes' ? 'Install Hermes: https://hermes-agent.nousresearch.com/docs' : 'Install Cline: npm i -g cline';
   for (const [tool, fix] of [
     ['git', 'Install git: https://git-scm.com'],
-    ['cline', 'Install Cline: npm i -g cline'],
+    [agentTool, agentFix],
   ]) {
     const path = which(tool);
     record(Boolean(path), `${tool} ${path || 'not found'}`, '', path ? '' : fix);
