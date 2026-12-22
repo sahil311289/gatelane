@@ -150,7 +150,7 @@ function installLaunchd({ root, home, uid, execPath, runCommand, alive, signal, 
     return { ok: true, already: true, pid: current, logPath, stop: `launchctl bootout ${target}`, persistent: true };
   }
 
-  run(runCommand, 'launchctl', ['bootout', target]);
+  if (listed.status === 0) run(runCommand, 'launchctl', ['bootout', target]);
   run(runCommand, 'launchctl', ['enable', target]);
   const boot = run(runCommand, 'launchctl', ['bootstrap', domain, plistPath]);
   if (boot.status !== 0) {
@@ -277,4 +277,56 @@ export function startBridge({
     return { ok: true, already: true, pid: existing, logPath, stop: `kill ${existing}`, persistent: false };
   }
   return spawnDetached({ root, spawnImpl, execPath, id, envFile });
+}
+
+// Restart without unloading the job. A bootout/bootstart pair can leave a bridge
+// down when the caller is a bridge's own agent: bootout stops the job hosting that
+// agent, which interrupts the command before bootstrap runs. kickstart -k asks the
+// supervisor to relaunch the job itself, so the job never disappears.
+export function restartBridge({
+  root = ROOT,
+  home = homedir(),
+  uid = typeof process.getuid === 'function' ? process.getuid() : 0,
+  platform = process.platform,
+  spawnImpl = spawn,
+  runCommand = spawnSync,
+  alive = isAlive,
+  signal = (pid, sig) => process.kill(pid, sig),
+  execPath = process.execPath,
+  id = '',
+  envFile = '',
+} = {}) {
+  if (id && !/^[a-z0-9]{4,32}$/.test(id)) return { ok: false, error: 'bridge id must be short and lowercase' };
+  const { logPath, pidPath, label, unit } = bridgePaths(root, { id });
+  if (platform === 'darwin') {
+    const target = `gui/${uid}/${label}`;
+    const listed = run(runCommand, 'launchctl', ['list', label]);
+    if (listed.status === 0) {
+      const kicked = run(runCommand, 'launchctl', ['kickstart', '-k', target]);
+      if (kicked.status === 0) {
+        const after = run(runCommand, 'launchctl', ['list', label]);
+        const pid = pidFromLaunchctlList(after.stdout, label);
+        if (pid) {
+          mkdirSync(dirname(pidPath), { recursive: true });
+          writeFileSync(pidPath, `${pid}\n`);
+        }
+        return { ok: true, restarted: true, pid, logPath, stop: `launchctl bootout ${target}`, persistent: true };
+      }
+    }
+  }
+  if (platform === 'linux') {
+    const restarted = run(runCommand, 'systemctl', ['--user', 'restart', unit]);
+    if (restarted.status === 0) {
+      const shown = run(runCommand, 'systemctl', ['--user', 'show', '-p', 'MainPID', '--value', unit]);
+      const pid = Number(String(shown.stdout ?? '').trim());
+      const live = Number.isInteger(pid) && pid > 0 ? pid : 0;
+      if (live) {
+        mkdirSync(dirname(pidPath), { recursive: true });
+        writeFileSync(pidPath, `${live}\n`);
+      }
+      return { ok: true, restarted: true, pid: live, logPath, stop: `systemctl --user disable --now ${unit}`, persistent: true };
+    }
+  }
+  const started = startBridge({ root, home, uid, platform, spawnImpl, runCommand, alive, signal, execPath, id, envFile });
+  return started.ok ? { ...started, restarted: true } : started;
 }

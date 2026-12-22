@@ -73,12 +73,24 @@ On macOS use `npx -y flock` or the `lockf` equivalent.
 ## Restart and update
 
 ```sh
-# after pulling a new copy, on macOS
-launchctl bootout gui/$UID/dev.gatelane.bridge
-launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gatelane.bridge.plist
-# on Linux
-systemctl --user restart gatelane.service
+# after pulling a new copy, restart every bridge on this machine
+make restart
 ```
+
+`make restart` runs a detached worker and asks the supervisor to relaunch each
+bridge with `launchctl kickstart -k` (macOS) or `systemctl --user restart`
+(Linux). The job is never unloaded, so even if the bridge running the agent that
+asked for the restart stops mid-command, launchd/systemd still brings it back,
+and the worker finishes the other bridges. A bridge that was booted out is
+bootstrapped again. The outcome is appended to `logs/restart.log`.
+
+Do not restart with `launchctl bootout` followed by `launchctl bootstrap`.
+`bootout` unloads the job and stops KeepAlive; when the command runs inside a
+bridge's own agent, booting out that bridge kills the agent before the
+`bootstrap` line runs and the machine is left with every bridge down. To
+restart one bridge manually, use `launchctl kickstart -k gui/$UID/<label>` (or
+`systemctl --user restart gatelane.service`). `bootout` is only for leaving a
+bridge stopped.
 
 The process holds nothing important in memory beyond the Telegram offset, so a
 restart is safe at any moment. On that start it pulls the queue repo's base

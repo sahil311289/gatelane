@@ -437,7 +437,10 @@ Saying yes at the end of `make wizard` installs the bridge as a user service. On
 # which bridges are loaded, and which have a pid
 launchctl list | grep gatelane
 
-# restart it (picks up code changes)
+# restart every bridge (picks up code changes; safe from inside a bridge)
+make restart
+
+# or restart just the free bridge
 launchctl kickstart -k gui/$UID/dev.gatelane.bridge
 
 # stop it and leave it stopped
