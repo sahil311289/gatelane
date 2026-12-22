@@ -92,12 +92,29 @@ const EMPTY_USAGE = {
   calls: 0,
 };
 
+const STREAM_EVENT_TYPES = new Set(['system', 'text', 'tool_use', 'tool_result', 'result', 'say', 'agent_event']);
+
+function streamEventLine(line) {
+  const raw = String(line ?? '').trim();
+  if (!raw.startsWith('{')) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && STREAM_EVENT_TYPES.has(String(parsed.type ?? '')));
+  } catch {
+    // A truncated JSONL record from a run cut off mid-write is still protocol noise.
+    return /^\{\s*"type"\s*:/.test(raw);
+  }
+}
+
 function plainHermesSpeech(output) {
   const lines = String(output ?? '').split('\n');
   const kept = [];
   for (const line of lines) {
-    if (/^session_id:\s*/i.test(line.trim())) continue;
-    if (/^Session\s+\S+\s+found but has no messages/i.test(line.trim())) continue;
+    const trimmed = line.trim();
+    if (/^session_id:\s*/i.test(trimmed)) continue;
+    if (/^Session:\s+\S+$/i.test(trimmed)) continue;
+    if (/^Session\s+\S+\s+found but has no messages/i.test(trimmed)) continue;
+    if (streamEventLine(trimmed)) continue;
     kept.push(line);
   }
   return kept.join('\n').trim();
@@ -154,7 +171,9 @@ export function parseHermesStream(output) {
       }
     }
   }
-  const speech = (resultText || texts.join('')).trim() || plainHermesSpeech(output);
+  // A stream run without a text/result event was cut off (timeout, signal).
+  // Never fall back to the raw JSONL trace: it is protocol noise, not an answer.
+  const speech = (resultText || texts.join('')).trim();
   return { stream: true, speech, tools, sawTool: tools.length > 0, usage };
 }
 
