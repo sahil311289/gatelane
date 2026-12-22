@@ -97,6 +97,23 @@ test('hermes reasoning uses the same levels the bridge saves', () => {
 test('hermes speech drops a session_id trailer and keeps the answer', () => {
   assert.equal(hermesSpeech('Done.\n\nsession_id: local-123\n'), 'Done.');
   assert.equal(hermesSpeech('only text'), 'only text');
+  assert.equal(hermesSpeech('Done.\nSession: local-123\n'), 'Done.');
+  const cutOff = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'tool_use', name: 'terminal', input: { command: 'ls' } }),
+    JSON.stringify({ type: 'tool_result', name: 'terminal', output: '{"output":"x"}', is_error: false }),
+    JSON.stringify({ type: 'tool_use', name: 'terminal', input: { command: 'pwd' } }),
+    'Session: local-123',
+  ].join('\n');
+  const parsed = parseHermesStream(cutOff);
+  assert.equal(parsed.stream, true);
+  assert.equal(parsed.speech, '', 'a cut-off stream never leaks tool events as chat');
+  assert.deepEqual(parsed.tools, ['terminal', 'terminal']);
+  assert.equal(hermesSpeech(cutOff), '');
+  assert.equal(
+    hermesSpeech('Plain answer.\n{"type":"tool_result"\nsession_id: local-1'),
+    'Plain answer.',
+  );
   assert.match(hermesSessionName({ TELEGRAM_BOT_TOKEN: '123:abc' }, '42'), /^gatelane-[0-9a-f]{12}$/);
   assert.notEqual(
     hermesSessionName({ TELEGRAM_BOT_TOKEN: '123:abc' }, '42'),
@@ -332,6 +349,29 @@ test('hermes chat records usage and rotates after SESSION_MAX_TURNS with a compa
   assert.match(seen[1].args.at(-1), /second question/);
   assert.equal(state.sessionTurns['42'], 1, 'the fresh session starts at turn one');
   assert.equal(state.sessionUsage['42'].maxInputTokens, 6000);
+});
+
+test('a hermes chat cut off mid-turn reports stopped instead of dumping its tool trace', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-cutoff-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const rawTrace = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'tool_use', name: 'terminal', input: { command: 'sleep 600' } }),
+    JSON.stringify({ type: 'tool_result', name: 'terminal', output: '{"output":"still running"}', is_error: false }),
+    'Session: local-123',
+  ].join('\n');
+  const ctx = {
+    values: { AGENT_CLI: 'hermes', AGENT_REPO: repo, TELEGRAM_CHAT_ID: '42' },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async () => ({ ok: false, timedOut: true, exitCode: null, error: 'stopped after 10 min', output: rawTrace }),
+  };
+  const reply = await (await runOneOff({ ctx, text: 'what is running?' })).follow();
+  assert.match(reply, /Stopped before answering/);
+  assert.doesNotMatch(reply, /tool_use|tool_result/);
+  assert.doesNotMatch(state.chat.at(-1).text, /tool_use|tool_result/);
 });
 
 test('hermes keeps a turn going on the same session when it stopped with work left', async () => {
