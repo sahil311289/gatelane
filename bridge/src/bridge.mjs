@@ -49,7 +49,7 @@ export function loadValues(text) {
 
 export async function loadEnvFile(path = process.env.GATELANE_ENV || join(ROOT, '.env')) {
   if (!existsSync(path)) return { ok: false, error: `${path} is missing; run make wizard` };
-  return { ok: true, values: loadValues(await readFile(path, 'utf8')) };
+  return { ok: true, values: loadValues(await readFile(path, 'utf8')), path: resolve(path) };
 }
 
 export function problemsWith(values) {
@@ -64,8 +64,8 @@ export function problemsWith(values) {
   return problems;
 }
 
-export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile }) {
-  const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand };
+export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile, envPath = '' }) {
+  const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand, envPath };
   if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
   if (!state.sessionSignatures || typeof state.sessionSignatures !== 'object') state.sessionSignatures = {};
   if (!state.sessionTurns || typeof state.sessionTurns !== 'object') state.sessionTurns = {};
@@ -681,6 +681,7 @@ export async function main() {
 
   const bridge = createBridge({
     values,
+    envPath: loaded.path || '',
     telegram: createTelegram({ token: values.TELEGRAM_BOT_TOKEN, chatId: values.TELEGRAM_CHAT_ID }),
     llm: createLlm({
       mode: values.MODEL_ORDER || 'openrouter',

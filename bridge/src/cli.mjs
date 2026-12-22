@@ -193,6 +193,7 @@ export async function runCli({
   const log = deps.log ?? ((line) => stderr(`[gatelane] ${line}`));
   const bridge = createBridge({
     values,
+    envPath: envPath || process.env.GATELANE_ENV || '',
     telegram: null,
     llm:
       deps.llm ??

@@ -184,6 +184,11 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
   for (const heading of ['Approved for Execution', 'In Progress', 'Done', 'Backlog']) {
     assert.ok(queue.includes(heading), `template is missing ${heading}`);
   }
+  const harness = join(repo, '.gatelane', 'harness');
+  assert.equal(result.harnessDir, harness);
+  for (const rel of ['systemprompt.md', 'guardrails.md', 'tool_descriptions/tool_guidance.md', 'skills/README.md']) {
+    assert.equal((await stat(join(harness, rel))).isFile(), true, `wizard creates ${rel}`);
+  }
 });
 
 test('the wizard installs missing voice tools with Homebrew when voice is chosen', async () => {
@@ -631,6 +636,15 @@ test('the queue can live in its own repo, away from the code', async () => {
 
   const queue = await readFile(join(queueRepo, 'QUEUE.md'), 'utf8');
   assert.ok(queue.includes('Approved for Execution'));
+  assert.equal(
+    (await stat(join(queueRepo, '.gatelane', 'harness', 'guardrails.md'))).isFile(),
+    true,
+    'the harness is created beside the queue',
+  );
+  await assert.rejects(
+    readFile(join(workRepo, '.gatelane', 'harness', 'systemprompt.md'), 'utf8'),
+    'the work repo does not get a second harness',
+  );
   await assert.rejects(readFile(join(workRepo, 'QUEUE.md'), 'utf8'), 'the work repo stays untouched');
 });
 

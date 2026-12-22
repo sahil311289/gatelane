@@ -136,6 +136,8 @@ you want to change.
 | `scripts/wizard.mjs` | The interactive setup. Every value, checked live, ending in a working `.env`. |
 | `bridge/` | Zero-dependency Node bridge: long-polls Telegram, runs `cline` in a repo, sends the answer back. Text, photos, approvals. |
 | `.clinerules` | The workflow the agent lives by: one task at a time, a branch per task, tests before review, never commit to `main`. |
+| `.gatelane/harness/` (optional) | A harness2-style harness beside the queue: always-on system prompt, guardrails, memory and tool guidance plus skills, subagents and scripts loaded by path. |
+| `tools/harness2/`, `make tune` | Harness2's Propose-Probe-Compose loop over queue tasks in sandbox clones; a refined harness is adopted only when the gate passes. Python sidecar bootstrapped with `uv` on first run. |
 | `docs/workflow.md` | The queue: `Approved for Execution`, `In Progress` (cap 1), `Done`, `Backlog`, and the commands `start N`, `approve 1,4`, `done 1`, `add A`, `add+approve A`. |
 | `docs/the-stack.md` | The models we use, the fallback order, and when a local model is good enough. |
 | `stack/` | `docker compose` for a local model (Ollama) and the env it needs. |
@@ -240,6 +242,9 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CHAT_COMPACTION_STRATEGY` | `basic` | Cline compaction inside chat sessions: `basic` (no extra model call), `agentic` (summariser; costs tokens), `off` |
 | `CLINE_COMPACTION` | `basic` | compaction passed to the `cline` CLI (`--compaction`) for task and CLI chat runs |
 | `TOKEN_SAVINGS` | `on` | harness-side token savings after [MiniMax Code](https://github.com/MiniMax-AI/minimax-code): a long `.clinerules` is sent as the lead of each rule, finished work is kept in a ledger beside the queue (`.gatelane/ledger.json`) instead of in the conversation, rotation handoffs are compacted to the last exchange, and the agent is told about `bridge/src/toolrun.mjs`, a sandboxed script that batches many reads/greps into one short result; `off` sends everything as before |
+| `AUTO_REFLECT` | `on` | after every finished task, one small model call may append at most one bounded rule to `.gatelane/harness/` (`guardrails.md`, `LongTermMEMORY.md` or `tool_descriptions/tool_guidance.md`); logged in `.gatelane/tune/reflections.jsonl`; `off` disables |
+| `AUTO_TUNE` | `on` | after a failed gate or rework, start `make tune` in the background for that task, throttled by `AUTO_TUNE_HOURS`; `off` disables |
+| `AUTO_TUNE_HOURS` | `168` | minimum hours between automatic full harness2 tunes per queue (`0` disables; default is weekly) |
 | `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |
 | `KEEP_GOING_NUDGES` | `1` | how many times a cloud turn that stopped early is nudged to continue; a local model is not capped |
 | `RESUME_COOLDOWN_MINUTES` | `180` | the same unfinished work is not auto-resumed again for this long across restarts (`0` always resumes) |

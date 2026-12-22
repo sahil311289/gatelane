@@ -26,3 +26,8 @@ runs/
 build/
 dist/
 coverage/
+
+# harness2 tuning sidecar
+tools/harness2/.venv/
+tools/harness2/__pycache__/
+tools/harness2/**/__pycache__/

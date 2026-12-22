@@ -13,6 +13,7 @@ import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
+import { ensureHarness, harnessDirFor } from '../bridge/src/harness.mjs';
 import { engineFor, engineForUrl, LOCAL_ENGINES, suggestBaseFor } from '../bridge/src/local.mjs';
 import { installLocalEngineService, waitForEngine } from '../bridge/src/local-service.mjs';
 import { maskSecret } from '../bridge/src/secrets.mjs';
@@ -1031,8 +1032,18 @@ export async function runWizard({
   } else {
     prompter.warn(`Could not create the evidence folder: ${evidence.error}`);
   }
+  const harness = await ensureHarness(harnessDirFor(values));
+  if (harness.ok) {
+    prompter.ok(
+      harness.created.length
+        ? `Harness ready: ${harness.dir} (${harness.created.length} starter files)`
+        : `Harness ready: ${harness.dir}`,
+    );
+  } else {
+    prompter.warn(`Could not create the harness folder: ${harness.error}`);
+  }
   log(`gatelane: wrote ${envPath}`);
-  return { written: true, envPath, values, evidenceDir: evidence.dir || '' };
+  return { written: true, envPath, values, evidenceDir: evidence.dir || '', harnessDir: harness.dir || '' };
 }
 
 export async function addAnotherBridge({

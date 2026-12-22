@@ -8,6 +8,9 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { compactHistory, emptyLedger, ledgerBlock, ledgerEntry, readLedger, recordLedger, rulesDigest, tokenSavingsEnabled, toolRunnerNote } from './efficiency.mjs';
+import { HARNESS_DIR, harnessDirFor, renderHarness } from './harness.mjs';
+import { autoTuneEnabled, maybeStartAutoTune } from './autotune.mjs';
+import { reflectionEnabled, reflectAfterTask } from './reflection.mjs';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
 import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath, parseHermesStream } from './hermes.mjs';
@@ -35,8 +38,12 @@ import { specGate } from './spec.mjs';
 // The batched tool runner the agent is told about when savings are on.
 const TOOL_RUNNER = fileURLToPath(new URL('./toolrun.mjs', import.meta.url));
 
-export async function readRules(values, ctx) {
-  if (ctx.readRules) return ctx.readRules(values);
+// The rules block plus where the details live, so a token-savings digest points
+// at the right files. Repo rules come first; a harness2-style harness in the
+// queue repo's `.gatelane/harness/` follows.
+export async function readRulesWithSource(values, ctx) {
+  const where = agentBackend(values) === 'hermes' ? '.clinerules/AGENTS.md' : '.clinerules';
+  if (ctx.readRules) return { text: await ctx.readRules(values), where };
   const repos = workRepos(values);
   const files = agentBackend(values) === 'hermes' ? ['.clinerules', 'AGENTS.md'] : ['.clinerules'];
   const chunks = [];
@@ -52,7 +59,13 @@ export async function readRules(values, ctx) {
       }
     }
   }
-  return chunks.join('\n\n');
+  const harness = await renderHarness(harnessDirFor(values)).catch(() => '');
+  if (harness) chunks.push(harness);
+  return { text: chunks.join('\n\n'), where: harness ? `${where} and ${HARNESS_DIR}` : where };
+}
+
+export async function readRules(values, ctx) {
+  return (await readRulesWithSource(values, ctx)).text;
 }
 
 export async function runGateCommand(spec, cwd) {
@@ -516,7 +529,8 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   }
 
   const repos = workRepos(values);
-  const ruleText = await readRules(values, ctx);
+  const ruleBook = await readRulesWithSource(values, ctx);
+  const ruleText = ruleBook.text;
   // Token savings: a rulebook is disclosed as a digest of its own rule leads
   // (TOKEN_SAVINGS=off sends all of it), and state from earlier runs is injected
   // from the ledger instead of being kept in a conversation.
@@ -530,7 +544,7 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   }));
   const prompt = buildPrompt({
     task: parts.summarized ? `${parts.short}\n\n${parts.full}` : entry.text,
-    rules: lean ? rulesDigest(ruleText, { where: agentBackend(values) === 'hermes' ? '.clinerules/AGENTS.md' : '.clinerules' }) : ruleText,
+    rules: lean ? rulesDigest(ruleText, { where: ruleBook.where }) : ruleText,
     queueFile: values.QUEUE_FILE || 'README.md',
     branch,
     evidenceDir: evidence.dir,
@@ -737,6 +751,37 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   await progress.stop();
   if (ctx) ctx.taskBubble = progress.bubbleId();
 
+  // One cheap reflection call turns this run into at most one durable rule.
+  // The full harness2 loop is only started in the background after a failed
+  // gate or a rework, at most once per AUTO_TUNE_HOURS.
+  let harnessNote = '';
+  if (reflectionEnabled(values)) {
+    const reflected = await (ctx.reflectTask ?? reflectAfterTask)({
+      values,
+      llm: ctx.llm,
+      task: entry.text,
+      gate,
+      speech: summary,
+      changed: changedNames,
+      rework,
+      log: ctx.log,
+    }).catch((error) => ({ applied: false, reason: error?.message ?? String(error) }));
+    if (reflected?.applied) harnessNote = `Harness updated: added a rule to ${reflected.file}.`;
+  }
+  let autoTuneNote = '';
+  if (autoTuneEnabled(values) && (!gate.ok || rework)) {
+    const started = await (ctx.startAutoTune ?? maybeStartAutoTune)({
+      values,
+      ctx,
+      task: entry.text,
+      gatePassed: gate.ok,
+      rework,
+    }).catch((error) => ({ started: false, reason: error?.message ?? String(error) }));
+    if (started?.started) {
+      autoTuneNote = 'Started a background harness tune for this run (results in .gatelane/tune).';
+    }
+  }
+
   const spentAfter = await todaySpend(values, ctx).catch(() => spend);
   const moneyAfter = capState({ spend: spentAfter });
   if (moneyAfter.level === 'soft' || moneyAfter.level === 'near') {
@@ -746,6 +791,8 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     }
   }
   if (moneyAfter.caps && (moneyAfter.caps.soft > 0 || moneyAfter.caps.hard > 0)) lines.push(describeSpend(spentAfter));
+  if (harnessNote) lines.push(harnessNote);
+  if (autoTuneNote) lines.push(autoTuneNote);
 
   let reply = lines.join('\n');
 
@@ -1091,11 +1138,11 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     // --ignore-rules skips Hermes's own AGENTS.md/memory injection so the
     // rulebook is not paid for twice. Put the repo rules back into the chat
     // prompt, as a digest when savings are on, so chat still follows them.
-    const ruleText = await readRules(values, ctx).catch(() => '');
-    if (ruleText.trim()) {
+    const ruleBook = await readRulesWithSource(values, ctx).catch(() => ({ text: '', where: '.clinerules/AGENTS.md' }));
+    if (ruleBook.text.trim()) {
       const shown = tokenSavingsEnabled(values)
-        ? rulesDigest(ruleText, { where: '.clinerules/AGENTS.md' })
-        : ruleText;
+        ? rulesDigest(ruleBook.text, { where: ruleBook.where })
+        : ruleBook.text;
       chatSystem = `${chatSystem}\n\n# Project rules (from .clinerules/AGENTS.md)\n${shown}`;
     }
   }

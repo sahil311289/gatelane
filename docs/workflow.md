@@ -160,6 +160,70 @@ stamped `<!-- gatelane:sorted … -->`. Missing or nonsense answers from the mod
 cannot lose a task: unknown indexes are ignored and unreferenced tasks keep their
 place at the end.
 
+## A harness beside the rules
+
+`.clinerules` (and `AGENTS.md` with Hermes) is per repo. For instructions that
+apply to every task in this queue, put a
+[harness2](https://github.com/google-research/harness2)-style harness directory in
+the queue repo at `.gatelane/harness/`. `make wizard` creates it with comment-only
+starter files (so an untouched harness adds nothing to the prompt); existing
+files are never overwritten on a re-run. The bridge auto-detects it; there is no
+setting to turn on.
+
+```
+.gatelane/harness/
+  systemprompt.md
+  guardrails.md
+  LongTermMEMORY.md
+  tool_descriptions/tool_guidance.md
+  skills/<name>/SKILL.md          # frontmatter: name:, description:
+  sub_agents/<name>/AGENT.md      # frontmatter: mode: subagent, description:
+  scripts/<name>.py
+```
+
+The four always-on files are inlined in the prompt, after the repo's own rules,
+under `# Harness (.gatelane/harness)`. Skills, subagents and scripts are listed
+with their absolute paths and descriptions so the agent reads or runs them only
+when the task matches; they are not pasted into every prompt. Files that contain
+only harness2 baseline HTML comments (`<!-- c1 ... -->`) are treated as empty.
+`plugin/` is OpenCode-only and is ignored.
+
+With `TOKEN_SAVINGS=on`, a longer rules block is sent as the lead of each rule
+and the pointer at the end names `.clinerules and .gatelane/harness`, so the full
+text stays one file read away.
+
+### Improving the harness automatically
+
+`make tune` runs [harness2](https://github.com/google-research/harness2)'s
+Propose-Probe-Compose loop over a task from the queue (the first `Done` entry by
+default, or `--task "..."`, `--section`, `--max-tasks`). Each rollout runs in an
+isolated clone of the work repo with the candidate harness installed; the task
+prompt is the normal Gatelane prompt and the repo's gate command decides whether
+the run delivered. A refined harness is written to `.gatelane/harness/` only
+when its final rollout's gate passed and the tree actually changed; the previous
+harness is backed up under `.gatelane/tune/backups/` and the runs, evidence and
+per-domain library stay in `.gatelane/tune/`. `--no-apply` only reports what
+would be adopted, and `--scripted` is an offline smoke with a deterministic
+proposer.
+
+At `--k 1` one task costs four agent rollouts and three proposer sessions, so
+the bridge only starts it automatically after a failed gate or a rework, at most
+once per `AUTO_TUNE_HOURS` (default 168, weekly); `AUTO_TUNE=off` disables it.
+See `tools/harness2/README.md` for every option.
+
+### Automatic reflection after every task
+
+After every finished task (passed or failed) the bridge makes one small model
+call with the task brief, gate result, agent summary, changed files and current
+harness. The model may reply `keep`, or name one bounded rule (8-240 characters)
+for `guardrails.md`, `LongTermMEMORY.md` or
+`tool_descriptions/tool_guidance.md`; the bridge appends it and adds
+`Harness updated: added a rule to <file>.` to the task reply. Rules that weaken
+the gate or tests are rejected, duplicates are skipped, and the always-on total
+stays under 24,000 characters. Every decision is logged in
+`.gatelane/tune/reflections.jsonl`. `AUTO_REFLECT=off` turns this off; it uses
+the existing small/sort model call, not a second agent session.
+
 ## What a task entry should contain
 
 The agent reads the entry as the brief. A good entry says what to change, where,
