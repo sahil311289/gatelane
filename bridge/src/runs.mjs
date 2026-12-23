@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { compactHistory, emptyLedger, ledgerBlock, ledgerEntry, readLedger, recordLedger, rulesDigest, tokenSavingsEnabled, toolRunnerNote } from './efficiency.mjs';
 import { HARNESS_DIR, harnessDirFor, renderHarness } from './harness.mjs';
+import { codeGraphNote } from './codegraph.mjs';
 import { autoTuneEnabled, maybeStartAutoTune } from './autotune.mjs';
 import { reflectionEnabled, reflectAfterTask } from './reflection.mjs';
 
@@ -552,6 +553,7 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     repos,
     workingState: lean ? ledgerBlock(ledger) : '',
     toolNote: lean ? toolRunnerNote(TOOL_RUNNER) : '',
+    codeGraph: codeGraphNote(repos),
     extra: note || (rework ? 'The user asked for a rework of this task.' : ''),
     picked: true,
   });
@@ -1145,6 +1147,8 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
         : ruleBook.text;
       chatSystem = `${chatSystem}\n\n# Project rules (from .clinerules/AGENTS.md)\n${shown}`;
     }
+    const graph = codeGraphNote(workRepos(values));
+    if (graph) chatSystem = `${chatSystem}\n\n# Code graph\n${graph}`;
   }
   const noteHermesTurn = () => {
     if (!hermes || !ctx.state) return;

@@ -22,6 +22,16 @@ test('the prompt carries the rules, the branch, the gate and the task', () => {
   assert.doesNotMatch(prompt, /Estimate, then split/);
 });
 
+test('a CodeGraph note is rendered as its own section only when provided', () => {
+  const prompt = buildPrompt({
+    task: 'Add a health endpoint.',
+    codeGraph: 'This repository has a CodeGraph index. Use `codegraph_explore` first.',
+  });
+  assert.match(prompt, /# Code graph\nThis repository has a CodeGraph index\. Use `codegraph_explore` first\./);
+  const without = buildPrompt({ task: 'Add a health endpoint.' });
+  assert.doesNotMatch(without, /# Code graph/);
+});
+
 test('the prompt names the branch evidence folder for screenshots and media', () => {
   const prompt = buildPrompt({
     task: 'Add a health endpoint.',

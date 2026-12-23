@@ -192,6 +192,24 @@ With `TOKEN_SAVINGS=on`, a longer rules block is sent as the lead of each rule
 and the pointer at the end names `.clinerules and .gatelane/harness`, so the full
 text stays one file read away.
 
+### A code graph for faster search
+
+If a work repo has a local [CodeGraph](https://github.com/colbymchenry/codegraph)
+index in `.codegraph/`, the task prompt gains a `# Code graph` section pointing
+the agent at the `codegraph_explore` MCP tool for architecture, where-is,
+who-calls and impact questions before it falls back to `grep`, and telling it to
+exclude `.codegraph` from text searches. Repos without an index get no extra
+text, and the Hermes chat system prompt carries the same note.
+
+`make wizard` asks at the end whether to build the index (off by default). If
+chosen it checks for `codegraph` on `PATH`, offers `npm i -g
+@colbymchenry/codegraph` when missing, runs `codegraph init -y --local-only` for
+each work repo (or `codegraph sync` when an index already exists), and merges
+the `codegraph` MCP server into `~/.cline/data/settings/cline_mcp_settings.json`
+with `codegraph_explore` auto-approved. Nothing leaves the machine and no cloud
+project is needed. The MCP server also watches files during a session; after
+merges made outside a session, run `codegraph sync` in the repo.
+
 ### Improving the harness automatically
 
 `make tune` runs [harness2](https://github.com/google-research/harness2)'s
