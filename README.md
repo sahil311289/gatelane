@@ -123,8 +123,12 @@ The wizard asks for, in this order, and verifies each one:
    checks for `whisper-cli` and `ffmpeg`, offers to install missing Homebrew packages
    (`brew install whisper.cpp ffmpeg`), asks for the Whisper model and language, and
    turns voice off (with the manual command) if the tools still cannot be installed.
-10. **A summary to confirm** - then it writes `.env` with `0600`, runs `doctor`,
-   and asks whether to start the bridge now.
+10. **A summary to confirm** - then it writes `.env` with `0600`, and offers to
+    build a local **CodeGraph** index (`.codegraph/`) for each work repo so the
+    agent can search symbols and call paths with fewer tokens; saying yes when
+    `codegraph` is missing offers `npm i -g @colbymchenry/codegraph`, and the MCP
+    server is merged into the Cline settings with `codegraph_explore`
+    auto-approved. Then it runs `doctor`, and asks whether to start the bridge now.
 
 Re-run `make wizard` any time; it reads the existing `.env` and only asks what
 you want to change.
@@ -137,6 +141,7 @@ you want to change.
 | `bridge/` | Zero-dependency Node bridge: long-polls Telegram, runs `cline` in a repo, sends the answer back. Text, photos, approvals. |
 | `.clinerules` | The workflow the agent lives by: one task at a time, a branch per task, tests before review, never commit to `main`. |
 | `.gatelane/harness/` (optional) | A harness2-style harness beside the queue: always-on system prompt, guardrails, memory and tool guidance plus skills, subagents and scripts loaded by path. |
+| `.codegraph/` (optional) | A local CodeGraph index of a work repo. When present, the task prompt points the agent at the `codegraph_explore` MCP tool before `grep`; `make wizard` can create it and wire the Cline MCP settings. |
 | `tools/harness2/`, `make tune` | Harness2's Propose-Probe-Compose loop over queue tasks in sandbox clones; a refined harness is adopted only when the gate passes. Python sidecar bootstrapped with `uv` on first run. |
 | `docs/workflow.md` | The queue: `Approved for Execution`, `In Progress` (cap 1), `Done`, `Backlog`, and the commands `start N`, `approve 1,4`, `done 1`, `add A`, `add+approve A`. |
 | `docs/the-stack.md` | The models we use, the fallback order, and when a local model is good enough. |

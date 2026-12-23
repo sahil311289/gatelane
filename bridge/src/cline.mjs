@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 // The instruction every bridge gives its chat session. The user's words are the task.
 export const CODE_RULE = 'Do exactly what the user says.';
 
-export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task', evidenceDir = '', workingState = '', toolNote = '' }) {
+export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task', evidenceDir = '', workingState = '', toolNote = '', codeGraph = '' }) {
   if (mode === 'chat') return String(task ?? '').trim();
   const many = Array.isArray(repos) && repos.length > 1;
   const parts = [many
@@ -45,6 +45,7 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
     parts.push('', '# Working state', 'What recent runs left behind, kept outside the conversation. Use it instead of asking again:', String(workingState).trim());
   }
   if (String(toolNote ?? '').trim()) parts.push('', String(toolNote).trim());
+  if (String(codeGraph ?? '').trim()) parts.push('', '# Code graph', String(codeGraph).trim());
   if (Array.isArray(history) && history.length) {
     parts.push('', '# Recent conversation');
     for (const turn of history) {

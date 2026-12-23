@@ -13,6 +13,7 @@ import { readEnvFile } from './env.mjs';
 import { agentBackend, agentCommand, buildHermesArgs, hermesEnv, hermesReasoning, parseHermesStream } from './hermes.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { clineCompaction, readRules } from './runs.mjs';
+import { codeGraphNote } from './codegraph.mjs';
 
 const MAX_OUTPUT_BYTES = 4_000_000;
 
@@ -178,6 +179,7 @@ export async function runSession({
       evidenceDir: '',
       gateCommand: values.GATE_COMMAND || '',
       repos: cwd ? [cwd] : [],
+      codeGraph: codeGraphNote(cwd ? [cwd] : []),
       picked: true,
     });
   } else {

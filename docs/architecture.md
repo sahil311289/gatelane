@@ -41,7 +41,11 @@ files inline and its skills, subagents and scripts by path (see `workflow.md`).
 `agent-session.mjs` runs one headless agent turn for `tools/harness2`, the
 Python sidecar behind `make tune`: harness2 proposes and probes harness edits in
 sandbox clones and the repo's gate decides whether the refined harness is
-adopted. `cli.mjs` is the headless driver for the same commands when
+adopted. `codegraph.mjs` detects a local CodeGraph index (`.codegraph/`) in the
+work repos and returns the task-prompt note that steers the agent to the
+`codegraph_explore` MCP tool; the wizard uses the same module to index repos and
+merge the MCP server into the Cline CLI settings, and `buildPrompt` renders the
+note as `# Code graph` only when an index exists. `cli.mjs` is the headless driver for the same commands when
 there is no Telegram bot: it builds the same context and calls `handleCommand`,
 so queue, rules, gates and proof stay one implementation.
 
@@ -67,7 +71,8 @@ not want to be asked).
 3. **Branch.** `agent/<slug-from-the-title>` is created from your base branch, or
    checked out if it already exists, so a rework continues where it stopped.
 4. **Prompt.** A picked task gets the repo's `.clinerules`, the optional
-   harness2-style harness in the queue repo's `.gatelane/harness/`, the branch and the
+   harness2-style harness in the queue repo's `.gatelane/harness/`, a `# Code graph`
+   note when a repo has a `.codegraph/` index, the branch and the
    gate command in one prompt (`cline.mjs: buildPrompt`). A conversation is the
    user's words on a hub session. Every bridge uses the same instruction: do exactly what the user says. The session can see that bot's queue file.
 5. **Run.** The conversation uses one act-mode hub session per bot.

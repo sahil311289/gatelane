@@ -37,7 +37,7 @@ Ten questions, each checked before it is saved:
 | 7 | the models | DeepSeek by default. The key step names the routing: cost tier Medium, cheapest provider, service tier default, allowed tiers default flex priority, and an optional USD budget |
 | 8 | the rules | concurrency, auto-start, auto-update cadence, merge gate, commits |
 | 9 | behaviour | timeout, notifications, log level |
-| 10 | summary | type `write`; then it runs `doctor` and offers to start |
+| 10 | summary | type `write`; then it offers to build a local CodeGraph index for the work repos, runs `doctor`, and offers to start |
 
 It writes `.env` (mode `0600`), creates `QUEUE.md` in your queue repo if there is
 no queue yet, and never overwrites a file it did not make.

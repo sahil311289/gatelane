@@ -14,6 +14,15 @@ import process from 'node:process';
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
 import { ensureHarness, harnessDirFor } from '../bridge/src/harness.mjs';
+import {
+  CODEGRAPH_PACKAGE,
+  codeGraphMcpSettingsPath,
+  ensureCodeGraphMcp,
+  hasCodeGraphIndex,
+  indexCodeGraphRepo,
+  installCodeGraph,
+  syncCodeGraphRepo,
+} from '../bridge/src/codegraph.mjs';
 import { engineFor, engineForUrl, LOCAL_ENGINES, suggestBaseFor } from '../bridge/src/local.mjs';
 import { installLocalEngineService, waitForEngine } from '../bridge/src/local-service.mjs';
 import { maskSecret } from '../bridge/src/secrets.mjs';
@@ -73,6 +82,75 @@ function commandPath(name, runCommand = spawnSync) {
   const out = runCommand(which, [name], { encoding: 'utf8' });
   if (out?.status !== 0) return '';
   return String(out.stdout ?? '').split('\n')[0].trim();
+}
+
+function commandDetail(result) {
+  const text = String(result?.stderr || result?.stdout || result?.error?.message || '').trim();
+  return text ? ` (${text.split('\n')[0]})` : '';
+}
+
+// Optional: index the work repos with local CodeGraph and wire its MCP server
+// into the Cline CLI. Declining leaves the setup exactly as it was; a failed
+// index only warns, the agent falls back to grep.
+async function offerCodeGraph({ prompter, repos, agentBackend, runCommand, home, configEnv }) {
+  const wanted = await prompter.yesNo('Build a local code-graph index for faster code search (CodeGraph)?', {
+    defaultValue: false,
+    help: 'Indexes each work repo under .codegraph/ so the agent can query symbols and call paths instead of grepping. Needs npm; local only, no cloud account.',
+  });
+  if (!wanted) return { asked: true, indexed: [], refreshed: [], settings: '' };
+
+  if (!commandPath('codegraph', runCommand)) {
+    const install = await prompter.yesNo(`CodeGraph is not installed. Install ${CODEGRAPH_PACKAGE} with npm now?`, {
+      defaultValue: true,
+    });
+    if (!install) {
+      prompter.warn('CodeGraph skipped. Install it with npm i -g @colbymchenry/codegraph, then run make wizard again.');
+      return { asked: true, indexed: [], refreshed: [], settings: '' };
+    }
+    prompter.info('Installing CodeGraph...');
+    const installed = installCodeGraph({ runCommand, env: configEnv });
+    if (installed?.status !== 0) {
+      prompter.fail(`Could not install CodeGraph${commandDetail(installed)}.`);
+      return { asked: true, indexed: [], refreshed: [], settings: '', error: 'install-failed' };
+    }
+    prompter.ok('Installed CodeGraph.');
+  }
+
+  const indexed = [];
+  const refreshed = [];
+  for (const repo of repos) {
+    const name = basename(repo);
+    if (hasCodeGraphIndex(repo)) {
+      prompter.info(`Refreshing ${name} code graph...`);
+      const result = syncCodeGraphRepo(repo, { runCommand, env: configEnv });
+      if (result?.status === 0) {
+        refreshed.push(repo);
+        prompter.ok(`${name}: code graph already indexed`);
+      } else {
+        prompter.warn(`${name}: could not refresh the code graph${commandDetail(result)}; the existing index stays.`);
+      }
+      continue;
+    }
+    prompter.info(`Indexing ${name} with CodeGraph...`);
+    const result = indexCodeGraphRepo(repo, { runCommand, env: configEnv });
+    if (result?.status === 0) {
+      indexed.push(repo);
+      prompter.ok(`${name}: code graph indexed`);
+    } else {
+      prompter.warn(`${name}: code graph index failed${commandDetail(result)}. The agent still works with grep.`);
+    }
+  }
+
+  let settings = '';
+  if (agentBackend === 'cline') {
+    settings = codeGraphMcpSettingsPath({ home, env: configEnv });
+    const wired = await ensureCodeGraphMcp(settings);
+    if (wired.ok) prompter.ok(`Cline MCP server ready: ${wired.path}`);
+    else prompter.warn(`Could not write Cline MCP settings: ${wired.error}`);
+  } else {
+    prompter.info('Run `codegraph install` once to wire the CodeGraph MCP server into Hermes.');
+  }
+  return { asked: true, indexed, refreshed, settings };
 }
 
 // Point the installed Hermes CLI at the model this bridge was just configured
@@ -1042,8 +1120,16 @@ export async function runWizard({
   } else {
     prompter.warn(`Could not create the harness folder: ${harness.error}`);
   }
+  const codeGraph = await offerCodeGraph({
+    prompter,
+    repos: chosen,
+    agentBackend,
+    runCommand,
+    home,
+    configEnv,
+  });
   log(`gatelane: wrote ${envPath}`);
-  return { written: true, envPath, values, evidenceDir: evidence.dir || '', harnessDir: harness.dir || '' };
+  return { written: true, envPath, values, evidenceDir: evidence.dir || '', harnessDir: harness.dir || '', codeGraph };
 }
 
 export async function addAnotherBridge({
