@@ -203,7 +203,7 @@ export function sessionSignature(values = {}) {
   const spawn = String(values.CHAT_ENABLE_SPAWN ?? '').toLowerCase() === 'true';
   const teams = String(values.CHAT_ENABLE_TEAMS ?? '').toLowerCase() === 'true';
   const compaction = String(values.CHAT_COMPACTION_STRATEGY ?? 'basic').toLowerCase();
-  return `${provider}|${model}|${reasoningEffort(values)}|${spawn}|${teams}|${compaction}|v4`;
+  return `${provider}|${model}|${reasoningEffort(values)}|${spawn}|${teams}|${compaction}|v5`;
 }
 
 export function blankUsage() {

@@ -64,9 +64,20 @@ test('hermes args run one-shot with usage file and a named chat session', () => 
   assert.ok(chat.includes('--ignore-rules'), 'the prompt already carries the rules');
   assert.equal(chat[chat.indexOf('--format') + 1], 'stream-json');
   assert.equal(chat[chat.indexOf('-q') + 1], 'Be brief.\n\nwhy?');
-  assert.ok(!chat.includes('--model'), 'Hermes refuses model overrides with a named session');
-  assert.ok(!chat.includes('--provider'));
-  assert.ok(!chat.includes('--reasoning'));
+  assert.equal(chat[chat.indexOf('--model') + 1], 'm', 'the bridge model travels with the chat session');
+  assert.equal(chat[chat.indexOf('--provider') + 1], 'openrouter');
+  assert.equal(chat[chat.indexOf('--reasoning') + 1], 'low');
+
+  const local = buildHermesArgs({
+    prompt: 'why?',
+    model: 'qwen2.5-coder:7b',
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    sessionName: 'gatelane-local',
+  });
+  assert.equal(local[local.indexOf('--provider') + 1], 'custom');
+  assert.equal(local[local.indexOf('--model') + 1], 'qwen2.5-coder:7b');
+  assert.equal(local[local.indexOf('--base-url') + 1], 'http://127.0.0.1:11434/v1');
 });
 
 test('hermes stream-json yields the answer, tool activity and token usage', () => {

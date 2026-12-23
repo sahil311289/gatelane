@@ -60,10 +60,16 @@ export function buildHermesArgs({
   if (sessionName) {
     args.push('chat');
     // The bridge already carries the rules, ledger and task in the prompt, and
-    // Hermes would inject AGENTS.md/memory again. Skip that copy so tokens are
-    // not paid twice. Hermes also refuses model/provider/reasoning overrides
-    // with a named session (creation overrides are unsupported on resume), so
-    // chat uses the Hermes config the wizard points at the same model/provider.
+    // Hermes would inject AGENTS.md/memory again, so skip that copy. Named chat
+    // sessions freeze their launch policy: pass the bridge's own model and
+    // provider on every turn. Hermes accepts identical flags on resume and
+    // refuses only a different value (the bridge rotates the session name when
+    // those settings change), so chat never depends on whatever model
+    // ~/.hermes/config.yaml happens to hold.
+    if (provider) args.push('--provider', provider);
+    if (model) args.push('--model', model);
+    if (baseUrl) args.push('--base-url', baseUrl);
+    if (thinking) args.push('--reasoning', thinking);
     args.push('--ignore-rules', '--continue', sessionName, '--create-if-missing', '--oneshot', '-Q', '--format', 'stream-json');
     args.push(...extraArgs);
     args.push('-q', full);
