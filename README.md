@@ -47,6 +47,25 @@ A reviewer sees exactly what was asked, which gate command ran, what changed,
 and which screenshots the agent produced. No chat history or laptop access
 needed.
 
+## Tools that make it cheaper, faster and safer
+
+Gatelane ships with the pieces that are usually glued on separately, and each
+one is optional or off until it applies to the repo:
+
+| Tool | What it does |
+|---|---|
+| **Local code graph (CodeGraph)** | `make wizard` can index each work repo into `.codegraph/` (SQLite, MIT, no cloud account) and wire the `codegraph_explore` MCP server into Cline. A repo with an index gets a `# Code graph` section in its task prompt telling the agent to ask the graph for symbols, call paths and blast radius before grepping. On a ~350k-line repo the same symbol question ran in 7 iterations / 52.8k input tokens without it and 4 / 25.7k with the tool named (5 / 35.6k with only the prompt note). Repos without an index get no extra prompt text. |
+| **Token savings (`TOKEN_SAVINGS`)** | A long rules file is sent as a digest of its rule leads; finished work moves to a working-state ledger beside the queue instead of staying in the conversation; rotation handoffs are compacted; and the agent gets `bridge/src/toolrun.mjs`, a sandboxed script that batches many reads/greps into one short result (`store`/`load` included). Session turns, input tokens and output tokens are capped. Over this repo `bridge/src/efficiency-bench.mjs` measured 531k to 57k estimated tokens across 30 task prompts, a 20-turn handoff and an 8-file survey. |
+| **A harness that improves itself** | A harness2-style `.gatelane/harness/` in the queue repo contributes an always-on system prompt, guardrails, memory and tool guidance plus skills, subagents and scripts loaded by path. After every task one small model call may add at most one bounded rule (`AUTO_REFLECT`, logged in `.gatelane/tune/reflections.jsonl`). After a failed gate or a rework, `AUTO_TUNE` starts harness2's Propose-Probe-Compose loop in sandbox clones; a refined harness is adopted only when its gate passes, backed up first and throttled weekly (`make tune` runs it on demand). |
+| **Spec-first workflow** | `/specify`, `/clarify`, `/plan`, `/tasks` and `/implement` write a spec into `.gatelane/specs/` before code: requirements, open questions, approach, checklist. A task that names a spec cannot start until its spec is ready, and each stage refuses to skip the one before it. |
+| **Proof cards and PR mode** | Every run writes `.gatelane/proofs/<branch>.md` (task, commit, gate, files, evidence, model, duration). `PR_MODE=true` makes it the pull request body and posts `gatelane/gate` as a commit status; `proof` returns it in chat. Screenshots, videos and recordings saved under `.evidence/` are posted to the chat. |
+| **Guards and spend limits** | Commits only ever land on the task branch, the gate must pass by default, and a secret scan (`.env`, keys, private keys, service accounts) blocks the commit before it can push. Daily soft/hard USD limits, daily task and minute caps, per-task timeouts, and a usage/cost footer on every reply keep spend visible; a failed provider cools down and the next model in `MODEL_ORDER` answers. |
+| **Local where it can be** | Cline or Hermes as the agent; OpenRouter or a local model (Ollama, Magnitude, any OpenAI-compatible server) with fallback; local voice notes through `whisper.cpp`; the code graph on SQLite; the queue in git. Only the bot and the model you pick need the network. |
+| **Everyday operators** | `make wizard` checks every value live; `make doctor` diagnoses a setup; `make smoke` runs the whole loop offline with fakes; `make prune` clears old sessions; `make restart` restarts every bridge without unloading it; `make cli` runs tasks, status, proof and ship with no Telegram; multi-repo workspaces, GitHub/Jira/file task sources, and Telegram buttons, live progress, message steering and durable outbox are built in. |
+
+The details and numbers are in `docs/workflow.md`, `docs/the-stack.md`,
+`docs/architecture.md` and `CHANGELOG.md`.
+
 ## Rather not run it yourself?
 
 Gatelane is MIT and free to run. If you would rather someone else kept it
