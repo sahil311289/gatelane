@@ -624,14 +624,19 @@ async function usageReply({ ctx }) {
   const turns = Number(ctx.state?.sessionTurns?.[key] ?? 0);
   const maxTurns = sessionMaxTurns(ctx.values);
   const maxInput = sessionMaxInputTokens(ctx.values);
+  const backend = String(ctx.values.AGENT_CLI ?? '').trim().toLowerCase() === 'cline' ? 'cline' : 'hermes';
+  const currentSession =
+    backend === 'hermes'
+      ? ctx.state?.hermesSessions?.[key]?.name || ''
+      : ctx.state?.sessions?.[key] || '';
   const lines = [
-    `agent: ${String(ctx.values.AGENT_CLI ?? '').trim().toLowerCase() === 'hermes' ? 'hermes' : 'cline'}`,
+    `agent: ${backend}`,
     `model: ${model}`,
     `reasoning effort: ${reasoningEffort(ctx.values)}`,
     `sort model: ${ctx.values.OPENROUTER_SORT_MODEL || model} (reasoning off)`,
     `max output: ${chatMaxOutputTokens(ctx.values).toLocaleString('en-US')} chat · ${cliMaxOutputTokens(ctx.values).toLocaleString('en-US')} CLI tokens per call`,
     `session turns: ${turns}${maxTurns > 0 ? ` / ${maxTurns}` : ' (no rotation)'}`,
-    `session: ${ctx.state?.sessions?.[key] || 'no session yet'}`,
+    `session: ${currentSession || 'no session yet'}`,
   ];
   const usage = ctx.state?.sessionUsage?.[key];
   if (usage) {

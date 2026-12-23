@@ -113,7 +113,7 @@ test('the harness lives in the queue repo and follows the repo rules in the rule
   const { repo, dir } = await harnessTree();
   const work = await mkdtemp(join(tmpdir(), 'gatelane-harness-work-'));
   await writeFile(join(work, '.clinerules'), 'Never commit to main.');
-  const values = { QUEUE_REPO: repo, AGENT_REPO: work };
+  const values = { AGENT_CLI: 'cline', QUEUE_REPO: repo, AGENT_REPO: work };
   assert.equal(harnessDirFor(values), dir);
 
   const rules = await readRules(values, {});
@@ -125,7 +125,7 @@ test('the harness lives in the queue repo and follows the repo rules in the rule
 
   const plain = await mkdtemp(join(tmpdir(), 'gatelane-harness-plain-'));
   await writeFile(join(plain, '.clinerules'), 'Only repo rules.');
-  const plainBook = await readRulesWithSource({ QUEUE_REPO: plain, AGENT_REPO: plain }, {});
+  const plainBook = await readRulesWithSource({ AGENT_CLI: 'cline', QUEUE_REPO: plain, AGENT_REPO: plain }, {});
   assert.equal(plainBook.text, '# .clinerules\nOnly repo rules.');
   assert.equal(plainBook.where, '.clinerules');
 });
@@ -145,6 +145,7 @@ test('a task prompt carries the harness, and a digest points back at it', async 
   const ran = [];
   const ctxFor = (dir) => ({
     values: {
+      AGENT_CLI: 'cline',
       QUEUE_REPO: dir,
       QUEUE_FILE: 'QUEUE.md',
       AGENT_REPO: dir,

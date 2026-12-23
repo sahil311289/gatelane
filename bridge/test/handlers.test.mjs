@@ -35,6 +35,7 @@ async function harness({ values = {}, state = {}, llm, git, runCline, runGate, r
   await writeFile(join(dir, 'QUEUE.md'), queue);
   const ctx = {
     values: {
+      AGENT_CLI: 'cline',
       AGENT_REPO: dir,
       QUEUE_REPO: '',
       QUEUE_FILE: 'QUEUE.md',
@@ -86,6 +87,20 @@ test('usage shows the model, reasoning effort and session turns', async () => {
   assert.match(reply, /model: deepseek\/deepseek-v4\.1-flash-1214/);
   assert.match(reply, /reasoning effort: high/);
   assert.match(reply, /session turns: 3 \/ 40/);
+});
+
+test('usage shows the Hermes chat session name and hermes as the agent', async () => {
+  const { say, ctx } = await harness({
+    values: { AGENT_CLI: 'hermes', OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214' },
+    state: {
+      hermesSessions: { 42: { name: 'gatelane-abc-1', signature: 'sig' } },
+      sessionTurns: { 42: 2 },
+    },
+  });
+  ctx.chatId = '42';
+  const reply = await say('usage');
+  assert.match(reply, /agent: hermes/);
+  assert.match(reply, /session: gatelane-abc-1/);
 });
 
 test('new clears the chat session, its turn count and history', async () => {

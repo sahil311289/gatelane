@@ -229,7 +229,7 @@ export function envSummary(values) {
     ['Queue file', values.QUEUE_FILE || 'README.md'],
     ['Queue commits', values.QUEUE_REPO ? (values.QUEUE_PUSH === 'false' ? 'on this machine' : 'pushed to origin') : '(with the work repo)'],
     ['Gate command', values.GATE_COMMAND || '(not set)'],
-    ['Agent CLI', String(values.AGENT_CLI ?? '').trim().toLowerCase() === 'hermes' ? 'hermes' : 'cline'],
+    ['Agent CLI', String(values.AGENT_CLI ?? '').trim().toLowerCase() === 'cline' ? 'cline' : 'hermes'],
     ['Model order', values.MODEL_ORDER || 'openrouter'],
     ['Reasoning effort', reasoningEffort(values)],
     ['Coding model', values.OPENROUTER_CODING_MODEL || '(not set)'],

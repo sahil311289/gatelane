@@ -68,6 +68,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Changed
 
+- **Hermes is the default agent CLI.** New setups pick Hermes in the wizard unless Cline is chosen (`.env.example`, `wizard.mjs`, `doctor.mjs`, `env.mjs`), and the Hermes chat session is persisted in `.gatelane/state.json` under `hermesSessions` (`{ name, signature }` per chat) so a restart keeps the same conversation and `/new` replaces it deliberately. `usage` now shows that Hermes session name. When the wizard offers the local CodeGraph index and Hermes is the agent, it wires the server with `hermes mcp add codegraph --command codegraph --args serve --mcp --no-telemetry` instead of writing Cline's MCP settings.
 - The default model is `deepseek/deepseek-v4.1-flash-1214`, in the wizard, `.env.example` and the docs. Its predecessor stays documented with its own rates so the price difference is visible.
 - A sentence is one Cline session for that bot, in act mode. Every bridge uses that rule. Each bot keeps its own session. The instruction is to do exactly what the user wrote. A message while it works steers that session, and the reply is edited in place as it grows. `start` and `rework` are still the direct task runs.
 - A dirty work tree no longer stops `start`; set `ALLOW_DIRTY_TREE=false` to refuse that start.

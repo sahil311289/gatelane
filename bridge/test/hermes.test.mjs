@@ -20,13 +20,13 @@ import { runCline } from '../src/cline.mjs';
 import { createBridge } from '../src/bridge.mjs';
 import { readRules, runOneOff, runStart } from '../src/runs.mjs';
 
-test('the agent backend defaults to cline and switches on AGENT_CLI=hermes', () => {
-  assert.equal(agentBackend({}), 'cline');
-  assert.equal(agentBackend({ AGENT_CLI: 'cline' }), 'cline');
+test('the agent backend defaults to hermes and switches on AGENT_CLI=cline', () => {
+  assert.equal(agentBackend({}), 'hermes');
   assert.equal(agentBackend({ AGENT_CLI: 'hermes' }), 'hermes');
   assert.equal(agentBackend({ AGENT_CLI: ' Hermes ' }), 'hermes');
-  assert.equal(agentCommand({}), 'cline');
-  assert.equal(agentCommand({ AGENT_CLI: 'hermes' }), 'hermes');
+  assert.equal(agentBackend({ AGENT_CLI: 'cline' }), 'cline');
+  assert.equal(agentCommand({}), 'hermes');
+  assert.equal(agentCommand({ AGENT_CLI: 'cline' }), 'cline');
   assert.equal(agentCommand({ AGENT_CLI: 'hermes', HERMES_COMMAND: '/opt/hermes' }), '/opt/hermes');
 });
 
@@ -183,7 +183,7 @@ test('hermes loads AGENTS.md next to .clinerules', async () => {
   const hermesRules = await readRules({ AGENT_CLI: 'hermes', AGENT_REPO: repo, AGENT_REPOS: repo }, {});
   assert.match(hermesRules, /Never commit to main\./);
   assert.match(hermesRules, /Run the tests first\./);
-  const clineRules = await readRules({ AGENT_REPO: repo, AGENT_REPOS: repo }, {});
+  const clineRules = await readRules({ AGENT_CLI: 'cline', AGENT_REPO: repo, AGENT_REPOS: repo }, {});
   assert.match(clineRules, /Never commit to main\./);
   assert.doesNotMatch(clineRules, /Run the tests first\./);
 });

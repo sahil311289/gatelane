@@ -59,6 +59,7 @@ test('a task run adds its usage to the persistent cost ledger', async () => {
   const dir = await workspace();
   const ctx = {
     values: {
+      AGENT_CLI: 'cline',
       QUEUE_REPO: dir,
       QUEUE_FILE: 'QUEUE.md',
       AGENT_REPO: dir,

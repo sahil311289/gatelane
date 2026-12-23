@@ -8,6 +8,7 @@ import {
   CODEGRAPH_MCP_SERVER,
   codeGraphMcpSettingsPath,
   codeGraphNote,
+  ensureCodeGraphHermesMcp,
   ensureCodeGraphMcp,
   hasCodeGraphIndex,
   indexCodeGraphRepo,
@@ -85,6 +86,34 @@ test('a malformed MCP settings file is left alone and reported', async () => {
   assert.equal(result.ok, false);
   assert.match(result.error, /JSON/);
   assert.equal(await readFile(path, 'utf8'), '{ not json');
+});
+
+test('the Hermes MCP wiring adds codegraph with a non-interactive yes', () => {
+  const calls = [];
+  const result = ensureCodeGraphHermesMcp({
+    command: '/opt/hermes',
+    env: { PATH: '/bin' },
+    runCommand: (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.server, 'codegraph');
+  assert.equal(calls[0].cmd, '/opt/hermes');
+  assert.deepEqual(calls[0].args, [
+    'mcp', 'add', 'codegraph',
+    '--command', 'codegraph',
+    '--args', 'serve', '--mcp', '--no-telemetry',
+  ]);
+  assert.equal(calls[0].opts.input, 'y\n');
+  assert.equal(calls[0].opts.env.PATH, '/bin');
+
+  const failed = ensureCodeGraphHermesMcp({
+    runCommand: () => ({ status: 1, stderr: 'unknown command mcp\nmore' }),
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, 'unknown command mcp');
 });
 
 test('index, sync and install run the documented commands with telemetry off', () => {

@@ -139,7 +139,7 @@ test('each telegram chat keeps its own session', async () => {
   const created = [];
   const known = new Set();
   const ctx = {
-    values: { TELEGRAM_CHAT_ID: '1', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '1', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {},
     readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
     connectHub: async () => ({
@@ -183,7 +183,7 @@ test('a closed session is replaced and the same message runs on the new one', as
   let created = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: { sessions: { 111: 'dead' } },
     readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
     connectHub: async () => ({
@@ -217,7 +217,7 @@ test('a session the hub rejects on send is dropped and the message is retried', 
   const sent = [];
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: { sessions: { 111: 'stale' } },
     log() {},
     readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
@@ -252,7 +252,7 @@ test('a message in another chat does not steer the one that is working', async (
   const started = new Promise((resolve) => { ready = resolve; });
   const steered = [];
   const ctx = {
-    values: { AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {},
     readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
     connectHub: async () => ({
@@ -295,7 +295,7 @@ test('the same telegram message is edited as the answer grows', async () => {
   const edits = [];
   const ctx = {
     chatId: '42',
-    values: { TELEGRAM_CHAT_ID: '42', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '42', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {},
     telegram: {
       async send(text) {
@@ -472,7 +472,7 @@ test('a dropped hub is reconnected and the same message still runs', async () =>
   let connects = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {},
     log() {},
     sleep: async () => {},
@@ -511,7 +511,7 @@ test('a reused session after a drop is steered to continue', async () => {
   let connects = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: { sessions: { 111: 'live' } },
     log() {},
     sleep: async () => {},
@@ -547,7 +547,7 @@ test('a steer on a closed hub is queued for the current turn', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {
       agentBusy: true,
       activeChatId: '111',
@@ -567,7 +567,7 @@ test('a failed steer is queued so the message is not lost', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {
       agentBusy: true,
       activeChatId: '111',
@@ -589,7 +589,7 @@ test('a missing hub lock is waited for then used', async () => {
   let reads = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: { active: { chatId: '111', kind: 'chat', text: 'go' } },
     log() {},
     sleep: async () => {},
@@ -621,7 +621,7 @@ test('a cut-off model response is sent again on the same session', async () => {
   let sends = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: { sessions: { 111: 'live' } },
     log: (line) => logs.push(line),
     sleep: async () => {},
@@ -661,7 +661,7 @@ test('a cut-off model response from the cli is tried again', async () => {
   let calls = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {},
     log() {},
     sleep: async () => {},
@@ -684,7 +684,7 @@ function hubCtxFor(replies, { values = {}, logs = [] } = {}) {
   let index = 0;
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', ...values },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', ...values },
     state: { sessions: { 111: 'live' } },
     log: (line) => logs.push(line),
     sleep: async () => {},
@@ -810,7 +810,7 @@ test('a session that reaches SESSION_MAX_TURNS starts fresh with a handoff note'
   const sent = [];
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir, SESSION_MAX_TURNS: '40' },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir, SESSION_MAX_TURNS: '40' },
     state: { sessions: { 111: 'old' }, sessionTurns: { 111: 40 } },
     log() {},
     readHubLock: async () => ({ url: 'ws://127.0.0.1/hub', authToken: 'tok' }),
@@ -849,7 +849,7 @@ test('a session whose context crosses SESSION_MAX_INPUT_TOKENS rotates with a re
     chatId: '111',
     values: {
       TELEGRAM_CHAT_ID: '111',
-      AGENT_REPO: dir,
+      AGENT_CLI: 'cline', AGENT_REPO: dir,
       QUEUE_REPO: dir,
       OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
       REASONING_EFFORT: 'high',
@@ -902,7 +902,7 @@ test('a session still on an older model is replaced with a fresh one', async () 
     chatId: '111',
     values: {
       TELEGRAM_CHAT_ID: '111',
-      AGENT_REPO: dir,
+      AGENT_CLI: 'cline', AGENT_REPO: dir,
       QUEUE_REPO: dir,
       OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
       REASONING_EFFORT: 'high',
@@ -952,7 +952,7 @@ test('a turn that crosses the context cap mid-flight continues in a fresh sessio
     chatId: '111',
     values: {
       TELEGRAM_CHAT_ID: '111',
-      AGENT_REPO: dir,
+      AGENT_CLI: 'cline', AGENT_REPO: dir,
       QUEUE_REPO: dir,
       OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
       REASONING_EFFORT: 'high',
@@ -1018,7 +1018,7 @@ test('a turn that keeps hitting the context cap finishes in its last fresh sessi
     chatId: '111',
     values: {
       TELEGRAM_CHAT_ID: '111',
-      AGENT_REPO: dir,
+      AGENT_CLI: 'cline', AGENT_REPO: dir,
       QUEUE_REPO: dir,
       OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
       REASONING_EFFORT: 'high',
@@ -1088,7 +1088,7 @@ test('a rotation handoff uses a cheap model summary when one is available', asyn
     chatId: '111',
     values: {
       TELEGRAM_CHAT_ID: '111',
-      AGENT_REPO: dir,
+      AGENT_CLI: 'cline', AGENT_REPO: dir,
       QUEUE_REPO: dir,
       OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
       REASONING_EFFORT: 'high',
@@ -1137,7 +1137,7 @@ test('a hub that stays down falls back to the cli', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
   const ctx = {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', AGENT_REPO: dir, QUEUE_REPO: dir },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
     state: {},
     log() {},
     sleep: async () => {},

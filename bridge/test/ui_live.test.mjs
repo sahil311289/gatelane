@@ -7,7 +7,7 @@ function liveCtx(telegram, listenerFor) {
   const listeners = new Set();
   return {
     chatId: '111',
-    values: { TELEGRAM_CHAT_ID: '111', KEEP_GOING_NUDGES: '0' },
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', KEEP_GOING_NUDGES: '0' },
     state: { sessions: { 111: 'live' } },
     telegram,
     log() {},

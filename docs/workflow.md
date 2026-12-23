@@ -203,12 +203,13 @@ text, and the Hermes chat system prompt carries the same note.
 
 `make wizard` asks at the end whether to build the index (off by default). If
 chosen it checks for `codegraph` on `PATH`, offers `npm i -g
-@colbymchenry/codegraph` when missing, runs `codegraph init -y --local-only` for
-each work repo (or `codegraph sync` when an index already exists), and merges
-the `codegraph` MCP server into `~/.cline/data/settings/cline_mcp_settings.json`
-with `codegraph_explore` auto-approved. Nothing leaves the machine and no cloud
-project is needed. The MCP server also watches files during a session; after
-merges made outside a session, run `codegraph sync` in the repo.
+@colbymchenry/codegraph` when missing, runs `codegraph init -y --local-only` for each work repo (or `codegraph sync` when an index already exists), and wires
+the `codegraph` MCP server into the chosen agent: merged into
+`~/.cline/data/settings/cline_mcp_settings.json` with `codegraph_explore`
+auto-approved for Cline, or added with `hermes mcp add` for Hermes. Nothing
+leaves the machine and no cloud project is needed. The MCP server also watches
+files during a session; after merges made outside a session, run `codegraph
+sync` in the repo.
 
 ### Improving the harness automatically
 

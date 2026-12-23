@@ -155,6 +155,7 @@ async function workspace(rules, task = 'A0 — Do the thing') {
 function ctxFor(dir, { values = {}, ran = [] } = {}) {
   return {
     values: {
+      AGENT_CLI: 'cline',
       QUEUE_REPO: dir,
       QUEUE_FILE: 'QUEUE.md',
       AGENT_REPO: dir,

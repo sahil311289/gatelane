@@ -17,6 +17,7 @@ import { ensureHarness, harnessDirFor } from '../bridge/src/harness.mjs';
 import {
   CODEGRAPH_PACKAGE,
   codeGraphMcpSettingsPath,
+  ensureCodeGraphHermesMcp,
   ensureCodeGraphMcp,
   hasCodeGraphIndex,
   indexCodeGraphRepo,
@@ -92,7 +93,7 @@ function commandDetail(result) {
 // Optional: index the work repos with local CodeGraph and wire its MCP server
 // into the Cline CLI. Declining leaves the setup exactly as it was; a failed
 // index only warns, the agent falls back to grep.
-async function offerCodeGraph({ prompter, repos, agentBackend, runCommand, home, configEnv }) {
+async function offerCodeGraph({ prompter, repos, agentBackend, hermesCommand, runCommand, home, configEnv }) {
   const wanted = await prompter.yesNo('Build a local code-graph index for faster code search (CodeGraph)?', {
     defaultValue: false,
     help: 'Indexes each work repo under .codegraph/ so the agent can query symbols and call paths instead of grepping. Needs npm; local only, no cloud account.',
@@ -148,7 +149,16 @@ async function offerCodeGraph({ prompter, repos, agentBackend, runCommand, home,
     if (wired.ok) prompter.ok(`Cline MCP server ready: ${wired.path}`);
     else prompter.warn(`Could not write Cline MCP settings: ${wired.error}`);
   } else {
-    prompter.info('Run `codegraph install` once to wire the CodeGraph MCP server into Hermes.');
+    const wired = ensureCodeGraphHermesMcp({
+      runCommand,
+      command: hermesCommand || 'hermes',
+      env: configEnv,
+    });
+    if (wired.ok) prompter.ok(`Hermes MCP server ready: ${wired.server}`);
+    else {
+      prompter.warn(`Could not wire the CodeGraph MCP server into Hermes: ${wired.error}`);
+      prompter.info('Run `hermes mcp add codegraph --command codegraph --args serve --mcp --no-telemetry` once.');
+    }
   }
   return { asked: true, indexed, refreshed, settings };
 }
@@ -236,12 +246,12 @@ export async function runWizard({
   const agentChoice = await prompter.choice(
     'Which agent CLI should Gatelane run?',
     [
-      { value: 'cline', label: 'Cline', hint: 'the cline CLI (npm i -g cline)' },
       { value: 'hermes', label: 'Hermes', hint: 'the hermes CLI (hermes-agent.nousresearch.com)' },
+      { value: 'cline', label: 'Cline', hint: 'the cline CLI (npm i -g cline)' },
     ],
-    { defaultValue: savedAgent === 'hermes' ? 'hermes' : 'cline' },
+    { defaultValue: savedAgent === 'cline' ? 'cline' : 'hermes' },
   );
-  const agentBackend = agentChoice === 'hermes' ? 'hermes' : 'cline';
+  const agentBackend = agentChoice === 'cline' ? 'cline' : 'hermes';
   values.AGENT_CLI = agentBackend;
   const agentKey = agentBackend === 'hermes' ? 'HERMES_COMMAND' : 'CLINE_COMMAND';
   if (!String(values[agentKey] ?? '').trim()) values[agentKey] = agentBackend;
@@ -1124,6 +1134,7 @@ export async function runWizard({
     prompter,
     repos: chosen,
     agentBackend,
+    hermesCommand: String(values.HERMES_COMMAND || 'hermes').trim() || 'hermes',
     runCommand,
     home,
     configEnv,

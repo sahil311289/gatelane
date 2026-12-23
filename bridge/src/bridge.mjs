@@ -67,6 +67,7 @@ export function problemsWith(values) {
 export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile, envPath = '' }) {
   const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand, envPath };
   if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
+  if (!state.hermesSessions || typeof state.hermesSessions !== 'object') state.hermesSessions = {};
   if (!state.sessionSignatures || typeof state.sessionSignatures !== 'object') state.sessionSignatures = {};
   if (!state.sessionTurns || typeof state.sessionTurns !== 'object') state.sessionTurns = {};
   if (!state.sessionUsage || typeof state.sessionUsage !== 'object') state.sessionUsage = {};
@@ -485,6 +486,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.seen = saved.seen ?? [];
       state.chat = saved.chat ?? state.chat ?? [];
       state.sessions = saved.sessions ?? state.sessions ?? {};
+      state.hermesSessions = saved.hermesSessions ?? state.hermesSessions ?? {};
       state.sessionSignatures = saved.sessionSignatures ?? state.sessionSignatures ?? {};
       state.sessionTurns = saved.sessionTurns ?? state.sessionTurns ?? {};
       state.sessionUsage = saved.sessionUsage ?? state.sessionUsage ?? {};

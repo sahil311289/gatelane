@@ -1,7 +1,6 @@
-// Hermes Agent as the coding CLI, next to Cline. The bridge picks the backend
-// from AGENT_CLI (cline or hermes). Hermes runs one-shot for tasks with a JSON
-// usage file, and a named session for chat so the conversation is kept on the
-// Hermes side between messages.
+// Hermes Agent is the coding CLI; Cline stays available with AGENT_CLI=cline.
+// Hermes runs one-shot for tasks with a JSON usage file, and a named session
+// for chat so the conversation is kept on the Hermes side between messages.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
@@ -11,7 +10,7 @@ import { join } from 'node:path';
 import { normalizeReasoning } from './reasoning.mjs';
 
 export function agentBackend(values = {}) {
-  return String(values.AGENT_CLI ?? '').trim().toLowerCase() === 'hermes' ? 'hermes' : 'cline';
+  return String(values.AGENT_CLI ?? '').trim().toLowerCase() === 'cline' ? 'cline' : 'hermes';
 }
 
 export function agentCommand(values = {}, backend = agentBackend(values)) {

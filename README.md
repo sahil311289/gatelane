@@ -99,7 +99,7 @@ make wizard        # or: node scripts/wizard.mjs
 
 The wizard asks for, in this order, and verifies each one:
 
-1. **Node, git and the agent CLI** - asks whether to run Cline or Hermes, then checks it and the tools are on your PATH.
+1. **Node, git and the agent CLI** - asks whether to run Hermes (the default) or Cline, then checks it and the tools are on your PATH.
 2. **Telegram bot token** - calls `getMe`, so a typo is caught immediately and
    you see the bot's username before moving on.
 3. **Your chat id** - you send your bot any message, the wizard reads it from
@@ -146,8 +146,8 @@ The wizard asks for, in this order, and verifies each one:
     build a local **CodeGraph** index (`.codegraph/`) for each work repo so the
     agent can search symbols and call paths with fewer tokens; saying yes when
     `codegraph` is missing offers `npm i -g @colbymchenry/codegraph`, and the MCP
-    server is merged into the Cline settings with `codegraph_explore`
-    auto-approved. Then it runs `doctor`, and asks whether to start the bridge now.
+    server is wired into the chosen agent (`codegraph_explore` auto-approved in
+    Cline, or `hermes mcp add`). Then it runs `doctor`, and asks whether to start the bridge now.
 
 Re-run `make wizard` any time; it reads the existing `.env` and only asks what
 you want to change.

@@ -29,6 +29,7 @@ export async function readState(values, { read = readFile } = {}) {
       seen: Array.isArray(parsed.seen) ? parsed.seen.map(String) : [],
       chat: cleanChat(parsed.chat),
       sessions: cleanSessions(parsed.sessions),
+      hermesSessions: cleanHermesSessions(parsed.hermesSessions),
       sessionSignatures: cleanStrings(parsed.sessionSignatures),
       sessionTurns: cleanTurns(parsed.sessionTurns),
       sessionUsage: cleanUsage(parsed.sessionUsage),
@@ -51,6 +52,7 @@ function emptyState() {
     seen: [],
     chat: [],
     sessions: {},
+    hermesSessions: {},
     sessionSignatures: {},
     sessionTurns: {},
     sessionUsage: {},
@@ -70,6 +72,7 @@ export function stateSnapshot(state = {}) {
     seen: state.seen ?? [],
     chat: state.chat ?? [],
     sessions: state.sessions ?? {},
+    hermesSessions: state.hermesSessions ?? {},
     sessionSignatures: state.sessionSignatures ?? {},
     sessionTurns: state.sessionTurns ?? {},
     sessionUsage: state.sessionUsage ?? {},
@@ -86,7 +89,7 @@ export function stateSnapshot(state = {}) {
 // half-written state file behind. The previous good copy stays until the rename.
 export async function saveState(
   values,
-  { offset = 0, seen = [], chat = [], sessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null } = {},
+  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null } = {},
   { write = writeFile, renameImpl = rename, mkdirImpl = mkdir } = {},
 ) {
   const path = statePath(values);
@@ -96,6 +99,7 @@ export async function saveState(
     seen: seen.slice(-200),
     chat: cleanChat(chat),
     sessions: cleanSessions(sessions),
+    hermesSessions: cleanHermesSessions(hermesSessions),
     sessionSignatures: cleanStrings(sessionSignatures),
     sessionTurns: cleanTurns(sessionTurns),
     sessionUsage: cleanUsage(sessionUsage),
@@ -255,6 +259,27 @@ function cleanSessions(value) {
     const chat = String(key).trim();
     const session = String(id ?? '').trim();
     if (chat && session) sessions[chat] = session;
+  }
+  return sessions;
+}
+
+// Hermes chat sessions are `{ name, signature }` per chat so the name survives
+// a restart and /new can replace it deliberately.
+function cleanHermesSessions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const sessions = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const chat = String(key).trim();
+    if (!chat) continue;
+    if (typeof entry === 'string') {
+      const name = entry.trim();
+      if (name) sessions[chat] = { name, signature: '' };
+      continue;
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const name = String(entry.name ?? '').trim();
+    if (!name) continue;
+    sessions[chat] = { name, signature: String(entry.signature ?? '').trim() };
   }
   return sessions;
 }

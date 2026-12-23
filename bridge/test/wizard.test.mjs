@@ -926,12 +926,13 @@ test('the wizard offers to index with CodeGraph and wires the Cline MCP server',
     return { status: 0, stdout: '', stderr: '' };
   };
   const prompter = scripted([
+    ['Which agent CLI should Gatelane run?', 'cline'],
     ['Token', '123456789:AAHsecret'],
     ['Path to the work repo', repo],
     ['Where should the queue file live?', 'same'],
     ['What should I do?', 'create'],
     ['Where should the thinking happen', 'openrouter'],
-    ['OpenRouter API key', 'sk-or-test-key'],
+    ['OpenRouter API key', '***'],
     ['Optional budget in USD for this key', ''],
     ['Build a local code-graph index', true],
   ]);
@@ -957,6 +958,51 @@ test('the wizard offers to index with CodeGraph and wires the Cline MCP server',
   assert.equal(settings.mcpServers.codegraph.command, 'codegraph');
   assert.deepEqual(settings.mcpServers.codegraph.args, ['serve', '--mcp', '--no-telemetry']);
   assert.deepEqual(settings.mcpServers.codegraph.autoApprove, ['codegraph_explore']);
+});
+
+test('the wizard wires the CodeGraph MCP server into Hermes when Hermes is picked', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const calls = [];
+  const runCommand = (cmd, args, opts = {}) => {
+    calls.push({ cmd, args, opts });
+    if (cmd === 'which' || cmd === 'where') {
+      return { status: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
+    }
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const prompter = scripted([
+    ['Which agent CLI should Gatelane run?', 'hermes'],
+    ['Token', '123456789:AAHsecret'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', 'sk-or-test-key'],
+    ['Optional budget in USD for this key', ''],
+    ['Build a local code-graph index', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    home,
+    configEnv: {},
+    runCommand,
+  });
+
+  assert.equal(result.written, true, prompter.asked.join('\n'));
+  assert.deepEqual(result.codeGraph.indexed, [repo]);
+  const mcp = calls.find((call) => call.cmd === 'hermes' && call.args[0] === 'mcp');
+  assert.ok(mcp, 'hermes mcp add ran');
+  assert.deepEqual(mcp.args, [
+    'mcp', 'add', 'codegraph', '--command', 'codegraph', '--args', 'serve', '--mcp', '--no-telemetry',
+  ]);
+  assert.equal(mcp.opts.input, 'y\n');
+  await assert.rejects(readFile(join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json'), 'utf8'), {
+    code: 'ENOENT',
+  });
 });
 
 test('declining the CodeGraph offer leaves the repo and Cline settings untouched', async () => {

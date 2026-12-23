@@ -49,7 +49,7 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
   }
 
   const preloaded = existsSync(envPath) ? (await readEnvFile(envPath)).values : {};
-  const agent = String(preloaded.AGENT_CLI ?? '').trim().toLowerCase() === 'hermes' ? 'hermes' : 'cline';
+  const agent = String(preloaded.AGENT_CLI ?? '').trim().toLowerCase() === 'cline' ? 'cline' : 'hermes';
   const agentTool =
     agent === 'hermes'
       ? String(preloaded.HERMES_COMMAND ?? '').trim() || 'hermes'

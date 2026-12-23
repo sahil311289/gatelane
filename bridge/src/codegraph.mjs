@@ -82,6 +82,34 @@ export async function ensureCodeGraphMcp(
   }
 }
 
+// Wire the same MCP server into Hermes. `hermes mcp add` probes the server and
+// asks to enable all its tools; the newline answers yes so setup stays
+// non-interactive. Re-running it overwrites the entry with the same values.
+export function ensureCodeGraphHermesMcp({
+  runCommand = spawnSync,
+  command = 'hermes',
+  env = process.env,
+} = {}) {
+  const args = [
+    'mcp',
+    'add',
+    'codegraph',
+    '--command',
+    CODEGRAPH_MCP_SERVER.command,
+    '--args',
+    ...CODEGRAPH_MCP_SERVER.args,
+  ];
+  let result;
+  try {
+    result = runCommand(command, args, { encoding: 'utf8', input: 'y\n', env, timeout: 60_000 });
+  } catch (error) {
+    return { ok: false, error: error?.message ?? String(error) };
+  }
+  if (result?.status === 0) return { ok: true, server: 'codegraph' };
+  const detail = String(result?.stderr || result?.stdout || '').trim().split('\n')[0];
+  return { ok: false, error: detail || `${command} mcp add failed` };
+}
+
 function codegraphEnv(env = process.env) {
   return { ...env, CODEGRAPH_TELEMETRY: '0' };
 }

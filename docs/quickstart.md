@@ -28,7 +28,7 @@ Ten questions, each checked before it is saved:
 
 | Step | What it asks | How it is checked |
 |---|---|---|
-| 1 | node, git, and Cline or Hermes on PATH | asks which agent CLI, then looks for it |
+| 1 | node, git, and Hermes (default) or Cline on PATH | asks which agent CLI, then looks for it |
 | 2 | bot token | `getMe`, and it shows the bot's username |
 | 3 | your chat id | reads your next message from `getUpdates`, or you type it |
 | 4 | the repo to work in | a local path only; must already be a git repo (Gatelane never clones the work repo, so no git auth is involved) |

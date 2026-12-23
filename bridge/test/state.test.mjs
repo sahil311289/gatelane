@@ -24,6 +24,23 @@ test('state lives under the queue repo', () => {
   assert.equal(statePath({}), '');
 });
 
+test('hermes chat session names survive a save and reject malformed entries', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-state-'));
+  const values = { QUEUE_REPO: dir };
+  await saveState(values, {
+    hermesSessions: {
+      42: { name: 'gatelane-abc-1', signature: 'openrouter|m|high|false|false|basic|v5' },
+      7: 'gatelane-old',
+      bad: { name: '' },
+    },
+  });
+  const state = await readState(values);
+  assert.deepEqual(state.hermesSessions, {
+    42: { name: 'gatelane-abc-1', signature: 'openrouter|m|high|false|false|basic|v5' },
+    7: { name: 'gatelane-old', signature: '' },
+  });
+});
+
 test('a missing or corrupt file is a clean start', async () => {
   assert.deepEqual(await readState({ QUEUE_REPO: '/nope/nowhere' }), {
     ok: true,
@@ -31,6 +48,7 @@ test('a missing or corrupt file is a clean start', async () => {
     seen: [],
     chat: [],
     sessions: {},
+    hermesSessions: {},
     sessionSignatures: {},
     sessionTurns: {},
     sessionUsage: {},
