@@ -86,16 +86,19 @@ export function buildHermesArgs({
     args.push('-q', full);
     return args;
   }
+  // Task runs also stream protocol events (tool_use as each step starts, text
+  // as the answer is written) so the chat progress bubble can show a short,
+  // readable step and elapsed time instead of nothing until the final answer.
+  // The prompt already has the rulebook digest and working state; do not let
+  // Hermes load AGENTS.md/memory a second time.
+  args.push('chat');
   if (provider) args.push('--provider', provider);
   if (model) args.push('--model', model);
   if (baseUrl) args.push('--base-url', baseUrl);
   if (thinking) args.push('--reasoning', thinking);
-  if (usageFile) args.push('--usage-file', usageFile);
-  // The prompt already has the rulebook digest and working state; do not let
-  // Hermes load AGENTS.md/memory a second time.
-  args.push('--ignore-rules', '--yolo');
+  args.push('--ignore-rules', '--yolo', '--oneshot', '-Q', '--format', 'stream-json');
   args.push(...extraArgs);
-  args.push('-z', full);
+  args.push('-q', full);
   return args;
 }
 

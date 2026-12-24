@@ -80,8 +80,10 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
 
 - A message gets a 👀 reaction and a typing indicator immediately, and the reply grows in one
   bubble (Markdown is rendered as Telegram HTML, with code blocks preserved across long answers).
-  The dim status line shows the current reasoning snippet or tool step and how long the turn
-  has been working (`Step 2: run command · 14s`) instead of a bare "Thinking…".
+  For chat the dim status line shows a short readable activity (`Step 2: reading bridge/src/runs.mjs · 14s`)
+  or the current reasoning snippet instead of a bare "Thinking…"; a task run gets its own small
+  `Working on: <task> · 2m 10s` bubble with the current tool step, edited in place every few
+  seconds. Neither bubble ever shows raw JSON or full tool output.
 - A long answer is split without breaking a code fence. If Telegram rejects the markup, that
   chunk is sent as plain text instead of vanishing.
 - A failed send (a Telegram 5xx or a dropped connection) is retried and, if it still fails,

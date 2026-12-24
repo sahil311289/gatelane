@@ -594,7 +594,14 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     },
   });
   if (state) state.childKill = null;
-  const cliUsage = hermes ? await extractHermesUsage(usageFile) : extractCliUsage(run.output);
+  let cliUsage;
+  if (hermes) {
+    const fromFile = await extractHermesUsage(usageFile);
+    const fromStream = parseHermesStream(run.output).usage;
+    cliUsage = fromFile.ok ? fromFile : fromStream;
+  } else {
+    cliUsage = extractCliUsage(run.output);
+  }
   if (cliUsage.ok) {
     recordTaskUsage(ctx.state, cliUsage);
     await recordCostUsage(values, { ...cliUsage, tasks: 1 }).catch(() => {});
@@ -853,10 +860,73 @@ async function queueSummary(ctx) {
 // every ~1.1s so Telegram's per-chat limit is not hit, and the tool activity is
 // carried as a dim status line until the final answer replaces it.
 const LIVE_EDIT_MS = 1100;
+const LIVE_TICK_MS = 5000;
+const LIVE_START_MS = 2500;
 
 function cleanStatusNote(value, max = 110) {
   const clean = String(value ?? '').replace(/\s+/g, ' ').replace(/[*_`~[\]()#>]/g, '').trim();
   return clean.length > max ? `…${clean.slice(-max)}` : clean;
+}
+
+function shortNote(value, max = 52) {
+  const clean = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function tailNote(value, max = 90) {
+  const clean = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `…${clean.slice(-max)}` : clean;
+}
+
+// Turn a tool call into one short line a person can read at a glance on a
+// phone ("reading bridge/src/runs.mjs", "running npm test"). Never the raw
+// arguments or tool output: the live bubble is a progress signal, not a log.
+export function toolActivity(name, input) {
+  const raw = String(name ?? '').trim();
+  const tool = raw.toLowerCase().replace(/^.*[./:]/, '');
+  const args = input && typeof input === 'object' ? input : {};
+  const pick = (...keys) => {
+    for (const key of keys) {
+      const value = args[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+  };
+  const command = pick('command', 'cmd', 'script');
+  const path = pick('path', 'file_path', 'file', 'target', 'filename');
+  const pattern = pick('pattern', 'query', 'q');
+  const url = pick('url', 'href');
+  let label;
+  if (/^(terminal|bash|shell|run_command|run|exec|execute|command)$/.test(tool)) {
+    label = command ? `running ${shortNote(command.split('\n')[0])}` : 'running a command';
+  } else if (/^(read_file|read|view_file|cat)$/.test(tool)) {
+    label = path ? `reading ${shortNote(path)}` : 'reading a file';
+  } else if (/^(write_file|write|create_file|save_file)$/.test(tool)) {
+    label = path ? `writing ${shortNote(path)}` : 'writing a file';
+  } else if (/^(patch|edit_file|edit|replace|multiedit|apply_patch)$/.test(tool)) {
+    label = path ? `editing ${shortNote(path)}` : 'editing a file';
+  } else if (/^(search_files|grep|rg|ripgrep|search)$/.test(tool)) {
+    label = pattern ? `searching for "${shortNote(pattern, 38)}"` : 'searching files';
+  } else if (/^(glob|find_files|list_dir|list_files|ls)$/.test(tool)) {
+    label = 'finding files';
+  } else if (/^web_search$/.test(tool)) {
+    label = pattern ? `searching the web for "${shortNote(pattern, 38)}"` : 'searching the web';
+  } else if (/^(web_extract|fetch|fetch_url|open_url)$/.test(tool)) {
+    label = url ? `reading ${shortNote(url.replace(/^https?:\/\//, ''), 46)}` : 'reading a web page';
+  } else if (/^(delegate_task|subagent|spawn_agent)$/.test(tool)) {
+    label = 'delegating a subtask';
+  } else if (/^(execute_code|run_code)$/.test(tool)) {
+    label = 'running code';
+  } else if (/^(browser_exec|browser|computer_use)$/.test(tool)) {
+    label = 'using the browser';
+  } else if (/^(todo_list|plan)$/.test(tool)) {
+    label = 'updating the plan';
+  } else if (/^(vision_analyze|analyze_image)$/.test(tool)) {
+    label = 'looking at an image';
+  } else {
+    label = shortNote(raw.replace(/[_-]+/g, ' '), 52) || 'working';
+  }
+  return shortNote(label, 86);
 }
 
 function reasoningSnippet(payload) {
@@ -883,6 +953,8 @@ function liveReply(telegram, { replyTo = 0 } = {}) {
   let startedAt = Date.now();
   let stepCount = 0;
   let lastReasoning = '';
+  let heartbeat = null;
+  let starter = null;
 
   const statusLine = () => (status ? `_${status} · ${elapsedLabel(startedAt)}_` : '');
   const subject = () => {
@@ -918,6 +990,7 @@ function liveReply(telegram, { replyTo = 0 } = {}) {
     return chain;
   };
   const schedule = (ms = 400) => {
+    startTimers();
     if (timer) return;
     timer = setTimeout(() => {
       timer = null;
@@ -925,6 +998,25 @@ function liveReply(telegram, { replyTo = 0 } = {}) {
     }, ms);
     timer.unref?.();
   };
+  function startTimers() {
+    if (!starter && !messageId && !status && !text.trim()) {
+      // A turn can spend a while thinking before its first tool call. Show a
+      // small bubble then, and refresh the elapsed time so it never looks dead.
+      starter = setTimeout(() => {
+        starter = null;
+        if (!text.trim() && !status) status = 'Working…';
+        schedule(0);
+      }, LIVE_START_MS);
+      starter.unref?.();
+    }
+    if (!heartbeat) {
+      heartbeat = setInterval(() => {
+        if (status) schedule(0);
+      }, LIVE_TICK_MS);
+      heartbeat.unref?.();
+    }
+  }
+  startTimers();
 
   return {
     push(delta) {
@@ -934,11 +1026,15 @@ function liveReply(telegram, { replyTo = 0 } = {}) {
       text += add;
       schedule();
     },
-    tool(name) {
-      const label = cleanStatusNote(String(name ?? '').replace(/_/g, ' '), 60).trim();
+    tool(name, input) {
+      const hasInput = input && typeof input === 'object' && Object.keys(input).length > 0;
+      const label = cleanStatusNote(
+        hasInput ? toolActivity(name, input) : String(name ?? '').replace(/_/g, ' '),
+        90,
+      ).trim();
       if (!label) return;
       stepCount += 1;
-      status = `Step ${stepCount}: ${label}…`;
+      status = `Step ${stepCount}: ${label}${label.endsWith('…') ? '' : '…'}`;
       schedule(300);
     },
     reasoning(payload) {
@@ -971,6 +1067,14 @@ function liveReply(telegram, { replyTo = 0 } = {}) {
         clearTimeout(timer);
         timer = null;
       }
+      if (starter) {
+        clearTimeout(starter);
+        starter = null;
+      }
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
       await chain.catch(() => {});
       if (!final) return false;
       text = final;
@@ -988,9 +1092,10 @@ function liveReply(telegram, { replyTo = 0 } = {}) {
   };
 }
 
-// A light progress bubble for a task run: the first agent output starts it and
-// a tool name or the elapsed minutes updates it every few seconds. It is never
-// the final answer; the detailed reply comes separately.
+// A small progress bubble for a task run: it appears shortly after the task
+// starts, shows the current tool step and elapsed time, and is edited in place
+// every few seconds. Never raw JSON or tool output; the final reply comes
+// separately.
 function taskProgress(ctx, title) {
   const telegram = ctx.telegram;
   if (!telegram?.send || !telegram?.edit) {
@@ -1001,10 +1106,22 @@ function taskProgress(ctx, title) {
   let messageId = null;
   let step = '';
   let lastText = '';
+  let narration = '';
   let stepCount = 0;
   let buffer = '';
   let timer = null;
+  let drawTimer = null;
+  let firstTimer = null;
+  let lastSent = '';
   let chain = Promise.resolve();
+  const scheduleDraw = (ms = 500) => {
+    if (!timer || drawTimer) return;
+    drawTimer = setTimeout(() => {
+      drawTimer = null;
+      void draw();
+    }, ms);
+    drawTimer.unref?.();
+  };
   const consumeLine = (rawLine) => {
     const line = String(rawLine ?? '').trim();
     if (!line.startsWith('{')) return;
@@ -1014,42 +1131,67 @@ function taskProgress(ctx, title) {
     } catch {
       return;
     }
+    // Hermes `--format stream-json`: one tool_use when a tool starts (with its
+    // input), then text deltas as it writes the answer.
+    if (parsed?.type === 'tool_use') {
+      const name = String(parsed.name ?? parsed.toolName ?? '').trim();
+      if (name) {
+        stepCount += 1;
+        step = `Step ${stepCount}: ${cleanStatusNote(toolActivity(name, parsed.input), 90)}`;
+        scheduleDraw(300);
+      }
+      return;
+    }
+    if (parsed?.type === 'text' && typeof parsed.text === 'string' && parsed.text.trim()) {
+      narration = tailNote(`${narration} ${parsed.text}`, 90);
+      lastText = cleanStatusNote(narration, 90);
+      scheduleDraw(1200);
+      return;
+    }
     if (parsed?.type !== 'agent_event' && parsed?.type !== 'say') return;
     const inner = parsed.event && typeof parsed.event === 'object' ? parsed.event : parsed;
     const kind = String(inner?.type ?? '');
     const contentType = String(inner?.contentType ?? '');
     if (contentType === 'text' && kind === 'content_start' && inner?.text) {
       lastText = cleanStatusNote(inner.text, 90);
+      scheduleDraw(600);
     }
     const tool = String(inner?.toolName ?? inner?.name ?? '');
     if (tool && (kind === 'tool' || kind.includes('tool'))) {
       stepCount += 1;
-      step = `Step ${stepCount}: ${tool.replace(/_/g, ' ')}`;
+      step = `Step ${stepCount}: ${cleanStatusNote(
+        toolActivity(tool, inner?.input ?? inner?.inputs ?? inner?.arguments),
+        90,
+      )}`;
+      scheduleDraw(300);
     }
   };
   const body = () => {
-    const minutes = Math.max(1, Math.round((Date.now() - started) / 60_000));
     const detail = step
       ? `${step}${lastText ? ` · "${lastText}${lastText.length >= 90 ? '…' : ''}"` : ''}`
       : lastText
         ? `${lastText}${lastText.length >= 90 ? '…' : ''}`
         : '';
-    return `Working on: ${label} (${minutes} min)${detail ? `\n_${detail}_` : ''}`;
+    return `Working on: ${label} · ${elapsedLabel(started)}${detail ? `\n_${detail}_` : ''}`;
   };
   const draw = () => {
     chain = chain.then(async () => {
       const text = body();
+      if (messageId && text === lastSent) return;
       if (!messageId) {
         const sent = await telegram.send(text);
         messageId = sent?.result?.message_id ?? null;
-        return;
+      } else {
+        await telegram.edit(messageId, text);
       }
-      await telegram.edit(messageId, text);
+      lastSent = text;
     }).catch(() => {});
     return chain;
   };
-  timer = setInterval(() => void draw(), 20_000);
+  timer = setInterval(() => void draw(), 5000);
   timer.unref?.();
+  firstTimer = setTimeout(() => void draw(), 2000);
+  firstTimer.unref?.();
   return {
     output(chunk) {
       buffer += String(chunk ?? '');
@@ -1060,12 +1202,14 @@ function taskProgress(ctx, title) {
         consumeLine(line);
       }
       if (buffer.length > 50_000) buffer = buffer.slice(-10_000);
-      if (!timer) return;
-      if (!messageId) void draw();
     },
     async stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      if (drawTimer) clearTimeout(drawTimer);
+      drawTimer = null;
+      if (firstTimer) clearTimeout(firstTimer);
+      firstTimer = null;
       await chain.catch(() => {});
     },
     bubbleId() {
@@ -1074,6 +1218,10 @@ function taskProgress(ctx, title) {
     async finish(text) {
       if (timer) clearInterval(timer);
       timer = null;
+      if (drawTimer) clearTimeout(drawTimer);
+      drawTimer = null;
+      if (firstTimer) clearTimeout(firstTimer);
+      firstTimer = null;
       await chain.catch(() => {});
       if (!messageId) return false;
       const result = await telegram.edit(messageId, text || `Finished: ${label}`).catch(() => null);
@@ -1168,10 +1316,14 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
             if (!line.startsWith('{')) continue;
             try {
               const event = JSON.parse(line);
+              if (event?.type === 'text' && typeof event.text === 'string' && event.text) {
+                live?.push?.(event.text);
+                continue;
+              }
               if (event?.type !== 'tool_use') continue;
               const name = String(event.name ?? event.toolName ?? 'tool').trim() || 'tool';
               if (flags) flags.sawTool = true;
-              live?.tool?.(name);
+              live?.tool?.(name, event.input);
             } catch {
               // a partial or non-event line
             }

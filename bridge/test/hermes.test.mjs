@@ -19,7 +19,7 @@ import {
 } from '../src/hermes.mjs';
 import { runCline } from '../src/cline.mjs';
 import { createBridge } from '../src/bridge.mjs';
-import { readRules, runOneOff, runStart, sessionSignature } from '../src/runs.mjs';
+import { readRules, runOneOff, runStart, sessionSignature, toolActivity } from '../src/runs.mjs';
 
 test('the agent backend defaults to hermes and switches on AGENT_CLI=cline', () => {
   assert.equal(agentBackend({}), 'hermes');
@@ -40,13 +40,16 @@ test('hermes args run one-shot with usage file and a named chat session', () => 
     usageFile: '/tmp/u.json',
   });
   assert.deepEqual(task, [
+    'chat',
     '--provider', 'openrouter',
     '--model', 'deepseek/deepseek-v4.1-flash-1214',
     '--reasoning', 'high',
-    '--usage-file', '/tmp/u.json',
     '--ignore-rules',
     '--yolo',
-    '-z', 'do it',
+    '--oneshot',
+    '-Q',
+    '--format', 'stream-json',
+    '-q', 'do it',
   ]);
 
   const chat = buildHermesArgs({
@@ -104,6 +107,68 @@ test('hermes reasoning uses the same levels the bridge saves', () => {
   assert.equal(hermesReasoning({}), 'high');
   assert.equal(hermesReasoning({ REASONING_EFFORT: 'xhigh' }), 'xhigh');
   assert.equal(hermesReasoning({ REASONING_EFFORT: 'none' }), 'none');
+});
+
+test('tool activity becomes one short readable progress line', () => {
+  assert.equal(toolActivity('terminal', { command: 'npm test -- --runInBand' }), 'running npm test -- --runInBand');
+  assert.equal(toolActivity('read_file', { path: 'bridge/src/runs.mjs' }), 'reading bridge/src/runs.mjs');
+  assert.match(toolActivity('terminal', { command: 'x'.repeat(200) }), /^running x{50,}…$/);
+  assert.equal(toolActivity('search_files', { pattern: 'profile|progress' }), 'searching for "profile|progress"');
+  assert.equal(toolActivity('delegate_task', {}), 'delegating a subtask');
+  assert.equal(toolActivity('some_custom_tool', {}), 'some custom tool');
+});
+
+test('hermes chat shows a readable tool step in its live bubble, never the raw json', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-live-'));
+  await mkdir(join(repo, '.git'));
+  const sent = [];
+  const edits = [];
+  const telegram = {
+    async send(text) {
+      sent.push(text);
+      return { ok: true, result: { message_id: 9 } };
+    },
+    async edit(id, text) {
+      edits.push({ id, text });
+      return { ok: true };
+    },
+    async typing() {
+      return { ok: true };
+    },
+    async react() {
+      return { ok: true };
+    },
+  };
+  const events = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'tool_use', name: 'read_file', input: { path: 'bridge/src/runs.mjs' } }),
+    JSON.stringify({ type: 'text', text: 'Done.' }),
+    JSON.stringify({ type: 'result', text: 'Done.', tokens: { input: 1200, output: 12 } }),
+  ].join('\n');
+  const ctx = {
+    values: {
+      AGENT_CLI: 'hermes',
+      AGENT_REPO: repo,
+      TELEGRAM_CHAT_ID: '42',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      KEEP_GOING_NUDGES: '0',
+    },
+    state: {},
+    telegram,
+    log: () => {},
+    runCline: async (payload) => {
+      payload.onOutput(`${events.split('\n').slice(0, 2).join('\n')}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      payload.onOutput(`${events.split('\n').slice(2).join('\n')}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return { ok: true, output: events, exitCode: 0 };
+    },
+  };
+  const reply = await (await runOneOff({ ctx, text: 'look at it' })).follow();
+  assert.equal(reply, '');
+  assert.match(sent[0], /Step 1: reading bridge\/src\/runs\.mjs/);
+  assert.doesNotMatch(sent.join('\n'), /"type":"tool_use"/);
+  assert.match(edits.at(-1).text, /^Done\./);
 });
 
 test('hermes pins the cloud base url so a stale global config cannot hijack it', () => {
@@ -310,11 +375,13 @@ test('hermes tasks use the token-savings prompt and pass --ignore-rules', async 
   await runStart({ ctx: hermesTaskCtx(leanDir, { values: { TOKEN_SAVINGS: 'on' }, ran: leanRan }), target: 'next' });
   const args = leanRan[0];
   assert.ok(args.includes('--ignore-rules'), 'Hermes must not load AGENTS.md a second time');
-  assert.ok(args.includes('-z'));
+  assert.equal(args[0], 'chat');
+  assert.equal(args[args.indexOf('--format') + 1], 'stream-json');
+  assert.ok(args.includes('--oneshot'));
   const prompt = args.at(-1);
   assert.doesNotMatch(prompt, /EXPLANATION_MARKER/, 'the rulebook is sent as a digest');
   assert.match(prompt, /toolrun\.mjs --script/, 'the batched tool runner is offered');
-  assert.equal(args.includes('--usage-file'), true);
+  assert.equal(args.includes('-q'), true);
   assert.ok((await readFile(join(leanDir, '.gatelane', 'ledger.json'), 'utf8')).includes('Add a health endpoint'));
 
   const fullDir = await hermesTaskWorkspace();
