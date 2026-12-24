@@ -40,6 +40,7 @@ test('hermes args run one-shot with usage file and a named chat session', () => 
     usageFile: '/tmp/u.json',
   });
   assert.deepEqual(task, [
+    '--usage-file', '/tmp/u.json',
     'chat',
     '--provider', 'openrouter',
     '--model', 'deepseek/deepseek-v4.1-flash-1214',
@@ -375,7 +376,8 @@ test('hermes tasks use the token-savings prompt and pass --ignore-rules', async 
   await runStart({ ctx: hermesTaskCtx(leanDir, { values: { TOKEN_SAVINGS: 'on' }, ran: leanRan }), target: 'next' });
   const args = leanRan[0];
   assert.ok(args.includes('--ignore-rules'), 'Hermes must not load AGENTS.md a second time');
-  assert.equal(args[0], 'chat');
+  assert.equal(args[0], '--usage-file');
+  assert.equal(args[2], 'chat');
   assert.equal(args[args.indexOf('--format') + 1], 'stream-json');
   assert.ok(args.includes('--oneshot'));
   const prompt = args.at(-1);

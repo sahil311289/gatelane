@@ -91,6 +91,10 @@ export function buildHermesArgs({
   // readable step and elapsed time instead of nothing until the final answer.
   // The prompt already has the rulebook digest and working state; do not let
   // Hermes load AGENTS.md/memory a second time.
+  // --usage-file is a top-level flag, accepted before the chat subcommand: it
+  // records estimated cost, api_calls and reasoning tokens that stream-json's
+  // result event does not carry. The stream's token counts stay as a fallback.
+  if (usageFile) args.push('--usage-file', usageFile);
   args.push('chat');
   if (provider) args.push('--provider', provider);
   if (model) args.push('--model', model);
