@@ -39,6 +39,7 @@ export async function readState(values, { read = readFile } = {}) {
       lastResume: cleanResume(parsed.lastResume),
       lastFailed: cleanFailed(parsed.lastFailed),
       active: cleanActive(parsed.active),
+      progress: cleanProgress(parsed.progress),
     };
   } catch {
     return emptyState();
@@ -62,6 +63,7 @@ function emptyState() {
     lastResume: null,
     lastFailed: null,
     active: null,
+    progress: null,
   };
 }
 
@@ -82,6 +84,7 @@ export function stateSnapshot(state = {}) {
     lastResume: state.lastResume ?? null,
     lastFailed: state.lastFailed ?? null,
     active: state.active ?? null,
+    progress: state.progress ?? null,
   };
 }
 
@@ -89,7 +92,7 @@ export function stateSnapshot(state = {}) {
 // half-written state file behind. The previous good copy stays until the rename.
 export async function saveState(
   values,
-  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null } = {},
+  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null, progress = null } = {},
   { write = writeFile, renameImpl = rename, mkdirImpl = mkdir } = {},
 ) {
   const path = statePath(values);
@@ -109,6 +112,7 @@ export async function saveState(
     lastResume: cleanResume(lastResume),
     lastFailed: cleanFailed(lastFailed),
     active: cleanActive(active),
+    progress: cleanProgress(progress),
   };
   const previous = writeQueues.get(path) ?? Promise.resolve();
   const task = previous.catch(() => {}).then(async () => {
@@ -249,6 +253,32 @@ function cleanActive(value) {
     chatId,
     kind: value.kind === 'task' ? 'task' : 'chat',
     text,
+  };
+}
+
+// The live progress bubble, so a restart can keep editing the same Telegram
+// message with the same task title, step number and elapsed clock instead of
+// starting a fresh bubble with the details reset.
+function cleanProgress(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const n = (x) => {
+    const v = Number(x);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  };
+  const bubbleId = Math.round(n(value.bubbleId));
+  const title = String(value.title ?? '').trim().slice(0, 200);
+  const step = String(value.step ?? '').trim().slice(0, 220);
+  const text = String(value.text ?? '').trim().slice(0, 2000);
+  if (!bubbleId && !title && !step && !text) return null;
+  return {
+    kind: value.kind === 'task' ? 'task' : 'chat',
+    chatId: String(value.chatId ?? '').trim(),
+    bubbleId,
+    title,
+    stepCount: Math.round(n(value.stepCount)),
+    step,
+    text,
+    startedAt: Math.round(n(value.startedAt)),
   };
 }
 

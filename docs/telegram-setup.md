@@ -83,7 +83,9 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
   For chat the dim status line shows a short readable activity (`Step 2: reading bridge/src/runs.mjs · 14s`)
   or the current reasoning snippet instead of a bare "Thinking…"; a task run gets its own small
   `Working on: <task> · 2m 10s` bubble with the current tool step, edited in place every few
-  seconds. Neither bubble ever shows raw JSON or full tool output.
+  seconds. The bubble id, task title, step number and start time are kept in `.gatelane/state.json`,
+  so after a bridge restart the resumed turn keeps editing the same bubble with the elapsed time
+  and step count continuing instead of starting over. Neither bubble ever shows raw JSON or full tool output.
 - A long answer is split without breaking a code fence. If Telegram rejects the markup, that
   chunk is sent as plain text instead of vanishing.
 - A failed send (a Telegram 5xx or a dropped connection) is retried and, if it still fails,

@@ -73,6 +73,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   if (!state.sessionUsage || typeof state.sessionUsage !== 'object') state.sessionUsage = {};
   if (!Array.isArray(state.inbox)) state.inbox = [];
   if (!Array.isArray(state.outbox)) state.outbox = [];
+  if (state.progress === undefined) state.progress = null;
 
   const save = async (what = 'state') => {
     try {
@@ -495,6 +496,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.lastResume = saved.lastResume ?? state.lastResume ?? null;
       state.lastFailed = saved.lastFailed ?? state.lastFailed ?? null;
       state.active = saved.active ?? null;
+      state.progress = saved.progress ?? state.progress ?? null;
       const leftover = saved.inbox ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();
@@ -568,11 +570,15 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       await save('resume');
       ctx.chatId = pending.chatId || String(values.TELEGRAM_CHAT_ID || '').trim();
       const prompt = resumePrompt(pending);
+      const chatId = String(ctx.chatId || '').trim();
+      const savedProgress = state.progress && (!state.progress.chatId || state.progress.chatId === chatId)
+        ? state.progress
+        : null;
       log(`resuming unfinished work: ${clipText(pending.lastRequest || pending.tasks?.[0] || 'the open task', 80)}`);
       await sendText('Back up. Looking at the unfinished task.');
       let result;
       try {
-        result = await (ctx.startTurn ?? runOneOff)({ ctx, text: prompt, resuming: true });
+        result = await (ctx.startTurn ?? runOneOff)({ ctx, text: prompt, resuming: true, progress: savedProgress });
       } catch (error) {
         log(`could not resume: ${error?.message ?? error}`);
         await sendText(`Could not resume the unfinished task: ${error?.message ?? error}`);

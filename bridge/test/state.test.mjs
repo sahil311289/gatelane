@@ -58,6 +58,7 @@ test('a missing or corrupt file is a clean start', async () => {
     lastResume: null,
     lastFailed: null,
     active: null,
+    progress: null,
   });
 });
 
@@ -99,6 +100,17 @@ test('the offset and seen list survive a save', async () => {
     lastResume: { fingerprint: 'f1', at: 123 },
     lastFailed: { chatId: '4242', text: 'fix the login' },
     active: { chatId: '4242', kind: 'task', text: '  fix the login  ', extra: 'no' },
+    progress: {
+      kind: 'task',
+      chatId: '4242',
+      bubbleId: 77,
+      title: '  Fix the export  ',
+      stepCount: 3,
+      step: 'Step 3: editing src/export.js',
+      text: 'adding tests',
+      startedAt: 1700000000000,
+      extra: 'no',
+    },
   });
   const back = await readState(values);
   assert.equal(back.offset, 17);
@@ -119,6 +131,38 @@ test('the offset and seen list survive a save', async () => {
   assert.deepEqual(back.lastFailed, { chatId: '4242', text: 'fix the login' });
   assert.deepEqual(back.outbox, [{ chatId: '4242', text: 'queued reply', at: 1 }], 'a queued reply survives a restart');
   assert.deepEqual(back.active, { chatId: '4242', kind: 'task', text: 'fix the login' });
+  assert.deepEqual(back.progress, {
+    kind: 'task',
+    chatId: '4242',
+    bubbleId: 77,
+    title: 'Fix the export',
+    stepCount: 3,
+    step: 'Step 3: editing src/export.js',
+    text: 'adding tests',
+    startedAt: 1700000000000,
+  });
+});
+
+test('a live progress record survives a save, and junk becomes empty', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-state-progress-'));
+  const values = { QUEUE_REPO: dir };
+  await saveState(values, {
+    progress: { kind: 'chat', bubbleId: 'not-a-number', step: '   ', text: '' },
+  });
+  assert.equal((await readState(values)).progress, null);
+  await saveState(values, {
+    progress: { kind: 'chat', chatId: 42, bubbleId: 9, step: 'Step 2: running npm test', stepCount: 2, startedAt: 5 },
+  });
+  assert.deepEqual((await readState(values)).progress, {
+    kind: 'chat',
+    chatId: '42',
+    bubbleId: 9,
+    title: '',
+    stepCount: 2,
+    step: 'Step 2: running npm test',
+    text: '',
+    startedAt: 5,
+  });
 });
 
 test('a message is remembered by update id and chat+message id', () => {

@@ -268,8 +268,12 @@ test('a saved turn with an idle queue is resumed on the next start', async () =>
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-resume-active-'));
   await writeFile(join(dir, 'QUEUE.md'), EMPTY);
   const values = { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' };
-  await saveState(values, { active: { chatId: '4242', kind: 'chat', text: 'fix the login' } });
+  await saveState(values, {
+    active: { chatId: '4242', kind: 'chat', text: 'fix the login' },
+    progress: { kind: 'chat', chatId: '4242', bubbleId: 88, stepCount: 2, step: 'Step 2: running npm test', startedAt: 123 },
+  });
   const prompts = [];
+  const resumedProgress = [];
   let polls = 0;
   const bridge = createBridge({
     values,
@@ -285,12 +289,81 @@ test('a saved turn with an idle queue is resumed on the next start', async () =>
     source: null,
     log: () => {},
   });
-  bridge.ctx.startTurn = async ({ text }) => {
+  bridge.ctx.startTurn = async ({ text, progress }) => {
     prompts.push(text);
+    resumedProgress.push(progress);
     return { reply: '' };
   };
   await bridge.run({ shouldStop: () => polls >= 1 });
   assert.match(prompts[0], /The last request was: fix the login/);
+  assert.equal(resumedProgress[0].bubbleId, 88);
+  assert.equal(resumedProgress[0].stepCount, 2);
+});
+
+test('a restart edits the old progress bubble with its title and continuing step number', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-resume-progress-'));
+  const values = {
+    AGENT_CLI: 'hermes',
+    TELEGRAM_CHAT_ID: '42',
+    AGENT_REPO: dir,
+    QUEUE_REPO: dir,
+    QUEUE_FILE: 'QUEUE.md',
+    KEEP_GOING_NUDGES: '0',
+  };
+  const sent = [];
+  const edits = [];
+  const telegram = {
+    async send(text) {
+      sent.push(text);
+      return { ok: true, result: { message_id: 900 } };
+    },
+    async edit(id, text) {
+      edits.push({ id, text });
+      return { ok: true };
+    },
+    async typing() { return { ok: true }; },
+    async react() { return { ok: true }; },
+  };
+  const events = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'tool_use', name: 'read_file', input: { path: 'src/export.js' } }),
+    JSON.stringify({ type: 'text', text: 'Done.' }),
+    JSON.stringify({ type: 'result', text: 'Done.', tokens: { input: 100, output: 5 } }),
+  ].join('\n');
+  const ctx = {
+    values,
+    state: { active: { chatId: '42', kind: 'task', text: 'Add CSV export' } },
+    telegram,
+    log: () => {},
+    runCline: async (payload) => {
+      payload.onOutput(`${events}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+      return { ok: true, output: events, exitCode: 0 };
+    },
+  };
+  const saved = {
+    kind: 'task',
+    chatId: '42',
+    bubbleId: 77,
+    title: 'Add CSV export',
+    stepCount: 3,
+    step: 'Step 3: editing src/export.js',
+    text: '',
+    startedAt: Date.now() - 120_000,
+  };
+  const reply = await (await runOneOff({
+    ctx,
+    text: 'The bridge restarted. Look at the current unfinished task and resume it.',
+    resuming: true,
+    progress: saved,
+  })).follow();
+  assert.equal(reply, '');
+  assert.ok(edits.length > 0, 'the existing bubble was edited');
+  assert.ok(edits.every((item) => item.id === 77), 'no new progress bubble was sent');
+  assert.ok(edits.some((item) => /Working on: Add CSV export · 2m/.test(item.text)), 'title and clock continue');
+  assert.ok(edits.some((item) => /Step 4: reading src\/export\.js/.test(item.text)), 'step count continues');
+  assert.ok(!sent.some((text) => /tool_use/.test(text)), 'no raw stream JSON in the chat');
+  assert.equal(ctx.state.progress, null, 'the progress record is cleared when the turn finishes');
 });
 
 test('a shutdown writes the unfinished turn and leaves it there', async () => {
