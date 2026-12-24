@@ -24,6 +24,18 @@ export function hermesReasoning(values = {}) {
   return normalizeReasoning(values.REASONING_EFFORT);
 }
 
+// Pin the endpoint for the cloud provider as well as a local server. A stale
+// model.base_url in ~/.hermes/config.yaml otherwise wins for a named chat
+// session (and is frozen into it on creation), sending OpenRouter calls to a
+// dead local port.
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+
+export function hermesBaseUrl(values = {}, provider = '') {
+  if (provider === 'custom') return String(values.LOCAL_LLM_BASE_URL || '').trim();
+  if (provider === 'openrouter') return OPENROUTER_BASE_URL;
+  return '';
+}
+
 export function hermesUsagePath() {
   return join(tmpdir(), `gatelane-hermes-${process.pid}-${randomBytes(6).toString('hex')}.json`);
 }

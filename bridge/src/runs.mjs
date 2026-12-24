@@ -14,7 +14,7 @@ import { autoTuneEnabled, maybeStartAutoTune } from './autotune.mjs';
 import { reflectionEnabled, reflectAfterTask } from './reflection.mjs';
 
 import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
-import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath, parseHermesStream } from './hermes.mjs';
+import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesBaseUrl, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath, parseHermesStream } from './hermes.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { collectEvidence, evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
 import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
@@ -103,7 +103,7 @@ function hermesOptions(values, prompt, { timeoutMinutes, sessionName = '', usage
     prompt,
     model: values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '',
     provider,
-    baseUrl: provider === 'custom' ? values.LOCAL_LLM_BASE_URL || '' : '',
+    baseUrl: hermesBaseUrl(values, provider),
     system,
     thinking: hermesReasoning(values),
     sessionName,
@@ -203,7 +203,7 @@ export function sessionSignature(values = {}) {
   const spawn = String(values.CHAT_ENABLE_SPAWN ?? '').toLowerCase() === 'true';
   const teams = String(values.CHAT_ENABLE_TEAMS ?? '').toLowerCase() === 'true';
   const compaction = String(values.CHAT_COMPACTION_STRATEGY ?? 'basic').toLowerCase();
-  return `${provider}|${model}|${reasoningEffort(values)}|${spawn}|${teams}|${compaction}|v5`;
+  return `${provider}|${model}|${reasoningEffort(values)}|${spawn}|${teams}|${compaction}|v6`;
 }
 
 export function blankUsage() {

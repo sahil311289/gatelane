@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { agentSpeech, buildClineArgs, buildPrompt, extractCliUsage, readJsonLines, runCline } from './cline.mjs';
 import { readEnvFile } from './env.mjs';
-import { agentBackend, agentCommand, buildHermesArgs, hermesEnv, hermesReasoning, parseHermesStream } from './hermes.mjs';
+import { agentBackend, agentCommand, buildHermesArgs, hermesBaseUrl, hermesEnv, hermesReasoning, parseHermesStream } from './hermes.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { clineCompaction, readRules } from './runs.mjs';
 import { codeGraphNote } from './codegraph.mjs';
@@ -36,7 +36,7 @@ export function buildSessionArgs(values = {}, { prompt, cwd, timeoutMinutes } = 
       prompt,
       model,
       provider,
-      baseUrl: provider === 'custom' ? values.LOCAL_LLM_BASE_URL || '' : '',
+      baseUrl: hermesBaseUrl(values, provider),
       thinking: hermesReasoning(values),
       extraArgs: splitArgs(values.HERMES_EXTRA_ARGS || values.CLINE_EXTRA_ARGS),
     });

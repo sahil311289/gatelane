@@ -9,6 +9,7 @@ import {
   agentCommand,
   buildHermesArgs,
   extractHermesUsage,
+  hermesBaseUrl,
   hermesEnv,
   hermesReasoning,
   hermesSessionName,
@@ -18,7 +19,7 @@ import {
 } from '../src/hermes.mjs';
 import { runCline } from '../src/cline.mjs';
 import { createBridge } from '../src/bridge.mjs';
-import { readRules, runOneOff, runStart } from '../src/runs.mjs';
+import { readRules, runOneOff, runStart, sessionSignature } from '../src/runs.mjs';
 
 test('the agent backend defaults to hermes and switches on AGENT_CLI=cline', () => {
   assert.equal(agentBackend({}), 'hermes');
@@ -103,6 +104,14 @@ test('hermes reasoning uses the same levels the bridge saves', () => {
   assert.equal(hermesReasoning({}), 'high');
   assert.equal(hermesReasoning({ REASONING_EFFORT: 'xhigh' }), 'xhigh');
   assert.equal(hermesReasoning({ REASONING_EFFORT: 'none' }), 'none');
+});
+
+test('hermes pins the cloud base url so a stale global config cannot hijack it', () => {
+  assert.equal(hermesBaseUrl({}, 'openrouter'), 'https://openrouter.ai/api/v1');
+  assert.equal(hermesBaseUrl({ LOCAL_LLM_BASE_URL: 'http://127.0.0.1:11434/v1' }, 'custom'), 'http://127.0.0.1:11434/v1');
+  assert.equal(hermesBaseUrl({}, 'custom'), '');
+  assert.equal(hermesBaseUrl({}, 'something-else'), '');
+  assert.match(sessionSignature({}), /\|v6$/);
 });
 
 test('hermes speech drops a session_id trailer and keeps the answer', () => {
@@ -218,6 +227,10 @@ test('a hermes chat turn runs the hermes chat command, not the Cline hub', async
   assert.equal(seen[0].args[0], 'chat');
   assert.ok(seen[0].args.includes('--continue'));
   assert.ok(seen[0].args.includes('--create-if-missing'));
+  assert.equal(seen[0].args[seen[0].args.indexOf('--provider') + 1], 'openrouter');
+  assert.equal(seen[0].args[seen[0].args.indexOf('--model') + 1], 'deepseek/deepseek-v4.1-flash-1214');
+  assert.equal(seen[0].args[seen[0].args.indexOf('--reasoning') + 1], 'high');
+  assert.equal(seen[0].args[seen[0].args.indexOf('--base-url') + 1], 'https://openrouter.ai/api/v1');
   assert.match(seen[0].args.at(-1), /hello there/);
 });
 
