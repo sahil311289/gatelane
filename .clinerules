@@ -1,0 +1,8 @@
+# Gatelane rules
+
+## Test the build before merging
+
+- Before pushing to `main`, opening a PR, or merging, run the full CI build in this repo: `make lint && make test && make smoke`. It must pass; a red build stops the merge.
+- `make test` alone is not enough. `make smoke` runs the whole loop end to end, and CI runs both.
+- When `scripts/` changes, also run `node --check scripts/wizard.mjs scripts/doctor.mjs scripts/smoke.mjs` (the CI scripts job).
+- Never merge or push a change that has not passed the build locally. Report the build result in the task entry.

@@ -112,6 +112,7 @@ async function runSingle() {
   const port = server.address().port;
 
   const values = {
+    AGENT_CLI: 'cline',
     TELEGRAM_BOT_TOKEN: 'smoke:token',
     TELEGRAM_CHAT_ID: '4242',
     AGENT_REPO: repo,
@@ -175,7 +176,7 @@ async function runSingle() {
     ['in progress is clear', /Nothing in progress\./.test(queueAfter)],
     ['the work landed on main', /hello from the smoke test/.test(agentOnMain)],
     ['the history has the merge', /Merge agent\/add-a-greeting-file/.test(log)],
-    ['every reply is reported', sent.length >= 5 && sent.some((m) => /Gate passed/.test(m)) && sent.some((m) => /Shipped\./.test(m))],
+    ['every reply is reported', ['approved 1', 'On it:', 'Finished: ', 'Gate passed', 'Shipped.'].every((text) => sent.some((m) => m.includes(text)))],
   ];
 
   let failures = 0;
@@ -240,6 +241,7 @@ async function runMulti() {
   const wizard = await runWizard({
     seatDir: join(root, 'seat'),
     prompter: scripted([
+      ['Which agent CLI should Gatelane run?', 'cline'],
       ['Token', '123:abc'],
       ['Path to the work repo', 'work'],
       ['GitHub repos in this folder', [alpha, beta]],

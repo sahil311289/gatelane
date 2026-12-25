@@ -32,6 +32,7 @@
 ## Before you say you are done
 
 - The gate must pass. Run it once at the end, not after every edit.
+- If the project has a build step, run the build too. Tests alone are not enough; a failing build blocks the merge.
 - Every change has a reason that is in the task. No drive-by refactors.
 - If you added or changed behaviour, add or change a test for it.
 - If you could not finish, say exactly where you stopped and why.
