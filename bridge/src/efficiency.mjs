@@ -94,7 +94,7 @@ export function rulesDigest(rules, { budget = 900, where = '.clinerules' } = {})
 
 // Recent conversation for a fresh session, inside a token budget: the last
 // exchange stays whole, older turns shrink to one-line leads, oldest go first.
-export function compactHistory(history, { budget = 220 } = {}) {
+export function compactHistory(history, { budget = 220, freshChars = 240 } = {}) {
   const turns = (Array.isArray(history) ? history : [])
     .map((turn) => ({
       role: turn?.role === 'assistant' ? 'You' : 'User',
@@ -107,7 +107,7 @@ export function compactHistory(history, { budget = 220 } = {}) {
   for (let i = turns.length - 1; i >= 0; i--) {
     const turn = turns[i];
     const fresh = i >= turns.length - 2;
-    const said = firstLine(turn.text, fresh ? 240 : 90);
+    const said = firstLine(turn.text, fresh ? freshChars : 90);
     const line = `${turn.role}: ${said}`;
     const cost = estimateTokens(line) + 1;
     if (used + cost > budget) break;

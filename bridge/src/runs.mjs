@@ -162,9 +162,37 @@ function rotateHermesSession(ctx, key, why) {
 // Recent chat for a fresh Hermes session, inside the token-savings budget when
 // savings are on.
 function hermesHandoff(ctx) {
-  return tokenSavingsEnabled(ctx.values ?? {})
-    ? compactHistory(ctx.state?.chat, { budget: 220 })
-    : recentHandoff(ctx.state);
+  return handoffRaw(ctx);
+}
+
+// What a fresh session needs to pick a long task up where it stopped: the
+// active request and its latest progress, then the recent chat. Rotation,
+// restarts and a later "status update?" all read this instead of a truncated
+// last line.
+function workStateNote(state) {
+  const active = state?.active && typeof state.active === 'object' ? state.active : null;
+  const progress = state?.progress && typeof state.progress === 'object' ? state.progress : null;
+  const lines = [];
+  const task = String(active?.text ?? '').trim();
+  if (task) {
+    const shown = task.length <= 1500 ? task : `${task.slice(0, 1100)} … ${task.slice(-400)}`;
+    lines.push(`Current task: ${shown}`);
+  }
+  const step = String(progress?.step ?? '').trim();
+  const text = String(progress?.text ?? '').replace(/\s+/g, ' ').trim();
+  if (step || text) {
+    lines.push(`Where it stopped: ${[step, text ? text.slice(-1400) : ''].filter(Boolean).join(' — ')}`);
+  }
+  return lines.join('\n');
+}
+
+function handoffRaw(ctx) {
+  const state = ctx?.state ?? {};
+  const work = workStateNote(state);
+  const history = tokenSavingsEnabled(ctx?.values ?? {})
+    ? compactHistory(state.chat, { budget: 1600, freshChars: 2400 })
+    : recentHandoff(state);
+  return [work, history].filter(Boolean).join('\n');
 }
 
 export function clineCompaction(values = {}) {
@@ -297,17 +325,35 @@ export function recordTaskUsage(state, usage, now = new Date()) {
   return current;
 }
 
-// A short tail of the chat kept for a handoff when a session is rotated or
-// compacted. It is only sent into the fresh session, not on every turn.
+// Recent chat for a handoff when a session is rotated or compacted. It is only
+// sent into the fresh session, not on every turn. One exchange is updated in
+// place while a long turn keeps going (nudges, retries), and the latest
+// assistant state is kept long enough to carry the plan and next steps across
+// a rotation or a restart instead of being cut to a single line.
 function rememberChat(ctx, userText, replyText) {
   if (!ctx?.state) return;
   const list = Array.isArray(ctx.state.chat) ? [...ctx.state.chat] : [];
-  const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
-  const user = clean(userText);
-  const reply = clean(replyText);
-  if (user) list.push({ role: 'user', text: user });
-  if (reply) list.push({ role: 'assistant', text: reply });
-  ctx.state.chat = list.slice(-4);
+  const clean = (value, max) => {
+    const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+    if (text.length <= max) return text;
+    return `${text.slice(0, max - 800)} … ${text.slice(-700)}`;
+  };
+  const user = clean(userText, 1200);
+  const reply = clean(replyText, 2400);
+  const last = list.at(-1);
+  const prev = list.at(-2);
+  if (user && reply && last?.role === 'assistant' && prev?.role === 'user' && prev.text === user) {
+    list[list.length - 1] = { role: 'assistant', text: reply };
+  } else if (user && reply) {
+    list.push({ role: 'user', text: user }, { role: 'assistant', text: reply });
+  } else if (user) {
+    list.push({ role: 'user', text: user });
+  } else if (reply) {
+    if (last?.role === 'assistant') list[list.length - 1] = { role: 'assistant', text: reply };
+    else list.push({ role: 'assistant', text: reply });
+  }
+  ctx.state.chat = list.slice(-8);
+  if (ctx.values) saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
 }
 
 function recentHandoff(state) {
@@ -352,7 +398,7 @@ export async function runStart(args) {
 }
 
 // The words the model gets when the process comes back with work still open.
-export function resumePrompt({ tasks = [], lastRequest = '', queueFile = '' } = {}) {
+export function resumePrompt({ tasks = [], lastRequest = '', queueFile = '', progress = null } = {}) {
   const lines = ['The bridge restarted. Look at the current unfinished task and resume it.'];
   const file = String(queueFile ?? '').trim();
   if (file) lines.push('', `The queue file is ${file}.`);
@@ -368,6 +414,10 @@ export function resumePrompt({ tasks = [], lastRequest = '', queueFile = '' } = 
   }
   const last = String(lastRequest ?? '').trim();
   if (last) lines.push('', `The last request was: ${last}`);
+  const stoppedStep = String(progress?.step ?? '').trim();
+  const stoppedText = String(progress?.text ?? '').replace(/\s+/g, ' ').trim();
+  const where = [stoppedStep, stoppedText ? stoppedText.slice(-700) : ''].filter(Boolean).join(' — ');
+  if (where) lines.push('', `Where it stopped: ${where}`);
   lines.push(
     '',
     'Continue that work from where it stopped. If it is already finished and only waiting for the user, say so and stop. Leave every other task where it is, and leave this one in progress until the user marks it done.',
@@ -393,6 +443,7 @@ export async function unfinishedOnRestart(ctx) {
     lastRequest,
     chatId: String(ctx.values?.TELEGRAM_CHAT_ID || active?.chatId || '').trim(),
     queueFile: queueFileOf(ctx.values),
+    progress: ctx.state?.progress ?? null,
   };
 }
 
@@ -440,7 +491,7 @@ async function persistTurn(ctx, active) {
     ctx.state.active = null;
     ctx.state.progress = null;
   } else {
-    const text = String(active.text ?? '').trim().slice(0, 500);
+    const text = String(active.text ?? '').trim().slice(0, 2000);
     const chatId = String(active.chatId ?? '').trim();
     ctx.state.active = text || chatId
       ? { chatId, kind: active.kind === 'task' ? 'task' : 'chat', text }
@@ -1852,31 +1903,27 @@ export function steerAfterDrop(text) {
 // same DeepSeek with reasoning off, so this costs fractions of a cent; if no
 // model is available the raw recent turns are used instead.
 async function buildHandoff(ctx) {
-  // Savings on: the recap is compacted to a token budget by keeping the last
-  // exchange whole and older turns as one line each.
-  const raw = tokenSavingsEnabled(ctx.values ?? {})
-    ? compactHistory(ctx.state?.chat, { budget: 220 })
-    : recentHandoff(ctx.state);
+  const raw = handoffRaw(ctx);
   if (!raw) return '';
   const llm = ctx.llm;
   if (!llm?.chat) return raw;
   try {
     const answer = await llm.chat({
       forSort: true,
-      maxTokens: 220,
+      maxTokens: 400,
       temperature: 0,
       timeoutMs: 20_000,
       messages: [
         {
           role: 'system',
           content:
-            'Summarize this short chat for a fresh session in at most 6 compact bullets: decisions, current work, open questions. No preamble.',
+            'Summarize this short chat and work state for a fresh session in at most 8 compact bullets: current task and where it stopped, decisions, what is done, next steps, open questions. Keep branch names, build numbers, commit ids and commands exact. No preamble.',
         },
         { role: 'user', content: raw },
       ],
     });
     const summary = answer?.ok ? String(answer.text ?? '').trim() : '';
-    if (summary) return summary.slice(0, 1200);
+    if (summary) return summary.slice(0, 2000);
   } catch {
     // fall back to the raw recent turns
   }
@@ -2075,6 +2122,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   let cancelled = false;
   let failed = false;
   let pending = String(text ?? '').trim();
+  const taskText = String(ctx.state?.active?.text ?? '').trim() || pending;
   let last = '';
   while (pending) {
     const current = pending;
@@ -2110,6 +2158,9 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
     const clean = stripWaiting(last);
     waiting = asksForUser(raw) || asksForUser(last) || asksAQuestion(clean);
     if (clean) last = clean;
+    // Persist this step's answer before another model call can hit the context
+    // cap or the bridge can restart; the active exchange is updated in place.
+    if (!cancelled && !failed && last) rememberChat(ctx, taskText, last);
     let next = String(ctx.state?.pendingSteer ?? '').trim();
     if (ctx.state) ctx.state.pendingSteer = '';
     // A turn that did work and then stopped without asking anything is continued,
@@ -2126,7 +2177,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   const handedBack = keepsGoing && !waiting && !cancelled && Number.isFinite(limit) && nudges >= limit && limit > 0;
   if (handedBack) last = `${last}\n\n${handedBackNote}`.trim();
   if (cancelled && !last) last = '';
-  if (!cancelled && !failed && last) rememberChat(ctx, text, last);
+  if (!cancelled && !failed && last) rememberChat(ctx, taskText, last);
   // The live bubble is edited directly, not through the bridge's sendText, so
   // the daily usage footer is added here; when the bubble is absent the same
   // text goes back through sendText, which adds it instead.

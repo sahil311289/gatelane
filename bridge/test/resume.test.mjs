@@ -296,8 +296,47 @@ test('a saved turn with an idle queue is resumed on the next start', async () =>
   };
   await bridge.run({ shouldStop: () => polls >= 1 });
   assert.match(prompts[0], /The last request was: fix the login/);
+  assert.match(prompts[0], /Where it stopped: Step 2: running npm test/);
   assert.equal(resumedProgress[0].bubbleId, 88);
   assert.equal(resumedProgress[0].stepCount, 2);
+});
+
+test('a clean restart resumes unfinished work even inside the resume cooldown', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-resume-clean-'));
+  await writeFile(join(dir, 'QUEUE.md'), EMPTY);
+  const values = { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md', RESUME_COOLDOWN_MINUTES: '180' };
+  const active = { chatId: '4242', kind: 'chat', text: 'deploy the ios build' };
+  await saveState(values, {
+    active,
+    progress: { kind: 'chat', chatId: '4242', bubbleId: 88, stepCount: 4, step: 'Step 4: running flutter build ios', startedAt: 123 },
+    lastResume: { fingerprint: '4242|deploy the ios build|', at: Date.now() - 60_000 },
+    cleanStop: true,
+  });
+  const prompts = [];
+  let polls = 0;
+  const bridge = createBridge({
+    values,
+    telegram: {
+      async send() { return { ok: true }; },
+      async updates() {
+        polls += 1;
+        return { ok: true, updates: [], offset: 0 };
+      },
+    },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.ctx.startTurn = async ({ text }) => {
+    prompts.push(text);
+    return { reply: '' };
+  };
+  await bridge.run({ shouldStop: () => polls >= 1 });
+  assert.equal(prompts.length, 1, 'a deliberate restart did not skip the long task');
+  assert.match(prompts[0], /The last request was: deploy the ios build/);
+  assert.match(prompts[0], /Where it stopped: Step 4: running flutter build ios/);
+  assert.equal((await readState(values)).cleanStop, false, 'the clean-stop flag is used once');
 });
 
 test('a restart edits the old progress bubble with its title and continuing step number', async () => {
@@ -382,6 +421,9 @@ test('a shutdown writes the unfinished turn and leaves it there', async () => {
   });
   await stop('SIGTERM');
   assert.equal(state.stopping, true);
+  assert.equal(state.cleanStop, true);
   assert.equal(state.killed, true);
-  assert.equal((await readState({ QUEUE_REPO: dir })).active.text, 'fix the login');
+  const saved = await readState({ QUEUE_REPO: dir });
+  assert.equal(saved.active.text, 'fix the login');
+  assert.equal(saved.cleanStop, true);
 });

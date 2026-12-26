@@ -444,6 +444,54 @@ test('hermes chat records usage and rotates after SESSION_MAX_TURNS with a compa
   assert.equal(state.sessionUsage['42'].maxInputTokens, 6000);
 });
 
+test('a long hermes turn that rotates mid-work keeps its task and next steps', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-keepstate-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const seen = [];
+  let call = 0;
+  const plan = `Started the iOS archive build with Swift Package Manager enabled. ${'Background build detail. '.repeat(40)}NEXT: upload the IPA, build the Android app bundle, upload it to Play, then commit the version bump.`;
+  const ctx = {
+    values: {
+      AGENT_CLI: 'hermes',
+      AGENT_REPO: repo,
+      TELEGRAM_CHAT_ID: '42',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      SESSION_MAX_INPUT_TOKENS: '100000',
+      KEEP_GOING_NUDGES: 'unlimited',
+      TOKEN_SAVINGS: 'on',
+    },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async (payload) => {
+      seen.push(payload);
+      call += 1;
+      return {
+        ok: true,
+        exitCode: 0,
+        output: streamOutput({
+          text: call === 1 ? plan : 'All done.\nWAITING ON YOU',
+          input: call === 1 ? 150000 : 2000,
+          output: 40,
+          tools: call === 1 ? ['terminal'] : [],
+        }),
+      };
+    },
+  };
+  const reply = await (await runOneOff({ ctx, text: 'deploy the ios build' })).follow();
+  assert.equal(seen.length, 2, 'the turn was nudged once and rotated for the second call');
+  assert.equal(reply, 'All done.');
+  const nameOf = (payload) => payload.args[payload.args.indexOf('--continue') + 1];
+  assert.notEqual(nameOf(seen[0]), nameOf(seen[1]), 'the second call used a fresh session');
+  const freshPrompt = seen[1].args.at(-1);
+  assert.match(freshPrompt, /fresh session/);
+  assert.match(freshPrompt, /Current task: deploy the ios build/, 'the original task survives the rotation');
+  assert.match(freshPrompt, /NEXT: upload the IPA/, 'the plan and next steps survive the rotation');
+  assert.equal(state.chat.length, 2, 'the long turn stays one exchange instead of crowding the handoff');
+  assert.equal(state.chat[0].text, 'deploy the ios build');
+});
+
 test('a hermes chat cut off mid-turn reports stopped instead of dumping its tool trace', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-cutoff-'));
   await mkdir(join(repo, '.git'));

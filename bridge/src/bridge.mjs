@@ -519,6 +519,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.lastFailed = saved.lastFailed ?? state.lastFailed ?? null;
       state.active = saved.active ?? null;
       state.progress = saved.progress ?? state.progress ?? null;
+      state.cleanStop = saved.cleanStop ?? state.cleanStop ?? false;
       const leftover = saved.inbox ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();
@@ -577,14 +578,24 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         log(`could not look for an unfinished task: ${error?.message ?? error}`);
         return;
       }
-      if (!pending) return;
+      const cleanStop = Boolean(state.cleanStop);
+      state.cleanStop = false;
+      if (!pending) {
+        if (cleanStop) await save('state');
+        return;
+      }
       const fingerprint = `${pending.chatId}|${pending.lastRequest}|${(pending.tasks ?? []).join('|')}`.slice(0, 2000);
       const cooldownMin = Number(String(values.RESUME_COOLDOWN_MINUTES ?? '180').trim());
       const cooldownMs = Number.isFinite(cooldownMin) && cooldownMin >= 0 ? cooldownMin * 60_000 : 180 * 60_000;
-      if (cooldownMs > 0 && state.lastResume?.fingerprint === fingerprint) {
+      // A deliberate restart (SIGTERM/SIGINT/service stop) runs the unfinished
+      // work again even inside the cooldown: long tasks would otherwise be
+      // dropped and start over with no state. The cooldown still stops a crash
+      // loop that never shut down cleanly.
+      if (cooldownMs > 0 && !cleanStop && state.lastResume?.fingerprint === fingerprint) {
         const age = Date.now() - Number(state.lastResume.at || 0);
         if (age < cooldownMs) {
           log(`skipping resume: the same unfinished work was resumed ${Math.max(1, Math.round(age / 60000))} min ago`);
+          await save('state');
           return;
         }
       }
@@ -642,6 +653,7 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
       // Set before the agent is killed, so its cleanup leaves the unfinished
       // turn on disk for the next start.
       bridge.state.stopping = true;
+      bridge.state.cleanStop = true;
       bridge.state.running = '';
       try {
         bridge.state.childKill?.();

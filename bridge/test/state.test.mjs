@@ -59,6 +59,7 @@ test('a missing or corrupt file is a clean start', async () => {
     lastFailed: null,
     active: null,
     progress: null,
+    cleanStop: false,
   });
 });
 

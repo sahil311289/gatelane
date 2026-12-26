@@ -40,6 +40,7 @@ export async function readState(values, { read = readFile } = {}) {
       lastFailed: cleanFailed(parsed.lastFailed),
       active: cleanActive(parsed.active),
       progress: cleanProgress(parsed.progress),
+      cleanStop: Boolean(parsed.cleanStop),
     };
   } catch {
     return emptyState();
@@ -64,6 +65,7 @@ function emptyState() {
     lastFailed: null,
     active: null,
     progress: null,
+    cleanStop: false,
   };
 }
 
@@ -85,6 +87,7 @@ export function stateSnapshot(state = {}) {
     lastFailed: state.lastFailed ?? null,
     active: state.active ?? null,
     progress: state.progress ?? null,
+    cleanStop: Boolean(state.cleanStop),
   };
 }
 
@@ -92,7 +95,7 @@ export function stateSnapshot(state = {}) {
 // half-written state file behind. The previous good copy stays until the rename.
 export async function saveState(
   values,
-  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null, progress = null } = {},
+  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null, progress = null, cleanStop = false } = {},
   { write = writeFile, renameImpl = rename, mkdirImpl = mkdir } = {},
 ) {
   const path = statePath(values);
@@ -113,6 +116,7 @@ export async function saveState(
     lastFailed: cleanFailed(lastFailed),
     active: cleanActive(active),
     progress: cleanProgress(progress),
+    cleanStop: Boolean(cleanStop),
   };
   const previous = writeQueues.get(path) ?? Promise.resolve();
   const task = previous.catch(() => {}).then(async () => {
@@ -246,7 +250,7 @@ function cleanFailed(value) {
 
 function cleanActive(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const text = String(value.text ?? '').trim().slice(0, 500);
+  const text = String(value.text ?? '').trim().slice(0, 2000);
   const chatId = String(value.chatId ?? '').trim();
   if (!text && !chatId) return null;
   return {
