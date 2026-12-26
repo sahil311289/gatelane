@@ -6,6 +6,7 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Changed
 
+- **Live status follows the newest message.** While a chat turn or a task run is working, any new message you send moves the status bubble under that newest message (editing cannot move a Telegram message, so a fresh bubble is posted and the old one becomes a pointer) and the fresh bubble keeps updating with steps and elapsed time until the run completes or asks for the user. Back-to-back messages no longer leave the progress above the fold, and each move posts a real message, so the chat notifies again instead of silently editing an older bubble.
 - **Agents keep working until the job is done.** The default time limits are gone: `CHAT_TIMEOUT_MINUTES` and `TASK_TIMEOUT_MINUTES` now default to `0` (no limit), and a run is only killed when an explicit positive number of minutes is set. `KEEP_GOING_NUDGES` defaults to `unlimited`, so a turn that stops without asking a question is continued on any model instead of being handed back with "Say continue". Picked task prompts no longer tell the agent to stop after one chunk. Chat bubbles still show steps and elapsed time while it runs, and `stop` still cancels.
 
 ### Added

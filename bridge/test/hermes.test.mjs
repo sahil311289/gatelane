@@ -544,6 +544,132 @@ test('hermes stops when its reply asks for the user, and hides the marker', asyn
   assert.doesNotMatch(reply, /WAITING ON YOU/);
 });
 
+test('a new chat message while hermes works moves the live status under the newest message', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-retarget-'));
+  await mkdir(join(repo, '.git'));
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const sends = [];
+  const edits = [];
+  let nextId = 500;
+  const telegram = {
+    async send(text, opts = {}) {
+      const id = (nextId += 1);
+      sends.push({ id, text, replyTo: Number(opts.replyTo) || 0 });
+      return { ok: true, result: { message_id: id } };
+    },
+    async edit(id, text) {
+      edits.push({ id, text });
+      return { ok: true };
+    },
+    async typing() { return { ok: true }; },
+    async react() { return { ok: true }; },
+  };
+  const bridge = createBridge({
+    values: {
+      AGENT_CLI: 'hermes',
+      TELEGRAM_CHAT_ID: '4242',
+      AGENT_REPO: repo,
+      QUEUE_REPO: repo,
+      QUEUE_FILE: 'QUEUE.md',
+      KEEP_GOING_NUDGES: '0',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+    },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  const head = JSON.stringify({ type: 'system', subtype: 'init' });
+  const tool = JSON.stringify({ type: 'tool_use', name: 'read_file', input: { path: 'src/app.js' } });
+  const done = [
+    JSON.stringify({ type: 'text', text: 'All done.' }),
+    JSON.stringify({ type: 'result', text: 'All done.', tokens: { input: 100, output: 5 } }),
+  ].join('\n');
+  let calls = 0;
+  bridge.ctx.runCline = async (payload) => {
+    calls += 1;
+    payload.onOutput(`${head}\n${tool}\n`);
+    await gate;
+    payload.onOutput(`${done}\n`);
+    return { ok: true, exitCode: 0, output: `${head}\n${tool}\n${done}` };
+  };
+  const update = (id, text) => ({
+    update_id: id,
+    message: { message_id: id, chat: { id: 4242, type: 'private' }, text },
+  });
+  await bridge.dispatchUpdate(update(201, 'do the thing'));
+  for (let i = 0; i < 100 && !sends.some((s) => s.replyTo === 201); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const first = sends.find((s) => s.replyTo === 201);
+  assert.ok(first, 'the first status bubble is under the first message');
+  await bridge.dispatchUpdate(update(202, 'and also this'));
+  for (let i = 0; i < 100 && !sends.some((s) => s.replyTo === 202); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const fresh = sends.find((s) => s.replyTo === 202 && /Working|Step/.test(s.text));
+  assert.ok(fresh, 'a fresh status bubble is posted under the newest message');
+  assert.ok(edits.some((e) => e.id === first.id && /newest message/.test(e.text)));
+  release();
+  for (let i = 0; i < 100 && !edits.some((e) => e.id === fresh.id && /All done\./.test(e.text)); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(edits.some((e) => e.id === fresh.id && /All done\./.test(e.text)), 'the answer lands in the newest bubble');
+  assert.equal(
+    edits.some((e) => e.id === first.id && /All done\./.test(e.text)),
+    false,
+    'the old bubble stops updating once the status moved',
+  );
+  assert.ok(calls >= 1);
+});
+
+test('a new message while a task runs moves the task progress bubble under the newest message', async () => {
+  const dir = await hermesTaskWorkspace('Add CSV export');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const sends = [];
+  const edits = [];
+  let nextId = 700;
+  const telegram = {
+    async send(text, opts = {}) {
+      const id = (nextId += 1);
+      sends.push({ id, text, replyTo: Number(opts.replyTo) || 0 });
+      return { ok: true, result: { message_id: id } };
+    },
+    async edit(id, text) {
+      edits.push({ id, text });
+      return { ok: true };
+    },
+  };
+  const tool = JSON.stringify({ type: 'tool_use', name: 'terminal', input: { command: 'npm test' } });
+  const ctx = hermesTaskCtx(dir);
+  ctx.replyTo = 301;
+  ctx.telegram = telegram;
+  ctx.runCline = async (payload) => {
+    payload.onOutput(`${tool}\n`);
+    await gate;
+    return { ok: true, exitCode: 0, output: streamOutput({ text: 'Done.', tools: ['terminal'] }) };
+  };
+  const running = runStart({ ctx, target: 'next' });
+  for (let i = 0; i < 100 && !sends.some((s) => s.replyTo === 301); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const first = sends.find((s) => s.replyTo === 301);
+  assert.ok(first, 'the task progress bubble is threaded under the start message');
+  assert.match(first.text, /Working on: Add CSV export/);
+  await ctx.activeProgress.retarget(302);
+  const fresh = sends.find((s) => s.replyTo === 302 && /Working on: Add CSV export/.test(s.text));
+  assert.ok(fresh, 'a fresh progress bubble is posted under the newest message');
+  assert.ok(edits.some((e) => e.id === first.id && /newest message/.test(e.text)));
+  release();
+  const reply = await running;
+  assert.match(reply, /Finished: Add CSV export/);
+  assert.equal(ctx.taskBubble, fresh.id, 'the final reply replaces the newest progress bubble');
+  assert.equal(ctx.activeProgress, null, 'updates stop once the task is complete');
+});
+
 test('a locally transcribed voice note reaches the hermes chat', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-voice-'));
   const sent = [];

@@ -982,6 +982,7 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
   let heartbeat = null;
   let starter = null;
   let lastSavedAt = 0;
+  let done = false;
 
   const progressRecord = () => ({
     kind: taskTitle ? 'task' : 'chat',
@@ -1081,7 +1082,7 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
   startTimers();
   if (resumed && messageId) schedule(0);
 
-  return {
+  const api = {
     push(delta) {
       const add = String(delta ?? '');
       if (!add) return;
@@ -1127,7 +1128,43 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
         timer = null;
       }
     },
+    // A new message arrived while this turn is running. Move the live status
+    // under it so the user never has to scroll up, leave a pointer in the old
+    // bubble, and keep editing the newest bubble until the turn ends or asks
+    // for the user.
+    async retarget(replyToId) {
+      const target = Number(replyToId) || 0;
+      if (!target || done) return false;
+      chain = chain.then(async () => {
+        if (done || target === replyTo) return;
+        const oldId = messageId;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        messageId = null;
+        replyTo = target;
+        lastEditAt = 0;
+        lastSavedAt = 0;
+        if (oldId && telegram.edit) {
+          const pointer = taskTitle
+            ? `Working on: ${taskTitle} · moved to the newest message ↓`
+            : 'Still working — status is in the newest message ↓';
+          await telegram.edit(oldId, pointer).catch(() => {});
+        }
+        const body = subject().trim();
+        if (!body) return;
+        const [first] = splitForTelegram(body);
+        const sent = await telegram.send(first ?? body, { replyTo });
+        messageId = sent?.result?.message_id ?? null;
+        lastEditAt = Date.now();
+        persistProgress(true);
+      }).catch(() => {});
+      return chain;
+    },
     async finish(finalText, { cancelled = false } = {}) {
+      done = true;
+      if (ctx && ctx.activeProgress === api) ctx.activeProgress = null;
       const final = String(finalText ?? '').trim() || (cancelled ? 'Stopped.' : '');
       if (timer) {
         clearTimeout(timer);
@@ -1156,6 +1193,8 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
       return true;
     },
   };
+  if (ctx) ctx.activeProgress = api;
+  return api;
 }
 
 // A small progress bubble for a task run: it appears shortly after the task
@@ -1165,11 +1204,19 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
 function taskProgress(ctx, title) {
   const telegram = ctx.telegram;
   if (!telegram?.send || !telegram?.edit) {
-    return { output() {}, stop() {}, bubbleId() { return null; }, async finish() { return false; } };
+    return {
+      output() {},
+      stop() {},
+      bubbleId() { return null; },
+      async finish() { return false; },
+      async retarget() { return false; },
+    };
   }
   const label = String(title ?? '').split('\n')[0].slice(0, 60);
   const started = Date.now();
   let messageId = null;
+  let replyTo = Number(ctx?.replyTo ?? ctx?.messageId) || 0;
+  let stopped = false;
   let step = '';
   let lastText = '';
   let narration = '';
@@ -1263,10 +1310,11 @@ function taskProgress(ctx, title) {
   };
   const draw = () => {
     chain = chain.then(async () => {
+      if (stopped) return;
       const text = body();
       if (messageId && text === lastSent) return;
       if (!messageId) {
-        const sent = await telegram.send(text);
+        const sent = await telegram.send(text, replyTo ? { replyTo } : undefined);
         messageId = sent?.result?.message_id ?? null;
         persistProgress(true);
       } else {
@@ -1281,7 +1329,7 @@ function taskProgress(ctx, title) {
   timer.unref?.();
   firstTimer = setTimeout(() => void draw(), 2000);
   firstTimer.unref?.();
-  return {
+  const api = {
     output(chunk) {
       buffer += String(chunk ?? '');
       let newline;
@@ -1292,7 +1340,31 @@ function taskProgress(ctx, title) {
       }
       if (buffer.length > 50_000) buffer = buffer.slice(-10_000);
     },
+    async retarget(replyToId) {
+      const target = Number(replyToId) || 0;
+      if (!target || stopped) return false;
+      chain = chain.then(async () => {
+        if (stopped || target === replyTo) return;
+        const oldId = messageId;
+        if (drawTimer) clearTimeout(drawTimer);
+        drawTimer = null;
+        messageId = null;
+        replyTo = target;
+        lastSent = '';
+        if (oldId) {
+          await telegram.edit(oldId, `Working on: ${label} · moved to the newest message ↓`).catch(() => {});
+        }
+        const text = body();
+        const sent = await telegram.send(text, { replyTo });
+        messageId = sent?.result?.message_id ?? null;
+        lastSent = text;
+        persistProgress(true);
+      }).catch(() => {});
+      return chain;
+    },
     async stop() {
+      stopped = true;
+      if (ctx && ctx.activeProgress === api) ctx.activeProgress = null;
       if (timer) clearInterval(timer);
       timer = null;
       if (drawTimer) clearTimeout(drawTimer);
@@ -1305,6 +1377,8 @@ function taskProgress(ctx, title) {
       return messageId;
     },
     async finish(text) {
+      stopped = true;
+      if (ctx && ctx.activeProgress === api) ctx.activeProgress = null;
       if (timer) clearInterval(timer);
       timer = null;
       if (drawTimer) clearTimeout(drawTimer);
@@ -1317,6 +1391,8 @@ function taskProgress(ctx, title) {
       return Boolean(result?.ok);
     },
   };
+  if (ctx) ctx.activeProgress = api;
+  return api;
 }
 
 export function chatInstruction(values = {}) {
