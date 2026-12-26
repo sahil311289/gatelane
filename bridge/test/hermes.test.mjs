@@ -508,6 +508,42 @@ test('hermes keeps a turn going on the same session when it stopped with work le
   assert.doesNotMatch(reply, /Stopped without asking/);
 });
 
+test('hermes stops when its reply asks for the user, and hides the marker', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-waiting-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const seen = [];
+  const ctx = {
+    values: {
+      AGENT_CLI: 'hermes',
+      AGENT_REPO: repo,
+      TELEGRAM_CHAT_ID: '42',
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      KEEP_GOING_NUDGES: 'unlimited',
+    },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async (payload) => {
+      seen.push(payload);
+      return {
+        ok: true,
+        exitCode: 0,
+        output: streamOutput({
+          text: `Which branch should I merge into?\nWAITING ON YOU`,
+          input: 4000,
+          output: 10,
+          tools: ['terminal'],
+        }),
+      };
+    },
+  };
+  const reply = await (await runOneOff({ ctx, text: 'ship the fix' })).follow();
+  assert.equal(seen.length, 1, 'the waiting marker ends the turn instead of nudging');
+  assert.equal(reply.trim(), 'Which branch should I merge into?');
+  assert.doesNotMatch(reply, /WAITING ON YOU/);
+});
+
 test('a locally transcribed voice note reaches the hermes chat', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-voice-'));
   const sent = [];

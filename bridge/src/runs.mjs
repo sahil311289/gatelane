@@ -2025,11 +2025,15 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
       }
     }
     cancelled = Boolean(ctx.state?.hubCancel || ctx.state?.stopping);
-    const clean = speech ? stripWaiting(speech) : '';
-    waiting = asksForUser(speech) || asksAQuestion(clean);
     if (cancelled) last = '';
     else if (speech == null) last = await runCliChat(ctx, current, { live, flags });
-    else last = clean || 'The model finished without a reply of its own.';
+    else last = stripWaiting(speech) || 'The model finished without a reply of its own.';
+    // The CLI path (Hermes) returns its answer here, so the waiting marker has
+    // to be read from `last` for every backend, not only from the hub's speech.
+    const raw = speech == null ? last : speech;
+    const clean = stripWaiting(last);
+    waiting = asksForUser(raw) || asksForUser(last) || asksAQuestion(clean);
+    if (clean) last = clean;
     let next = String(ctx.state?.pendingSteer ?? '').trim();
     if (ctx.state) ctx.state.pendingSteer = '';
     // A turn that did work and then stopped without asking anything is continued,
