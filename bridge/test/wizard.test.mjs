@@ -177,7 +177,7 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
   assert.match(told, /Price \(cheapest\)/);
   assert.match(told, /Allowed service tiers: default, flex, priority/);
   assert.match(told, new RegExp(DEFAULT_MODEL.replace(/[.]/g, '\\.')));
-  assert.equal(values.TASK_TIMEOUT_MINUTES, '45');
+  assert.equal(values.TASK_TIMEOUT_MINUTES, '0', 'no time limit by default');
   assert.equal((await stat(envPath)).mode & 0o777, 0o600);
 
   const queue = await readFile(join(repo, 'QUEUE.md'), 'utf8');

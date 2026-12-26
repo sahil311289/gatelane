@@ -79,8 +79,13 @@ export async function runGateCommand(spec, cwd) {
   };
 }
 
+function timeoutMinutesOf(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function clineOptions(values, prompt, { timeoutMinutes } = {}) {
-  const minutes = Number(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES ?? 45) || 45;
+  const minutes = timeoutMinutesOf(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES);
   return {
     prompt,
     cwd: workspaceCwd(values),
@@ -96,7 +101,6 @@ function clineOptions(values, prompt, { timeoutMinutes } = {}) {
 }
 
 function hermesOptions(values, prompt, { timeoutMinutes, sessionName = '', usageFile = '', system = '' } = {}) {
-  const minutes = Number(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES ?? 45) || 45;
   const local = String(values.MODEL_ORDER || 'openrouter').split(',').map((part) => part.trim())[0] === 'local';
   const provider = values.CLINE_PROVIDER || (local ? 'custom' : 'openrouter');
   return {
@@ -319,9 +323,11 @@ const BUSY = 'Still on the last message. Say stop to end it.';
 
 export function chatTimeoutMinutes(values = {}) {
   const asked = Number(values.CHAT_TIMEOUT_MINUTES);
-  const chat = Number.isFinite(asked) && asked > 0 ? asked : 10;
+  const chat = Number.isFinite(asked) && asked > 0 ? asked : 0;
   const task = Number(values.TASK_TIMEOUT_MINUTES);
-  const ceiling = Number.isFinite(task) && task > 0 ? task : 45;
+  const ceiling = Number.isFinite(task) && task > 0 ? task : 0;
+  if (!chat) return ceiling;
+  if (!ceiling) return chat;
   return Math.min(chat, ceiling);
 }
 
@@ -589,7 +595,7 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
     cwd: workspaceCwd(values),
     command: agentCommand(values, backend),
     label: backend,
-    timeoutMs: Number(values.TASK_TIMEOUT_MINUTES || 45) * 60_000,
+    timeoutMs: timeoutMinutesOf(values.TASK_TIMEOUT_MINUTES) * 60_000,
     mergeStderr: !hermes,
     env: hermes ? hermesEnv(values) : process.env,
     onOutput: (chunk) => progress.output(chunk),
@@ -1440,6 +1446,7 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
         if (ctx.state) ctx.state.childKill = () => child.kill('SIGTERM');
       },
     });
+    if (flags) flags.failed = !run.ok;
     const stream = hermes ? parseHermesStream(run.output) : null;
     if (stream?.sawTool && flags) flags.sawTool = true;
     const cliUsage = hermes
@@ -1997,6 +2004,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
     const current = pending;
     let speech = null;
     flags.sawTool = false;
+    flags.failed = false;
     if (viaHub) {
       try {
         speech = await runHubChat(ctx, current, live, flags);
@@ -2027,7 +2035,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
     // A turn that did work and then stopped without asking anything is continued,
     // on the same session, until it either asks or runs out of allowance. A local
     // model is free, so there the allowance is unlimited.
-    if (!next && keepsGoing && (speech || last) && flags.sawTool && !waiting && !cancelled && nudges < limit) {
+    if (!next && keepsGoing && (speech || last) && flags.sawTool && !flags.failed && !waiting && !cancelled && nudges < limit) {
       nudges += 1;
       ctx.log?.(`reply asked nothing; keeping it going (${Number.isFinite(limit) ? `${nudges}/${limit}` : `nudge ${nudges}`})`);
       next = keepGoingPrompt();

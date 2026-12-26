@@ -479,7 +479,7 @@ test('hermes keeps a turn going on the same session when it stopped with work le
       AGENT_REPO: repo,
       TELEGRAM_CHAT_ID: '42',
       OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
-      KEEP_GOING_NUDGES: '1',
+      KEEP_GOING_NUDGES: 'unlimited',
     },
     state,
     telegram: null,
@@ -505,7 +505,7 @@ test('hermes keeps a turn going on the same session when it stopped with work le
   assert.equal(nameOf(seen[0]), nameOf(seen[1]));
   assert.match(seen[1].args.at(-1), /Keep going:/);
   assert.match(reply, /All finished\./);
-  assert.match(reply, /Stopped without asking/);
+  assert.doesNotMatch(reply, /Stopped without asking/);
 });
 
 test('a locally transcribed voice note reaches the hermes chat', async () => {

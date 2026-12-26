@@ -515,7 +515,7 @@ test('a sentence is the prompt, and the model is told to do exactly that', async
   assert.equal(prompts[0], 'why is it taking so long?');
   assert.match(args[0][args[0].indexOf('--system') + 1], /Do exactly what the user says/);
   assert.ok(args[0].includes('--act'));
-  assert.equal(args[0][args[0].indexOf('--timeout') + 1], '600', 'a chat turn uses CHAT_TIMEOUT_MINUTES');
+  assert.ok(!args[0].includes('--timeout'), 'no time limit by default');
   assert.doesNotMatch(prompts[0], /the long task rulebook/);
   assert.doesNotMatch(prompts[0], /QUEUE\.md/);
   assert.doesNotMatch(prompts[0], /# Queue right now/);

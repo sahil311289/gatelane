@@ -4,6 +4,10 @@ Newest first. Dates are the day the change landed on `main`.
 
 ## Unreleased
 
+### Changed
+
+- **Agents keep working until the job is done.** The default time limits are gone: `CHAT_TIMEOUT_MINUTES` and `TASK_TIMEOUT_MINUTES` now default to `0` (no limit), and a run is only killed when an explicit positive number of minutes is set. `KEEP_GOING_NUDGES` defaults to `unlimited`, so a turn that stops without asking a question is continued on any model instead of being handed back with "Say continue". Picked task prompts no longer tell the agent to stop after one chunk. Chat bubbles still show steps and elapsed time while it runs, and `stop` still cancels.
+
 ### Added
 
 - **Readable live progress while the agent works.** Chat replies and task runs now keep one small bubble updated in place instead of showing only the typing indicator until the answer arrives. Hermes task runs use `--format stream-json` too, so the task bubble shows the current step in plain words and elapsed time (`Working on: Add CSV export · 2m 10s` / `Step 3: editing src/export.js`), refreshing every few seconds; chat tool steps are shortened the same way (`Step 2: reading bridge/src/runs.mjs · 14s`). The raw JSON stream and full tool output never go to the chat, and a turn that is still thinking shows `Working…` with a ticking clock after 2.5 seconds. Hermes task usage (tokens, calls and estimated cost) still comes from the top-level `--usage-file`, with the stream's `result` event as a fallback when the file is missing. The progress bubble id, title, step count and start time are saved in `.gatelane/state.json`; after a bridge restart the resumed turn edits the same Telegram bubble and continues its clock and step number instead of dropping the details and starting a new one.

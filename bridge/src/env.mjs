@@ -244,8 +244,8 @@ export function envSummary(values) {
     ['Daily cap', `${values.MAX_TASKS_PER_DAY || 0} tasks / ${values.MAX_RUN_MINUTES_PER_DAY || 0} min`],
     ['Daily spend', dailySpendSummary(values)],
     ['Local model', localModelSummary(values)],
-    ['Task timeout', `${values.TASK_TIMEOUT_MINUTES || '45'} min`],
-    ['Chat timeout', `${values.CHAT_TIMEOUT_MINUTES || '10'} min`],
+    ['Task timeout', Number(values.TASK_TIMEOUT_MINUTES) > 0 ? `${values.TASK_TIMEOUT_MINUTES} min` : 'no limit (until done)'],
+    ['Chat timeout', Number(values.CHAT_TIMEOUT_MINUTES) > 0 ? `${values.CHAT_TIMEOUT_MINUTES} min` : 'no limit (until done)'],
     ['Session turns', `${values.SESSION_MAX_TURNS || '25'} before a fresh session`],
     ['Context cap', `${values.SESSION_MAX_INPUT_TOKENS || '100000'} input tokens before a fresh session`],
     ['Chat output cap', `${values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per model call`],
@@ -254,7 +254,11 @@ export function envSummary(values) {
     ['Chat compaction', values.CHAT_COMPACTION_STRATEGY || 'basic'],
     ['Token savings', ['off', 'false', '0', 'no'].includes(String(values.TOKEN_SAVINGS ?? '').trim().toLowerCase()) ? 'off' : 'on'],
     ['CLI compaction', values.CLINE_COMPACTION || 'basic'],
-    ['Keep-going nudges', `${values.KEEP_GOING_NUDGES || '1'} on a cloud model`],
+    ['Keep-going nudges', (() => {
+      const raw = String(values.KEEP_GOING_NUDGES ?? '').trim().toLowerCase();
+      if (!raw || ['unlimited', 'inf', 'infinity'].includes(raw)) return 'until done';
+      return raw === '0' ? 'off' : `${raw} on a cloud model`;
+    })()],
     ['Resume cooldown', `${values.RESUME_COOLDOWN_MINUTES || '180'} min for the same unfinished work`],
     ['Evidence dir', `${values.EVIDENCE_DIR || '.evidence'} in the queue repo`],
   ];

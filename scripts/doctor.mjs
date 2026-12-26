@@ -239,7 +239,13 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
     record(Boolean(values.JIRA_API_TOKEN), 'JIRA_API_TOKEN set', '', values.JIRA_API_TOKEN ? '' : 'Run make wizard, step 6');
   }
 
-  record(Number(values.TASK_TIMEOUT_MINUTES ?? '0') > 0, 'TASK_TIMEOUT_MINUTES', `${values.TASK_TIMEOUT_MINUTES || 'unset'} min`, Number(values.TASK_TIMEOUT_MINUTES) > 0 ? '' : 'Set it in .env, e.g. 45');
+  const timeoutRaw = String(values.TASK_TIMEOUT_MINUTES ?? '').trim();
+  record(
+    !timeoutRaw || /^\d+$/.test(timeoutRaw),
+    'TASK_TIMEOUT_MINUTES',
+    Number(timeoutRaw) > 0 ? `${timeoutRaw} min` : 'no limit (runs until done)',
+    !timeoutRaw || /^\d+$/.test(timeoutRaw) ? '' : 'A whole number of minutes, or 0 for no limit',
+  );
 
   const effort = String(values.REASONING_EFFORT ?? '').trim().toLowerCase();
   record(

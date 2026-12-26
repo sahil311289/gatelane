@@ -32,15 +32,16 @@ test('a local model is not capped, a cloud one is', () => {
   assert.equal(localOnly({ MODEL_ORDER: 'openrouter', LOCAL_LLM_BASE_URL: '' }), false);
   assert.equal(localOnly({ MODEL_ORDER: 'local' }), false, 'a local engine with no url cannot answer');
 
-  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter' }), 1);
+  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter' }), Infinity, 'cloud models are not capped by default');
   assert.equal(keepGoingLimit({ MODEL_ORDER: 'local', LOCAL_LLM_BASE_URL: 'http://127.0.0.1:10100/inference' }), Infinity);
+  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: 'unlimited' }), Infinity);
   assert.equal(
     keepGoingLimit({ MODEL_ORDER: 'local', LOCAL_LLM_BASE_URL: 'http://127.0.0.1:10100/inference', KEEP_GOING_NUDGES: '2' }),
     2,
     'an explicit number still wins',
   );
   assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: '0' }), 0);
-  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: 'nonsense' }), 1);
+  assert.equal(keepGoingLimit({ MODEL_ORDER: 'openrouter', KEEP_GOING_NUDGES: 'nonsense' }), Infinity);
 });
 
 test('a question in the last line counts as waiting, even without the marker', () => {

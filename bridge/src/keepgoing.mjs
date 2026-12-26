@@ -41,16 +41,15 @@ export function asksAQuestion(text) {
 }
 
 // How many times the bridge may nudge one turn before it hands the chat back.
-// A local model is free, so it is not capped at all; a cloud model costs money
-// per nudge, because every nudge re-sends the whole context. One is enough to
-// finish a step that stopped early. KEEP_GOING_NUDGES overrides both.
+// Every model is continued until it asks for an answer or finishes; nothing is
+// capped by default. KEEP_GOING_NUDGES overrides it: a positive number caps
+// nudges, 0 turns nudging off, unlimited/empty means no cap.
 export function keepGoingLimit(values = {}) {
-  const raw = String(values.KEEP_GOING_NUDGES ?? '').trim();
-  if (raw) {
-    const n = Number(raw);
-    if (Number.isInteger(n) && n >= 0) return n;
-  }
-  return localOnly(values) ? Infinity : 1;
+  const raw = String(values.KEEP_GOING_NUDGES ?? '').trim().toLowerCase();
+  if (!raw || raw === 'unlimited' || raw === 'inf' || raw === 'infinity') return Infinity;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 0) return n;
+  return Infinity;
 }
 
 export const handedBackNote = '(Stopped without asking. Say continue to keep it going.)';

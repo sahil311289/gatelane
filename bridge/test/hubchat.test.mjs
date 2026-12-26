@@ -749,12 +749,16 @@ test('a reply that did no work is left alone', async () => {
   assert.match(reply, /Five tasks/);
 });
 
-test('a cloud model is nudged once by default, then the chat is handed back', async () => {
-  const replies = Array.from({ length: 10 }, () => ({ tool: 'run_command', text: 'Working on it.' }));
+test('a cloud model keeps going without a cap until it asks for an answer', async () => {
+  const replies = [
+    ...Array.from({ length: 9 }, () => ({ tool: 'run_command', text: 'Working on it.' })),
+    { tool: 'run_command', text: `All done.\n${WAITING}` },
+  ];
   const { ctx, sent } = hubCtxFor(replies, { values: { MODEL_ORDER: 'openrouter' } });
   const reply = await (await runOneOff({ ctx, text: 'do the thing' })).follow();
-  assert.equal(sent.length, 2, 'the first turn plus one nudge');
-  assert.match(reply, /Stopped without asking/);
+  assert.equal(sent.length, 10, 'every turn was continued');
+  assert.equal(reply, 'All done.');
+  assert.doesNotMatch(reply, /Stopped without asking/);
 });
 
 test('KEEP_GOING_NUDGES still allows more nudges when asked', async () => {

@@ -252,8 +252,8 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CONVENTIONAL_COMMITS` | `true` | commit messages get a `feat:`/`fix:` prefix |
 | `BRANCH_PREFIX` | `agent/` | every task branch |
 | `SORT_TIME` | | unused: reply `sort now` when you want the queue reordered |
-| `TASK_TIMEOUT_MINUTES` | `45` | how long one task may run before it is killed |
-| `CHAT_TIMEOUT_MINUTES` | `10` | how long a chat message may work before it is killed and can be continued with `continue` |
+| `TASK_TIMEOUT_MINUTES` | `0` | how long one task may run before it is killed; `0` means no limit, the task runs until it is done |
+| `CHAT_TIMEOUT_MINUTES` | `0` | how long a chat message may work before it is killed; `0` means no limit, the turn keeps going until the job is done |
 | `MODEL_ORDER` | `openrouter` | provider fallback order (`openrouter`, `local`, `local,openrouter`). A provider that fails is skipped while it cools down and the next one answers: a 429/5xx waits longer each time up to half an hour, a refused key rests for an hour and says which |
 | `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
 | `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh session (Cline hub or Hermes) with a handoff note; `0` never rotates |
@@ -270,7 +270,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `AUTO_TUNE` | `on` | after a failed gate or rework, start `make tune` in the background for that task, throttled by `AUTO_TUNE_HOURS`; `off` disables |
 | `AUTO_TUNE_HOURS` | `168` | minimum hours between automatic full harness2 tunes per queue (`0` disables; default is weekly) |
 | `CHAT_ENABLE_SPAWN` / `CHAT_ENABLE_TEAMS` | `false` | subagents/teams in chat sessions; off to avoid extra tool schema tokens on every call |
-| `KEEP_GOING_NUDGES` | `1` | how many times a cloud turn that stopped early is nudged to continue; a local model is not capped |
+| `KEEP_GOING_NUDGES` | `unlimited` | how many times a turn that stopped early is nudged to continue; `unlimited` keeps going until it finishes or asks for an answer, `0` turns nudging off |
 | `RESUME_COOLDOWN_MINUTES` | `180` | the same unfinished work is not auto-resumed again for this long across restarts (`0` always resumes) |
 | `PR_MODE` | `false` | push and open a pull request (`gh pr create`); "ship it" merges the PR, and the PR body carries the Gatelane proof card |
 | `PR_STATUS_CHECK` | `true` | with `PR_MODE`, post the gate result as the `gatelane/gate` commit status on the PR commit |

@@ -59,8 +59,8 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
     parts.push(
       '',
       '# Estimate, then split',
-      'Estimate this task before you edit. If it fits in this run, do it whole.',
-      'If it does not, split only this task into chunks named A., B., C. Write that list into this task\'s brief. Work them in order, one at a time. Finish the chunk that fits in this run, leave the rest named in the brief, and stop. Do not call the task done while a chunk remains. If the brief already names the chunks, continue at the first one that is not done.',
+      'Estimate this task before you edit. If it fits in one run, do it whole.',
+      'If it does not, split only this task into chunks named A., B., C. Write that list into this task\'s brief. Work them in order, one at a time. Keep going through every chunk until the whole task is done; do not stop while work remains and do not call the task done while a chunk remains. If the brief already names the chunks, continue at the first one that is not done.',
     );
   }
   parts.push('', '# The task', task.trim());
@@ -105,7 +105,7 @@ export function runCline({
   args,
   command = process.env.CLINE_COMMAND || 'cline',
   cwd,
-  timeoutMs = 45 * 60 * 1000,
+  timeoutMs = 0,
   maxOutputBytes = 2_000_000,
   spawnImpl = spawn,
   onOutput,
@@ -139,22 +139,27 @@ export function runCline({
     child.stdout?.on('data', append);
     child.stderr?.on('data', mergeStderr ? append : appendError);
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        child.kill('SIGTERM');
-        setTimeout(() => child.kill('SIGKILL'), 5_000);
-      } catch {
-        // already gone
-      }
-    }, Math.max(1_000, timeoutMs));
+    // No default time limit: an agent keeps working until it finishes, asks,
+    // or is stopped. A positive timeoutMs is an explicit cap.
+    let timer = null;
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill('SIGTERM');
+          setTimeout(() => child.kill('SIGKILL'), 5_000);
+        } catch {
+          // already gone
+        }
+      }, Math.max(1_000, timeoutMs));
+    }
 
     child.on?.('error', (error) => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       resolve({ ok: false, error: error?.message ?? String(error), output, exitCode: null, timedOut });
     });
     child.on?.('close', (code, signal) => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       const ok = code === 0 && !timedOut;
       const shown = !mergeStderr && !ok && errorOutput ? `${output}${errorOutput}` : output;
       const name = String(label || command.split('/').pop() || 'cline').trim() || 'cline';

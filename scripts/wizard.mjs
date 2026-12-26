@@ -970,13 +970,14 @@ export async function runWizard({
   // 9. behaviour -----------------------------------------------------------
   prompter.step(9, STEPS, 'Behaviour');
   values.TASK_TIMEOUT_MINUTES = await prompter.ask('Minutes one task may run', {
-    defaultValue: values.TASK_TIMEOUT_MINUTES || '45',
-    validate: (v) => (/^\d+$/.test(v) && Number(v) > 0 ? null : 'Whole minutes'),
+    defaultValue: values.TASK_TIMEOUT_MINUTES || '0',
+    help: '0 means no time limit: the task runs until it is done.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'Whole minutes (0 for no limit)'),
   });
   values.CHAT_TIMEOUT_MINUTES = await prompter.ask('Minutes one chat message may work', {
-    defaultValue: values.CHAT_TIMEOUT_MINUTES || '10',
-    help: 'A turn that hits this is stopped and can be continued with "continue".',
-    validate: (v) => (/^\d+$/.test(v) && Number(v) > 0 ? null : 'Whole minutes'),
+    defaultValue: values.CHAT_TIMEOUT_MINUTES || '0',
+    help: '0 means no time limit: the turn keeps working until the job is done or it needs an answer.',
+    validate: (v) => (/^\d+$/.test(v) ? null : 'Whole minutes (0 for no limit)'),
   });
   values.SESSION_MAX_TURNS = await prompter.ask('Chat turns before starting a fresh session', {
     defaultValue: values.SESSION_MAX_TURNS || '25',
@@ -1052,9 +1053,9 @@ export async function runWizard({
     values.CLINE_COMPACTION = values.CLINE_COMPACTION || 'basic';
   }
   values.KEEP_GOING_NUDGES = await prompter.ask('Keep-going nudges on a cloud model', {
-    defaultValue: values.KEEP_GOING_NUDGES || '1',
-    help: 'How many times a turn that stopped early is continued. Each nudge re-sends the whole context. 0 turns it off.',
-    validate: (v) => (/^\d+$/.test(v) ? null : 'A whole number'),
+    defaultValue: values.KEEP_GOING_NUDGES || 'unlimited',
+    help: 'How many times a turn that stopped early is continued. "unlimited" keeps going until it finishes or asks; 0 turns it off.',
+    validate: (v) => (/^(?:unlimited|\d+)$/i.test(v.trim()) ? null : 'unlimited or a whole number'),
   });
   values.RESUME_COOLDOWN_MINUTES = await prompter.ask('Minutes before the same unfinished work is auto-resumed again', {
     defaultValue: values.RESUME_COOLDOWN_MINUTES || '180',

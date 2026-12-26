@@ -21,13 +21,18 @@ function splitArgs(value) {
   return String(value ?? '').split(' ').filter(Boolean);
 }
 
+function timeoutMinutesOf(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function backendModel(values) {
   return values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '';
 }
 
 export function buildSessionArgs(values = {}, { prompt, cwd, timeoutMinutes } = {}) {
   const backend = agentBackend(values);
-  const minutes = Number(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES ?? 45) || 45;
+  const minutes = timeoutMinutesOf(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES);
   const model = backendModel(values);
   if (backend === 'hermes') {
     const local = String(values.MODEL_ORDER || 'openrouter').split(',').map((part) => part.trim())[0] === 'local';
@@ -186,7 +191,7 @@ export async function runSession({
     prompt = await readFile(promptFile, 'utf8');
   }
   const session = buildSessionArgs(values, { prompt, cwd, timeoutMinutes });
-  const minutes = Number(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES ?? 45) || 45;
+  const minutes = timeoutMinutesOf(timeoutMinutes ?? values.TASK_TIMEOUT_MINUTES);
   const run = await runCline({
     args: session.args,
     cwd,
