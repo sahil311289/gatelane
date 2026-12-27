@@ -120,7 +120,12 @@ test('a poll saves the offset, and a resend of the same message is skipped', asy
 test('a long run sends a heartbeat while it works', async () => {
   const telegram = fakeTelegram([message('start next')]);
   const bridge = createBridge({
-    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: '/tmp/none', QUEUE_FILE: 'QUEUE.md' },
+    values: {
+      TELEGRAM_CHAT_ID: '4242',
+      AGENT_REPO: '/tmp/none',
+      QUEUE_FILE: 'QUEUE.md',
+      HEARTBEAT_MINUTES: '0.002',
+    },
     telegram,
     llm: null,
     git: null,
@@ -137,7 +142,19 @@ test('a long run sends a heartbeat while it works', async () => {
   await new Promise((resolve) => setTimeout(resolve, 460));
   const sent = telegram.sent.slice(before);
   assert.ok(sent.some((m) => /On it: start next/.test(m)));
+  assert.ok(
+    sent.some((m) => /Still working: start next/.test(m)),
+    'the heartbeat interval comes from the bridge .env values',
+  );
   assert.ok(sent.some((m) => m.startsWith('Finished: slow task')), 'the result still arrives');
+});
+
+test('HEARTBEAT_MINUTES is read from values, and 0 turns it off', async () => {
+  const { heartbeatIntervalMs } = await import('../src/runs.mjs');
+  assert.equal(heartbeatIntervalMs({ HEARTBEAT_MINUTES: '2' }), 120_000);
+  assert.equal(heartbeatIntervalMs({ HEARTBEAT_MINUTES: '0' }), 0);
+  assert.equal(heartbeatIntervalMs({ HEARTBEAT_MINUTES: 'off' }), 0);
+  assert.equal(heartbeatIntervalMs({}), 5 * 60_000);
 });
 
 

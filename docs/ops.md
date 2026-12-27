@@ -112,9 +112,10 @@ handled messages, the session rotation signatures and turn counts, per-session a
 per-day token usage, the durable inbox/outbox, the last resume fingerprint and the
 last failed request. A restart resumes where it stopped instead of replaying your
 last instruction, replays a fetched-but-undispatched message, and sends a queued
-reply once Telegram answers again. A long run sends a heartbeat every five minutes
-(`HEARTBEAT_MINUTES`, 0 turns it off) and task runs also show a live progress
-bubble; Ctrl-C posts "going down" to the chat before exiting.
+reply once Telegram answers again. A long run (chat or task) updates its live
+progress bubble in place and posts a new "Still working" message every five
+minutes (`HEARTBEAT_MINUTES` in `.env`, 0 turns it off); Ctrl-C posts "going down"
+to the chat before exiting.
 
 ## Logs
 

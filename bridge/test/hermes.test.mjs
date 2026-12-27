@@ -119,6 +119,53 @@ test('tool activity becomes one short readable progress line', () => {
   assert.equal(toolActivity('some_custom_tool', {}), 'some custom tool');
 });
 
+test('a long hermes chat posts periodic status messages so the chat notifies the user', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-heartbeat-'));
+  await mkdir(join(repo, '.git'));
+  const sends = [];
+  const edits = [];
+  const telegram = {
+    async send(text, opts = {}) {
+      sends.push({ text, replyTo: Number(opts.replyTo) || 0 });
+      return { ok: true, result: { message_id: 40 + sends.length } };
+    },
+    async edit(id, text) {
+      edits.push({ id, text });
+      return { ok: true };
+    },
+    async typing() { return { ok: true }; },
+    async react() { return { ok: true }; },
+  };
+  const tool = JSON.stringify({ type: 'tool_use', name: 'read_file', input: { path: 'src/app.js' } });
+  const done = streamOutput({ text: 'Done.', tools: ['read_file'] });
+  const ctx = {
+    values: {
+      AGENT_CLI: 'hermes',
+      TELEGRAM_CHAT_ID: '42',
+      AGENT_REPO: repo,
+      OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214',
+      KEEP_GOING_NUDGES: '0',
+      HEARTBEAT_MINUTES: '0.002',
+    },
+    state: {},
+    telegram,
+    log: () => {},
+    liveTiming: { startMs: 20, tickMs: 50, editMs: 0 },
+    runCline: async (payload) => {
+      payload.onOutput(`{"type":"system","subtype":"init"}\n${tool}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      payload.onOutput(done);
+      return { ok: true, exitCode: 0, output: done };
+    },
+  };
+  await (await runOneOff({ ctx, text: 'work on the calendar add' })).follow();
+  const heartbeat = sends.find((s) => /Still working: work on the calendar add/.test(s.text));
+  assert.ok(heartbeat, 'a separate status message was posted while the turn was still working');
+  assert.match(heartbeat.text, /Step 1: reading src\/app\.js/);
+  assert.ok(edits.some((e) => /^Done\./.test(e.text)), 'the final answer still arrives');
+  assert.ok(edits.length > 0, 'the live bubble kept updating too');
+});
+
 test('hermes chat shows a readable tool step in its live bubble, never the raw json', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-live-'));
   await mkdir(join(repo, '.git'));

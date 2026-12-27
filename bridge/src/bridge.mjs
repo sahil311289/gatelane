@@ -21,7 +21,7 @@ import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand, queuePaths } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
 import { readHealth, routerFor } from './router.mjs';
-import { dropStaleHub, resumePrompt, runGateCommand, runOneOff, sessionMaxTurns, unfinishedOnRestart } from './runs.mjs';
+import { dropStaleHub, heartbeatIntervalMs, resumePrompt, runGateCommand, runOneOff, sessionMaxTurns, unfinishedOnRestart } from './runs.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { createSource } from './sources/index.mjs';
 import { createTelegram, readCallback, readMessage, splitForTelegram } from './telegram.mjs';
@@ -39,9 +39,6 @@ const LONG_RUNNING = new Set(['start', 'rework']);
 const SLOW_COMMANDS = new Set(['approved', 'sort']);
 // How often a typing indicator is refreshed. Telegram expires it after ~5s.
 const TYPING_MS = 4500;
-
-// How often a long run says it is still alive. 0 turns it off.
-const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MINUTES ?? 5) * 60_000;
 
 export function loadValues(text) {
   return parseEnv(text).values;
@@ -383,11 +380,15 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         await sendText(ackText(text), { chatId, replyTo: messageId });
         await finishInbox();
         const startedAt = Date.now();
-        const heartbeat = HEARTBEAT_MS > 0
+        const heartbeatMs = heartbeatIntervalMs(values);
+        const heartbeat = heartbeatMs > 0
           ? setInterval(() => {
               const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
-              void sendText(`Still working: ${clipText(text, 40)} (${minutes} min in).`, { chatId });
-            }, HEARTBEAT_MS)
+              const live = ctx.activeProgress;
+              const detail = typeof live?.summary === 'function' ? String(live.summary() ?? '').trim() : '';
+              const head = `Still working: ${clipText(text, 40)} (${minutes} min in).`;
+              void sendText(detail ? `${head}\n${detail}` : head, { chatId });
+            }, heartbeatMs)
           : null;
         heartbeat?.unref?.();
         ctx.taskBubble = null;

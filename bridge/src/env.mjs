@@ -56,6 +56,7 @@ export const ENV_KEYS = [
   'VOICE_MODEL_PATH',
   'TASK_TIMEOUT_MINUTES',
   'CHAT_TIMEOUT_MINUTES',
+  'HEARTBEAT_MINUTES',
   'SORT_TIME',
   'MAX_CONCURRENT_TASKS',
   'MAX_BRIDGES',
@@ -246,6 +247,13 @@ export function envSummary(values) {
     ['Local model', localModelSummary(values)],
     ['Task timeout', Number(values.TASK_TIMEOUT_MINUTES) > 0 ? `${values.TASK_TIMEOUT_MINUTES} min` : 'no limit (until done)'],
     ['Chat timeout', Number(values.CHAT_TIMEOUT_MINUTES) > 0 ? `${values.CHAT_TIMEOUT_MINUTES} min` : 'no limit (until done)'],
+    ['Status updates', (() => {
+      const raw = String(values.HEARTBEAT_MINUTES ?? '').trim().toLowerCase();
+      if (!raw) return 'every 5 min while working';
+      const minutes = Number(raw);
+      if (!Number.isFinite(minutes)) return 'every 5 min while working';
+      return minutes > 0 ? `every ${minutes} min while working` : 'off';
+    })()],
     ['Session turns', `${values.SESSION_MAX_TURNS || '25'} before a fresh session`],
     ['Context cap', `${values.SESSION_MAX_INPUT_TOKENS || '100000'} input tokens before a fresh session`],
     ['Chat output cap', `${values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per model call`],

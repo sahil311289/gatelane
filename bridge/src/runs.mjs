@@ -366,6 +366,13 @@ function recentHandoff(state) {
 }
 
 const BUSY = 'Still on the last message. Say stop to end it.';
+// A plain "status update?" while work is running should answer with the live
+// progress rather than steer the agent and get "Steering current task." back.
+const PROGRESS_QUERY = /^(?:\/?status(?:\s+(?:update|check|now))?|status\s+update|update|progress|what(?:'s| is) (?:happening|going on)|how(?:'s| is) (?:it|the work) going|where (?:are|is) (?:you|it|the work)(?: at)?)[?.!]*$/i;
+
+function isProgressQuery(text) {
+  return PROGRESS_QUERY.test(String(text ?? '').trim());
+}
 
 export function chatTimeoutMinutes(values = {}) {
   const asked = Number(values.CHAT_TIMEOUT_MINUTES);
@@ -375,6 +382,21 @@ export function chatTimeoutMinutes(values = {}) {
   if (!chat) return ceiling;
   if (!ceiling) return chat;
   return Math.min(chat, ceiling);
+}
+
+// How often a running turn or task posts a new "Still working" message so the
+// chat notifies the user and keeps a visible trail of progress. 0 turns it off.
+// Read from the .env values first (previous code only read process.env, so the
+// setting in the bridge .env never took effect). Fractions are allowed so tests
+// do not have to wait minutes.
+export function heartbeatIntervalMs(values = {}) {
+  const raw = String(values.HEARTBEAT_MINUTES ?? process.env.HEARTBEAT_MINUTES ?? '').trim().toLowerCase();
+  if (!raw) return 5 * 60_000;
+  if (['off', 'false', 'no', 'disabled'].includes(raw)) return 0;
+  const minutes = Number(raw);
+  if (!Number.isFinite(minutes)) return 5 * 60_000;
+  if (minutes <= 0) return 0;
+  return Math.max(50, Math.round(minutes * 60_000));
 }
 
 export async function runStart(args) {
@@ -1010,9 +1032,17 @@ function saveProgress(ctx, progress) {
   });
 }
 
-function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '' } = {}) {
+function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '', request = '' } = {}) {
   if (!telegram?.send) {
-    return { push() {}, tool() {}, reasoning() {}, status() {}, reset() {}, async finish() { return false; } };
+    return {
+      push() {},
+      tool() {},
+      reasoning() {},
+      status() {},
+      reset() {},
+      summary() { return ''; },
+      async finish() { return false; },
+    };
   }
   const resumed = Boolean(resume && typeof resume === 'object');
   const taskTitle = String(
@@ -1021,6 +1051,16 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
     .split('\n')[0]
     .trim()
     .slice(0, 60);
+  const requestLabel = String(
+    request || (resumed ? resume.title ?? '' : '') || ctx?.state?.active?.text || '',
+  )
+    .split('\n')[0]
+    .trim()
+    .slice(0, 60);
+  const timing = ctx?.liveTiming && typeof ctx.liveTiming === 'object' ? ctx.liveTiming : {};
+  const editMs = Number(timing.editMs) >= 0 ? Number(timing.editMs) : LIVE_EDIT_MS;
+  const tickMs = Number(timing.tickMs) > 0 ? Number(timing.tickMs) : LIVE_TICK_MS;
+  const startMs = Number(timing.startMs) > 0 ? Number(timing.startMs) : LIVE_START_MS;
   let messageId = resumed && Number(resume.bubbleId) > 0 ? Number(resume.bubbleId) : null;
   let text = resumed && typeof resume.text === 'string' ? resume.text : '';
   let status = resumed ? String(resume.step ?? resume.status ?? '') : '';
@@ -1031,9 +1071,11 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
   let stepCount = resumed ? Math.max(0, Number(resume.stepCount) || 0) : 0;
   let lastReasoning = '';
   let heartbeat = null;
+  let notifier = null;
   let starter = null;
   let lastSavedAt = 0;
   let done = false;
+  let warned = '';
 
   const progressRecord = () => ({
     kind: taskTitle ? 'task' : 'chat',
@@ -1053,7 +1095,16 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
     lastSavedAt = now;
     saveProgress(ctx, progressRecord());
   };
-  const statusLine = () => (status ? `_${status} · ${elapsedLabel(startedAt)}_` : '');
+  // The live bubble always carries the elapsed clock and current step, so it
+  // never looks frozen even while the model streams a long answer or thinks.
+  const statusLine = () => `_${status || 'Working…'} · ${elapsedLabel(startedAt)}_`;
+  const draft = () => {
+    const full = text.trim();
+    if (full.length <= 2500) return full;
+    // Keep the clock/step line visible: Telegram edits show the first chunk, so
+    // a huge draft would otherwise hide the status at the end.
+    return `${full.slice(0, 1750)}…\n…${full.slice(-700)}`;
+  };
   const subject = () => {
     if (taskTitle) {
       const snippet = text.trim() ? cleanStatusNote(tailNote(text, 90), 90) : '';
@@ -1064,43 +1115,69 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
           : '';
       return `Working on: ${taskTitle} · ${elapsedLabel(startedAt)}${detail ? `\n_${detail}_` : ''}`;
     }
-    const body = text.trim();
+    const body = draft();
     if (!body) return statusLine();
-    return status ? `${body}\n\n${statusLine()}` : body;
+    return `${body}\n\n${statusLine()}`;
+  };
+  const progressSummary = () => {
+    const what = taskTitle || requestLabel;
+    const lines = [];
+    if (taskTitle) {
+      lines.push(`Working on: ${taskTitle} · ${elapsedLabel(startedAt)}`);
+      if (status) lines.push(status);
+      const snippet = text.trim() ? cleanStatusNote(tailNote(text, 90), 90) : '';
+      if (snippet) lines.push(snippet);
+      return lines.join('\n');
+    }
+    lines.push(`Still working${what ? `: ${shortNote(what, 60)}` : ''} · ${elapsedLabel(startedAt)}`);
+    lines.push(status || 'Working…');
+    return lines.join('\n');
+  };
+  const warn = (message) => {
+    if (!message || message === warned) return;
+    warned = message;
+    ctx?.log?.(message);
   };
   const flush = () => {
     chain = chain.then(async () => {
       const body = subject().trim();
       if (!body) return;
       if (!messageId) {
-        if (!text.trim() && status) {
-          // Only a thinking/progress note so far: a small placeholder bubble is
-          // better than silence while the model reasons.
-          const sent = await telegram.send(body, { replyTo });
-          messageId = sent?.result?.message_id ?? null;
-          lastEditAt = Date.now();
-          persistProgress(true);
-          return;
-        }
         const [first] = splitForTelegram(body);
         const sent = await telegram.send(first ?? body, { replyTo });
         messageId = sent?.result?.message_id ?? null;
         lastEditAt = Date.now();
+        if (!sent?.ok) warn(`live status send failed: ${sent?.error ?? 'unknown error'}`);
         persistProgress(true);
         return;
       }
-      if (Date.now() - lastEditAt < LIVE_EDIT_MS) {
+      if (Date.now() - lastEditAt < editMs) {
         // A quick tool step can arrive right after the previous edit; keep the
         // pending update instead of dropping it, so the step is never missed.
-        schedule(LIVE_EDIT_MS - (Date.now() - lastEditAt));
+        schedule(editMs - (Date.now() - lastEditAt));
         return;
       }
       if (telegram.edit) {
-        await telegram.edit(messageId, body);
+        const edited = await telegram.edit(messageId, body);
         lastEditAt = Date.now();
+        if (edited && edited.ok === false) {
+          const error = String(edited.error ?? 'unknown error');
+          if (/message to edit not found|message can't be edited|message not found/i.test(error)) {
+            // The old bubble was deleted or can no longer be edited: replace it
+            // with a fresh status message instead of silently stopping updates.
+            warn(`live status bubble was gone (${error}); posting a new one`);
+            messageId = null;
+            lastSavedAt = 0;
+            schedule(0);
+          } else {
+            warn(`live status edit failed: ${error}`);
+          }
+        }
         persistProgress();
       }
-    }).catch(() => {});
+    }).catch((error) => {
+      warn(`live status update failed: ${error?.message ?? error}`);
+    });
     return chain;
   };
   const schedule = (ms = 400) => {
@@ -1112,6 +1189,19 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
     }, ms);
     timer.unref?.();
   };
+  const sendHeartbeat = () => {
+    if (done || !telegram?.send) return;
+    const body = `${progressSummary()}`.trim();
+    if (!body) return;
+    const send = async () => {
+      if (done) return;
+      const message = await withUsageFooter(ctx?.values ?? {}, body).catch(() => body);
+      if (done) return;
+      const sent = await telegram.send(message).catch((error) => ({ ok: false, error: error?.message ?? String(error) }));
+      if (sent && sent.ok === false) warn(`status update failed: ${sent.error ?? 'unknown error'}`);
+    };
+    void send();
+  };
   function startTimers() {
     if (!starter && !messageId && !status && !text.trim()) {
       // A turn can spend a while thinking before its first tool call. Show a
@@ -1120,14 +1210,23 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
         starter = null;
         if (!text.trim() && !status) status = 'Working…';
         schedule(0);
-      }, LIVE_START_MS);
+      }, startMs);
       starter.unref?.();
     }
     if (!heartbeat) {
       heartbeat = setInterval(() => {
-        if (status) schedule(0);
-      }, LIVE_TICK_MS);
+        if (!done && (status || messageId || text.trim())) schedule(0);
+      }, tickMs);
       heartbeat.unref?.();
+    }
+    if (!notifier) {
+      const every = heartbeatIntervalMs(ctx?.values ?? {});
+      if (every > 0) {
+        notifier = setInterval(() => {
+          if (!done) sendHeartbeat();
+        }, every);
+        notifier.unref?.();
+      }
     }
   }
   startTimers();
@@ -1137,10 +1236,8 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
     push(delta) {
       const add = String(delta ?? '');
       if (!add) return;
-      // A resumed task keeps its step line while its answer streams, the same
-      // way the task progress bubble does; plain chat hides the step once the
-      // answer itself is being written.
-      if (status && !taskTitle) status = '';
+      // Keep the current step and elapsed clock while the answer streams; the
+      // old code cleared the status here, which froze the bubble on partial text.
       text += add;
       schedule();
     },
@@ -1165,6 +1262,9 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
     status(note) {
       status = cleanStatusNote(note, 140);
       if (status) schedule(300);
+    },
+    summary() {
+      return progressSummary();
     },
     // A cut-off model reply is not the answer. Drop it before the retry, so the
     // next turn does not grow onto the error text. The elapsed clock and step
@@ -1229,6 +1329,10 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
         clearInterval(heartbeat);
         heartbeat = null;
       }
+      if (notifier) {
+        clearInterval(notifier);
+        notifier = null;
+      }
       await chain.catch(() => {});
       if (!final) return false;
       text = final;
@@ -1259,6 +1363,7 @@ function taskProgress(ctx, title) {
       output() {},
       stop() {},
       bubbleId() { return null; },
+      summary() { return ''; },
       async finish() { return false; },
       async retarget() { return false; },
     };
@@ -1426,6 +1531,10 @@ function taskProgress(ctx, title) {
     },
     bubbleId() {
       return messageId;
+    },
+    summary() {
+      const detail = [step, lastText ? `"${lastText}"` : ''].filter(Boolean).join(' · ');
+      return `Working on: ${label} · ${elapsedLabel(started)}${detail ? `\n${detail}` : ''}`;
     },
     async finish(text) {
       stopped = true;
@@ -2111,7 +2220,14 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   if (ctx.state) ctx.state.activeChatId = chatKey(ctx);
   const liveResume = resume && typeof resume === 'object' ? resume : null;
   const title = liveResume?.kind === 'task' ? String(liveResume.title || ctx.state?.active?.text || '') : '';
-  const live = liveReply(ctx.telegram, { replyTo: Number(replyTo) || 0, ctx, resume: liveResume, title });
+  const taskText = String(ctx.state?.active?.text ?? '').trim() || String(text ?? '').trim();
+  const live = liveReply(ctx.telegram, {
+    replyTo: Number(replyTo) || 0,
+    ctx,
+    resume: liveResume,
+    title,
+    request: taskText,
+  });
   const limit = keepGoingLimit(ctx.values);
   const viaHermes = agentBackend(ctx.values) === 'hermes';
   const viaHub = !viaHermes && !(ctx.skipHub ?? Boolean(ctx.runCline));
@@ -2122,7 +2238,6 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   let cancelled = false;
   let failed = false;
   let pending = String(text ?? '').trim();
-  const taskText = String(ctx.state?.active?.text ?? '').trim() || pending;
   let last = '';
   while (pending) {
     const current = pending;
@@ -2196,6 +2311,10 @@ export async function runOneOff({ ctx, text, resuming = false, progress = null }
   const turnReplyTo = Number(ctx.replyTo || ctx.messageId) || 0;
   const turnAttachments = ctx.attachments ?? null;
   if (ctx.state?.agentBusy) {
+    if (isProgressQuery(said) && typeof ctx.activeProgress?.summary === 'function') {
+      const summary = String(ctx.activeProgress.summary() ?? '').trim();
+      if (summary) return { reply: summary };
+    }
     const key = chatKey(ctx);
     const sessionId = chatSessions(ctx.state)[key] || '';
     const queueSteer = () => {

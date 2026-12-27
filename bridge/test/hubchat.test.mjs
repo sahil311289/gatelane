@@ -330,7 +330,9 @@ test('the same telegram message is edited as the answer grows', async () => {
   };
   const result = await runOneOff({ ctx, text: 'say hello' });
   assert.equal(await result.follow(), '');
-  assert.deepEqual(sent, ['Hel']);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^Hel/);
+  assert.match(sent[0], /_Working… · 0s_/, 'the elapsed status line stays visible under streamed text');
   assert.equal(edits.at(-1).id, 9);
   assert.match(edits.at(-1).text, /^Hello there\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });
@@ -783,6 +785,27 @@ test('a local model is not capped', async () => {
   assert.equal(sent.length, 6, 'it kept going past the cloud cap');
   assert.equal(reply, 'Done. Anything else?');
   assert.doesNotMatch(reply, /Stopped without asking/);
+});
+
+test('asking for a progress update while a turn runs answers from the live progress', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-hub-'));
+  const ctx = {
+    chatId: '111',
+    values: { TELEGRAM_CHAT_ID: '111', AGENT_CLI: 'cline', AGENT_REPO: dir, QUEUE_REPO: dir },
+    state: {
+      agentBusy: true,
+      busyKind: 'chat',
+      activeChatId: '111',
+      sessions: { 111: 's1' },
+    },
+    activeProgress: {
+      summary: () => 'Still working: fix the login · 2m 3s\nStep 4: running npm test',
+    },
+  };
+  const result = await runOneOff({ ctx, text: 'status update?' });
+  assert.match(result.reply, /Still working: fix the login/);
+  assert.match(result.reply, /Step 4: running npm test/);
+  assert.equal(ctx.state.pendingSteer, undefined, 'a progress question is not steered into the agent');
 });
 
 test('a chat turn that runs past CHAT_TIMEOUT_MINUTES is aborted with a clear error', async () => {

@@ -687,6 +687,10 @@ async function statusReply({ ctx }) {
       for (const task of listed.tasks.slice(0, 3)) lines.push(`- ${task.title || task.id}`);
     }
     if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
+    if (typeof ctx.activeProgress?.summary === 'function') {
+      const live = String(ctx.activeProgress.summary() ?? '').trim();
+      if (live) lines.push(live);
+    }
     if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
     lines.push(costUsageLine(await readCostUsage(ctx.values)));
     return lines.join('\n');
@@ -697,6 +701,10 @@ async function statusReply({ ctx }) {
     queueSnapshot(queue.text, { cap: readWorkflowRules(ctx.values).maxConcurrentTasks }),
   ];
   if (ctx.state?.running) lines.push(`running: ${ctx.state.running}`);
+  if (typeof ctx.activeProgress?.summary === 'function') {
+    const live = String(ctx.activeProgress.summary() ?? '').trim();
+    if (live) lines.push(live);
+  }
   if (ctx.state?.lastGate) lines.push(`last gate: ${ctx.state.lastGate}`);
   lines.push(describeUsage(await todayUsage(ctx.values, ctx), readWorkflowRules(ctx.values)));
   lines.push(costUsageLine(await readCostUsage(ctx.values)));
