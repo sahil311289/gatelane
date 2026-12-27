@@ -214,6 +214,21 @@ and `openrouter.ai/rankings` are the pages to check before you change it.
 Nothing is pinned, though: the wizard lists a shortlist, accepts any model id, and
 the two pages above are where to check before changing the default.
 
+**Daily best-model sync.** Once a day after `MODEL_SYNC_TIME` (default `03:00`
+local), each running bridge reads OpenRouter's public
+[rankings](https://openrouter.ai/rankings) page (the leaderboard JSON-LD: the #1
+model by weekly token usage), checks it is still in OpenRouter's live model list,
+and switches every model setting on the machine to it: every bridge `.env` on
+this machine (the checkout's and the paid bridges under
+`~/.config/gatelane/bridges/`), Cline's provider settings, and Hermes's
+`model.default`. The running bridge updates its own router and starts a fresh
+chat session on the next message because the model signature changes. If the
+page or the model list cannot be read, or the model is not offered, nothing
+changes and the check retries later. A Telegram message goes to each bridge's
+chat only when the model actually changed; `best model` in the chat (or
+`make model-sync`) runs the check immediately. `AUTO_MODEL_SYNC=false` turns it
+off. State lives in `.gatelane/model-sync.json` in the queue repo.
+
 The coding and chat model runs at `REASONING_EFFORT=high` by default, set by the
 bridge itself rather than by whatever Cline's `/model` last chose. Sorting and task
 titles use the same model with reasoning off, because a line of JSON does not need
@@ -256,6 +271,8 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `CHAT_TIMEOUT_MINUTES` | `0` | how long a chat message may work before it is killed; `0` means no limit, the turn keeps going until the job is done |
 | `MODEL_ORDER` | `openrouter` | provider fallback order (`openrouter`, `local`, `local,openrouter`). A provider that fails is skipped while it cools down and the next one answers: a 429/5xx waits longer each time up to half an hour, a refused key rests for an hour and says which |
 | `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
+| `AUTO_MODEL_SYNC` | `true` | once a day after `MODEL_SYNC_TIME`, read OpenRouter's rankings and switch every bridge on this machine (coding, sorting, Cline settings, Hermes default) to the #1 model by weekly token usage; a failed check changes nothing; `false` disables |
+| `MODEL_SYNC_TIME` | `03:00` | local time of day for the model check (`HH:MM`); it runs at most once a day, and the chat command `best model` or `make model-sync` runs it now |
 | `SESSION_MAX_TURNS` | `25` | chat turns before the bridge starts a fresh session (Cline hub or Hermes) with a handoff note; `0` never rotates |
 | `SESSION_MAX_INPUT_TOKENS` | `100000` | largest single-request context allowed in a chat session; reaching it rotates with a short recap; after three mid-turn rotations the fresh session finishes the turn with Cline compaction; `0` disables |
 | `CHAT_MAX_OUTPUT_TOKENS` | `16000` | cap per chat model call, covering reasoning tokens too; `0` = model default |
@@ -359,6 +376,7 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `diff` | send the last task's diff as a file |
 | `sort now` | re-sort the approved queue |
 | `bridges` | every bridge on this machine, how many `MAX_BRIDGES` allows, and which are answering |
+| `best model` | check OpenRouter rankings now and switch every bridge on this machine to the #1 model by weekly tokens |
 | `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here (`start all bridges` works too) |
 | `rules` | print how the workflow is configured right now; `make wizard` changes it |
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |

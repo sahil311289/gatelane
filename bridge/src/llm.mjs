@@ -86,9 +86,23 @@ export function createLlm({
     return { ok: true, text: completionText(result.body?.choices?.[0]?.message), model };
   }
 
+  // The daily model sync can switch the model while the bridge is running, so
+  // the names are mutable and read on every call instead of frozen at start.
+  let activeCodingModel = codingModel;
+  let activeSortModel = sortModel;
+
   return {
-    codingModel,
-    sortModel,
+    get codingModel() {
+      return activeCodingModel;
+    },
+    get sortModel() {
+      return activeSortModel;
+    },
+    setModels({ codingModel: coding = null, sortModel: sort = null } = {}) {
+      if (coding != null) activeCodingModel = String(coding);
+      if (sort != null) activeSortModel = String(sort);
+      return { codingModel: activeCodingModel, sortModel: activeSortModel };
+    },
 
     // Tries each provider in MODEL_ORDER and reports every failure it saw, so a
     // wrong key does not look like a wrong prompt. A provider that just failed is
@@ -104,7 +118,7 @@ export function createLlm({
         }
         if (provider === 'openrouter' && apiKey) {
           const result = await callOpenRouter({
-            model: forSort ? sortModel || codingModel : codingModel,
+            model: forSort ? activeSortModel || activeCodingModel : activeCodingModel,
             messages,
             maxTokens,
             temperature,

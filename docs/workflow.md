@@ -59,6 +59,7 @@ the oldest approved task stays at the head and is what `start next` runs.
 | `sort now` | re-sort the approved list today |
 | `stop` | kill the running agent |
 | `bridges` | every bridge on this machine, how many the license service allows, and which are answering |
+| `best model` | check OpenRouter's rankings now and switch every bridge to the #1 model by weekly tokens |
 | `enable 2` / `enable all` | start bridge 2, or every bridge that is set up here, in one reply |
 | `files`, `diff` | what changed on the branch |
 | anything else | one Cline session for this chat. The model does exactly what you wrote. A message while it works steers that session |

@@ -31,7 +31,11 @@ note with `ffmpeg` and transcribes it locally with `whisper.cpp`, caching the gg
 model from the free `gatelane-models` GitHub repo; `cli-config.mjs` writes the CLI
 output cap (`maxTokens`) into Cline's provider settings file on start, since the
 CLI has no `--max-tokens` flag. Both keep the single-process shape and need no
-external API key.
+external API key. `model-sync.mjs` is the daily best-model check: after
+`MODEL_SYNC_TIME` (default `03:00`) it reads OpenRouter's rankings leaderboard and
+switches every bridge on the machine (`.env` files, Cline settings and Hermes's
+`model.default`) to the #1 model by weekly tokens; a failed read changes nothing.
+`best model` in the chat or `make model-sync` runs it on demand.
 
 `proof.mjs` turns each run into a markdown proof card (task, gate, files,
 evidence, model, duration) stored under the queue repo's `.gatelane/proofs/` and
@@ -110,6 +114,7 @@ so a restart is not sitting on a stale `main`.
 | screenshots, videos and media | `EVIDENCE_DIR` (`.evidence/`) inside the queue repo, one folder per branch, gitignored there and posted to the chat |
 | bridge logs | `logs/` |
 | the poll offset, seen messages, sessions, rotation signatures, session/task token usage, inbox/outbox, last resume and failed request | `.gatelane/state.json` in the queue repo |
+| the daily model check's last run, chosen model and rank | `.gatelane/model-sync.json` in the queue repo |
 | the per-bot-token pid lock | `~/.config/gatelane/locks/bot-<hash>.lock` |
 
 Nothing is in a database, so a restart is always safe: a message that arrived

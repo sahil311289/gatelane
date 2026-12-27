@@ -802,6 +802,21 @@ export async function runWizard({
       { defaultValue: reasoningEffort(values) },
     );
     prompter.info('Sorting and task titles use the same model with reasoning off, so they answer quickly.');
+    const syncDefault = !['off', 'false', '0', 'no'].includes(String(values.AUTO_MODEL_SYNC ?? 'true').trim().toLowerCase());
+    const autoSync = await prompter.yesNo(
+      "Check OpenRouter's rankings every day and switch every bridge to the most popular model?",
+      { defaultValue: syncDefault },
+    );
+    values.AUTO_MODEL_SYNC = autoSync ? 'true' : 'false';
+    if (autoSync) {
+      values.MODEL_SYNC_TIME = await prompter.ask('Time each day to check the rankings and switch models (HH:MM)', {
+        defaultValue: values.MODEL_SYNC_TIME || '03:00',
+        help: 'Runs at most once a day after this local time. Every bridge on this machine switches its coding, sorting, Cline and Hermes model to the #1 model by weekly tokens on OpenRouter rankings.',
+        validate: (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(v ?? '').trim()) ? null : 'HH:MM, e.g. 03:00'),
+      });
+    } else {
+      delete values.MODEL_SYNC_TIME;
+    }
   }
 
   if (mode === 'local' || mode === 'both') {

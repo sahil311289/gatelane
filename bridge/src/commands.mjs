@@ -6,6 +6,9 @@ const APPROVE = /^approve\s+(.+)$/i;
 const START = /^start(?:\s+(.+))?$/i;
 const REWORK = /^rework\s+([\s\S]+)$/i;
 const BRIDGES = /^\/?(?:bridges|list bridges|bridge list)[.!]?$/i;
+// Check OpenRouter's rankings now and switch every bridge on this machine to
+// the most popular model. The daily check does the same thing at MODEL_SYNC_TIME.
+const MODEL_SYNC = /^\/?(?:best ?model|top ?model|model ?sync|sync ?model|models? ?sync|update ?model|models? ?top)(?:@[A-Za-z0-9_]+)?[.!]?$/i;
 // One machine may run more than one bridge. This starts the one you name, which is
 // the difference between "it exists" and "it is answering in Telegram". The word
 // "bridge" is required after start/run so "run 3" and "start 2" still mean a task.
@@ -52,6 +55,7 @@ export const BOT_COMMANDS = [
   { command: 'logs', description: 'Send the tail of the newest run log' },
   { command: 'proof', description: 'Send the latest Gatelane proof card' },
   { command: 'bridges', description: 'Bridges on this machine, and how many may run' },
+  { command: 'bestmodel', description: "Switch every bridge to OpenRouter's most popular model" },
   { command: 'new', description: 'Start a fresh chat session (clears old context)' },
   { command: 'compact', description: 'Rotate the session with a short recap of the recent chat' },
   { command: 'usage', description: 'Model, reasoning, session tokens, lifetime cost and daily spend' },
@@ -132,6 +136,7 @@ export function parseCommand(raw) {
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
   if (/^\/?proof(\s+file)?$/i.test(text)) return { kind: 'proof', asFile: /\s+file$/i.test(text) };
   if (BRIDGES.test(text)) return { kind: 'bridges' };
+  if (MODEL_SYNC.test(original) || MODEL_SYNC.test(text)) return { kind: 'modelSync' };
   if (ENABLE_ALL_BRIDGES.test(text)) return { kind: 'bridges', enable: 'all' };
   const enableBridge = ENABLE_BRIDGE.exec(text) ?? START_BRIDGE.exec(text);
   if (enableBridge) {
@@ -283,6 +288,7 @@ export const HELP = [
   'compact        start a fresh session with a short recap of the recent chat',
   'retry          run the last request that failed again',
   'bridges        every bridge on this machine, and how many may run',
+  'best model     check OpenRouter rankings now and switch every bridge to the #1 model',
   'enable 2       start bridge 2 in the background ("start bridge 2" works too)',
   'enable all     start every bridge this machine may run ("start all bridges" works too)',
   'stop           kill the running task',

@@ -1,6 +1,7 @@
 // .env reading and writing. The file is the only state the bridge keeps, so it
 // has to survive a wizard run that only changes one answer.
 
+import { randomBytes } from 'node:crypto';
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { maxBridges } from './rules.mjs';
@@ -31,6 +32,8 @@ export const ENV_KEYS = [
   'OPENROUTER_MODEL',
   'OPENROUTER_CODING_MODEL',
   'OPENROUTER_SORT_MODEL',
+  'AUTO_MODEL_SYNC',
+  'MODEL_SYNC_TIME',
   'LOCAL_LLM_BASE_URL',
   'LOCAL_LLM_MODEL',
   'MODEL_ORDER',
@@ -172,7 +175,7 @@ function groupOf(key) {
   if (['AGENT_REPO', 'AGENT_REPOS', 'AGENT_WORKSPACE', 'AGENT_CLI', 'HERMES_COMMAND', 'CLINE_COMMAND', 'QUEUE_REPO', 'QUEUE_FILE', 'QUEUE_PUSH', 'GATE_COMMAND', 'GATE_BY_REPO', 'BRANCH_PREFIX', 'GIT_REMOTE', 'GIT_BASE_BRANCH'].includes(key)) {
     return 'The repo the agent works in';
   }
-  if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER' || key === 'REASONING_EFFORT') return 'Models';
+  if (key.startsWith('OPENROUTER_') || key.startsWith('LOCAL_LLM_') || key === 'MODEL_ORDER' || key === 'REASONING_EFFORT' || key === 'AUTO_MODEL_SYNC' || key === 'MODEL_SYNC_TIME') return 'Models';
   if (key === 'TASK_SOURCE' || key.startsWith('GITHUB_') || key.startsWith('JIRA_')) return 'Tasks come from';
   if (RAW_RULES.includes(key)) return 'Rules';
   if (key.startsWith('VOICE_')) return 'Voice notes';
@@ -188,7 +191,9 @@ export async function readEnvFile(path) {
 // Write through a temp file and rename, so a crash never leaves half a .env.
 // 0600: the token inside is enough to drive the bot.
 export async function writeEnvFile(path, values, order) {
-  const tmp = `${path}.tmp`;
+  // A unique temp name lets two bridges on the same machine write the same
+  // shared .env (during the daily model sync) without colliding.
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   await writeFile(tmp, serializeEnv(values, order), { mode: 0o600 });
   await rename(tmp, path);
   await chmod(path, 0o600);
@@ -219,6 +224,14 @@ function localModelSummary(values) {
   return engine ? `${model} on ${engine}` : model;
 }
 
+function autoModelSyncSummary(values) {
+  const raw = String(values.AUTO_MODEL_SYNC ?? '').trim().toLowerCase();
+  if (['off', 'false', '0', 'no'].includes(raw)) return 'off';
+  const rawTime = String(values.MODEL_SYNC_TIME ?? '').trim();
+  const time = /^([01]?\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime.padStart(5, '0') : '03:00';
+  return `daily at ${time} from OpenRouter rankings`;
+}
+
 export function envSummary(values) {
   const mask = (v) => maskSecret(v) || '(not set)';
   const rows = [
@@ -234,6 +247,7 @@ export function envSummary(values) {
     ['Model order', values.MODEL_ORDER || 'openrouter'],
     ['Reasoning effort', reasoningEffort(values)],
     ['Coding model', values.OPENROUTER_CODING_MODEL || '(not set)'],
+    ['Model sync', autoModelSyncSummary(values)],
     ['Key budget', values.OPENROUTER_API_KEY || values.OPENROUTER_KEY_LIMIT ? (values.OPENROUTER_KEY_LIMIT ? `$${values.OPENROUTER_KEY_LIMIT}` : 'no limit') : '(no OpenRouter key)'],
     ['Sorting model', values.OPENROUTER_SORT_MODEL || values.OPENROUTER_CODING_MODEL || '(not set)'],
     ['Sort', 'when you send sort now'],

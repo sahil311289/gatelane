@@ -27,6 +27,25 @@ using one Flash model for both roles until a task proves it needs more:
 | Coding | `OPENROUTER_CODING_MODEL` | `deepseek/deepseek-v4.1-flash-1214` | the model `cline` runs the task with |
 | Sorting | `OPENROUTER_SORT_MODEL` | same | the daily backlog ordering and short summaries |
 
+## The daily best-model check
+
+`bridge/src/model-sync.mjs` runs once a day after `MODEL_SYNC_TIME` (default
+`03:00` local; `AUTO_MODEL_SYNC=false` turns it off). It reads OpenRouter's
+public [rankings](https://openrouter.ai/rankings) page, takes the first entry of
+the "Top LLMs by weekly token usage" leaderboard, confirms that model is still in
+`openrouter.ai/api/v1/models`, and writes it into every bridge `.env` on the
+machine (`OPENROUTER_CODING_MODEL`, `OPENROUTER_SORT_MODEL`, `OPENROUTER_MODEL`),
+Cline's `providers.json` for the OpenRouter provider, and Hermes's
+`model.default` with `hermes config set`. Each running bridge also switches its
+in-process router (`llm.setModels`) and picks it up for tasks immediately; chat
+sessions rotate on the next message because the session signature includes the
+model. If the page cannot be read, the model is not offered, or the check is
+already done for today, nothing changes; a failure retries after 30 minutes.
+The last result is in the queue repo's `.gatelane/model-sync.json`. `best model`
+in Telegram or `make model-sync` (also `scripts/model-sync.mjs --force`) runs
+the same check now; the bridge itself is the scheduler, so no cron entry is
+needed.
+
 Any OpenRouter id works (`anthropic/claude-sonnet-4.5`, `openai/gpt-5`,
 `google/gemini-2.5-pro`, `qwen/qwen3-coder`, …). The wizard lists a shortlist and
 also accepts a typed id, warning if it is not in the live model list that day.

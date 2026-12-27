@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 
 import { createBridge } from '../bridge/src/bridge.mjs';
 import { createGit } from '../bridge/src/git.mjs';
@@ -426,10 +426,102 @@ function fakeFetch() {
   };
 }
 
+async function runModelSyncSmoke() {
+  console.log('\n  Daily best-model sync\n');
+  const root = await mkdtemp(join(tmpdir(), 'gatelane-smoke-models-'));
+  const home = join(root, 'home');
+  const queue = join(root, 'queue');
+  await mkdir(queue, { recursive: true });
+  const freeEnv = join(root, '.env');
+  const paidEnv = join(home, '.config', 'gatelane', 'bridges', 'smoke1', '.env');
+  await mkdir(dirname(paidEnv), { recursive: true });
+  const { writeEnvFile, readEnvFile } = await import('../bridge/src/env.mjs');
+  const { runModelSync } = await import('../bridge/src/model-sync.mjs');
+  const values = {
+    QUEUE_REPO: queue,
+    AGENT_REPO: queue,
+    OPENROUTER_CODING_MODEL: 'old/model',
+    OPENROUTER_SORT_MODEL: 'old/model',
+    AUTO_MODEL_SYNC: 'true',
+    MODEL_SYNC_TIME: '03:00',
+  };
+  await writeEnvFile(freeEnv, values, []);
+  await writeEnvFile(paidEnv, { ...values, AGENT_REPO: '/other' }, []);
+
+  const respond = (body, status = 200) => ({ ok: status === 200, status, text: async () => body });
+  const ld = JSON.stringify({
+    '@type': 'ItemList',
+    name: 'Top LLMs by weekly token usage on OpenRouter',
+    itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Smoke Top', item: 'https://openrouter.ai/smoke/top-model' }],
+  });
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target.includes('openrouter.ai/rankings')) return respond(`<script type="application/ld+json">${ld}</script>`);
+    if (target.includes('/api/v1/models')) {
+      return respond(JSON.stringify({ data: [{ id: 'smoke/top-model' }] }));
+    }
+    return respond('', 404);
+  };
+  const calls = [];
+  const result = await runModelSync({
+    values,
+    envPath: freeEnv,
+    queueRoot: queue,
+    home,
+    configEnv: {},
+    now: new Date(2026, 11, 27, 3, 1),
+    fetchImpl,
+    runCommand: (command, args) => {
+      calls.push([command, ...args]);
+      return { status: 0 };
+    },
+  });
+  const free = (await readEnvFile(freeEnv)).values;
+  const paid = (await readEnvFile(paidEnv)).values;
+  const second = await runModelSync({
+    values,
+    envPath: freeEnv,
+    queueRoot: queue,
+    home,
+    configEnv: {},
+    now: new Date(2026, 11, 27, 4, 0),
+    fetchImpl,
+    runCommand: () => ({ status: 0 }),
+  });
+  const badFetch = await runModelSync({
+    values: { ...values, QUEUE_REPO: join(root, 'q2') },
+    envPath: join(root, 'missing.env'),
+    queueRoot: queue,
+    home,
+    configEnv: {},
+    force: true,
+    now: new Date(2026, 11, 27, 5, 0),
+    fetchImpl: async () => respond('down', 503),
+    runCommand: () => ({ status: 0 }),
+  });
+  const checks = [
+    ['the #1 model was read and chosen', result.ok && result.model === 'smoke/top-model'],
+    ['the free bridge env switched coding and sorting', free.OPENROUTER_CODING_MODEL === 'smoke/top-model' && free.OPENROUTER_SORT_MODEL === 'smoke/top-model'],
+    ['the paid bridge env switched too', paid.OPENROUTER_CODING_MODEL === 'smoke/top-model' && paid.OPENROUTER_SORT_MODEL === 'smoke/top-model'],
+    ['Hermes model.default was set', calls.some((row) => row.join(' ').includes('config set model.default smoke/top-model'))],
+    ['a second run the same day is skipped', second.ok && second.skipped],
+    ['a failed ranking read does not change the model', !badFetch.ok && free.OPENROUTER_CODING_MODEL === 'smoke/top-model'],
+  ];
+  let failures = 0;
+  for (const [name, ok] of checks) {
+    if (!ok) failures += 1;
+    console.log(`  ${ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗\x1b[0m'} ${name}`);
+  }
+  console.log('');
+  if (!failures) console.log('  End to end: rankings -> model -> every bridge env, Cline and Hermes; failure changes nothing.');
+  return failures;
+}
+
 async function main() {
   const single = await runSingle();
   const multi = await runMulti();
-  if (single || multi) process.exitCode = 1;
+  const models = await runModelSyncSmoke();
+  if (single || multi || models) process.exitCode = 1;
 }
 
 main().catch((error) => {

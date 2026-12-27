@@ -20,6 +20,7 @@ import { reasoningEffort } from './reasoning.mjs';
 import { capState, describeSpend, todaySpend } from './spend.mjs';
 import { saveState, stateSnapshot } from './state.mjs';
 import { ensureInstallId, gatelaneHome, listBridges } from './instances.mjs';
+import { runModelSync } from './model-sync.mjs';
 import { getAllowance, licenseBase, seatDirectory } from './license.mjs';
 import { startBridge } from './daemon.mjs';
 import { clarifySpec, draftSpec, newestSpec, planSpec, specReady, specSlug, tasksSpec, writeSpec } from './spec.mjs';
@@ -408,6 +409,8 @@ export async function handleCommand({ text, ctx }) {
     }
     case 'bridges':
       return { reply: await bridgesReply({ ctx, command }) };
+    case 'modelSync':
+      return { reply: await modelSyncReply(ctx) };
     case 'files': {
       const files = ctx.git?.changedFiles?.() ?? [];
       return { reply: files.length ? files.join('\n') : 'No changes on this branch.' };
@@ -422,6 +425,25 @@ export async function handleCommand({ text, ctx }) {
     default:
       return runOneOff({ ctx, text: command.text ?? text });
   }
+}
+
+async function modelSyncReply(ctx) {
+  const sync = ctx.runModelSync ?? runModelSync;
+  let result;
+  try {
+    result = await sync({
+      values: ctx.values,
+      envPath: ctx.envPath || '',
+      queueRoot: String(ctx.values?.QUEUE_REPO || ctx.values?.AGENT_REPO || '').trim(),
+      force: true,
+    });
+  } catch (error) {
+    return `Model sync failed: ${error?.message ?? error}`;
+  }
+  if (!result?.ok) return `Model sync failed: ${result?.error ?? 'unknown error'}`;
+  if (result.skipped) return `Not syncing: ${result.reason}.`;
+  if (result.model) ctx.llm?.setModels?.({ codingModel: result.model, sortModel: result.model });
+  return result.message || `Model sync: using ${result.model}.`;
 }
 
 // Everything below works on the queue file. When a tracker is the source, the same

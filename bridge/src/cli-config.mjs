@@ -1,7 +1,8 @@
 // Cline CLI has no --max-tokens flag, but its provider settings file carries
 // `maxTokens`. Applying the bridge's output cap there gives every CLI task and
 // CLI chat model call the same ceiling as a hub session instead of letting a
-// runaway reply spend the model's default output budget.
+// runaway reply spend the model's default output budget. The daily model sync
+// also writes the chosen model into the same file.
 
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -28,19 +29,18 @@ export function providerSettingsMatch(key, settings, provider) {
   return id === want || name === want;
 }
 
-export async function applyCliMaxTokens({
-  home = homedir(),
-  provider = 'openrouter',
-  maxTokens = 16_000,
-  path = providersSettingsPath(home),
+// Shared read-modify-write for the Cline provider settings file. `mutate`
+// returns true when it changed the entry; the file is only rewritten then.
+async function mutateProviderSettings({
+  path,
+  provider,
+  mutate,
   read = readFile,
   write = writeFile,
   renameImpl = rename,
   chmodImpl = chmod,
   mkdirImpl = mkdir,
-} = {}) {
-  const cap = Math.round(Number(maxTokens));
-  if (!Number.isFinite(cap) || cap < 0) return { ok: true, changed: 0, skipped: true, path };
+}) {
   let raw;
   try {
     raw = await read(path, 'utf8');
@@ -62,15 +62,7 @@ export async function applyCliMaxTokens({
     const settings = entry.settings;
     if (!settings || typeof settings !== 'object') continue;
     if (!providerSettingsMatch(key, settings, provider)) continue;
-    if (cap === 0) {
-      if (!('maxTokens' in settings)) continue;
-      delete settings.maxTokens;
-      changed += 1;
-      continue;
-    }
-    if (Number(settings.maxTokens) === cap) continue;
-    settings.maxTokens = cap;
-    changed += 1;
+    if (mutate(settings, entry, key)) changed += 1;
   }
   if (!changed) return { ok: true, changed: 0, path };
   try {
@@ -87,4 +79,69 @@ export async function applyCliMaxTokens({
     return { ok: false, error: error?.message ?? String(error), changed: 0, path };
   }
   return { ok: true, changed, path };
+}
+
+export async function applyCliMaxTokens({
+  home = homedir(),
+  provider = 'openrouter',
+  maxTokens = 16_000,
+  path = providersSettingsPath(home),
+  read = readFile,
+  write = writeFile,
+  renameImpl = rename,
+  chmodImpl = chmod,
+  mkdirImpl = mkdir,
+} = {}) {
+  const cap = Math.round(Number(maxTokens));
+  if (!Number.isFinite(cap) || cap < 0) return { ok: true, changed: 0, skipped: true, path };
+  return mutateProviderSettings({
+    path,
+    provider,
+    read,
+    write,
+    renameImpl,
+    chmodImpl,
+    mkdirImpl,
+    mutate: (settings) => {
+      if (cap === 0) {
+        if (!('maxTokens' in settings)) return false;
+        delete settings.maxTokens;
+        return true;
+      }
+      if (Number(settings.maxTokens) === cap) return false;
+      settings.maxTokens = cap;
+      return true;
+    },
+  });
+}
+
+// Write the model the bridge is switching to into Cline's matching provider
+// entry, so a Cline CLI run uses the same model as the bridge.
+export async function applyCliModel({
+  home = homedir(),
+  provider = 'openrouter',
+  model = '',
+  path = providersSettingsPath(home),
+  read = readFile,
+  write = writeFile,
+  renameImpl = rename,
+  chmodImpl = chmod,
+  mkdirImpl = mkdir,
+} = {}) {
+  const wanted = String(model ?? '').trim();
+  if (!wanted) return { ok: true, changed: 0, skipped: true, path };
+  return mutateProviderSettings({
+    path,
+    provider,
+    read,
+    write,
+    renameImpl,
+    chmodImpl,
+    mkdirImpl,
+    mutate: (settings) => {
+      if (String(settings.model ?? '') === wanted) return false;
+      settings.model = wanted;
+      return true;
+    },
+  });
 }

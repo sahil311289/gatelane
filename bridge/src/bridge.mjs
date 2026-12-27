@@ -21,6 +21,7 @@ import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
 import { handleCommand, queuePaths } from './handlers.mjs';
 import { createLlm } from './llm.mjs';
 import { readHealth, routerFor } from './router.mjs';
+import { runModelSync } from './model-sync.mjs';
 import { dropStaleHub, heartbeatIntervalMs, resumePrompt, runGateCommand, runOneOff, sessionMaxTurns, unfinishedOnRestart } from './runs.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { createSource } from './sources/index.mjs';
@@ -162,6 +163,41 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   };
 
   const botChat = () => String(values.TELEGRAM_CHAT_ID || '').trim();
+
+  // Once a day after MODEL_SYNC_TIME, check OpenRouter's most popular model and
+  // switch every bridge on this machine to it. runModelSync reads the state file
+  // first, so this cheap check on the poll loop only hits the network when the
+  // day's check is due.
+  let lastModelSyncCheck = 0;
+  const checkDailyModelSync = async () => {
+    if (Date.now() - lastModelSyncCheck < 60_000) return null;
+    lastModelSyncCheck = Date.now();
+    // A bridge started from an .env (the real process) owns the daily check.
+    // Tests and ad-hoc createBridge calls pass no envPath and stay offline.
+    if (!String(envPath || '').trim()) return null;
+    const queueRoot = String(values.QUEUE_REPO || '').trim() || String(values.AGENT_REPO || '').trim();
+    const sync = ctx.runModelSync ?? runModelSync;
+    let result;
+    try {
+      result = await sync({ values, envPath, queueRoot, log });
+    } catch (error) {
+      log(`model sync failed: ${error?.message ?? error}`);
+      return null;
+    }
+    if (!result?.ok) {
+      if (!result?.skipped) log(`model sync failed: ${result?.error ?? 'unknown error'}`);
+      return result;
+    }
+    if (result.skipped) return result;
+    if (result.changed) {
+      ctx.llm?.setModels?.({ codingModel: result.model, sortModel: result.model });
+      await sendText(result.message, { chatId: botChat() });
+    } else {
+      log(result.message);
+    }
+    return result;
+  };
+
   const mediaBox = () => {
     const root = queuePaths(values).root || values.AGENT_REPO || '';
     return root ? join(root, '.gatelane', 'inbox') : '';
@@ -543,6 +579,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       for (;;) {
         if (shouldStop()) return;
         try {
+          await checkDailyModelSync();
           const result = await this.poll({ timeoutSeconds: pollSeconds });
           if (!result.ok) {
             failures += 1;
