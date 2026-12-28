@@ -14,6 +14,7 @@ test('the prompt carries the rules, the branch, the gate and the task', () => {
   });
   assert.match(prompt, /Follow the project rules/);
   assert.match(prompt, /Never commit to main\./);
+  assert.match(prompt, /Any cron created in any of the bridges should survive system restarts/);
   assert.match(prompt, /agent\/health/);
   assert.match(prompt, /npm test/);
   assert.match(prompt, /QUEUE\.md/);

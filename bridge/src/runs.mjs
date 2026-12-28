@@ -13,7 +13,7 @@ import { codeGraphNote } from './codegraph.mjs';
 import { autoTuneEnabled, maybeStartAutoTune } from './autotune.mjs';
 import { reflectionEnabled, reflectAfterTask } from './reflection.mjs';
 
-import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
+import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, CRON_RULE, extractCliUsage, readJsonLines, runCline, tailOutput } from './cline.mjs';
 import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesBaseUrl, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath, parseHermesStream } from './hermes.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { collectEvidence, evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
@@ -1560,6 +1560,7 @@ export function chatInstruction(values = {}) {
   const queue = queuePaths(values).file;
   const parts = [
     CODE_RULE,
+    CRON_RULE,
     'Their latest message is the task. Carry it out, including running the commands that produce the result they asked for.',
     'The queue lists other work. It does not replace, postpone, or narrow what they just asked. If they ask for something the queue calls finished or out of scope, do that thing anyway.',
     'Keep chat messages short: report what changed and the result instead of pasting whole files, diffs, or command output. Read only the files you need and do not re-read work already in context.',

@@ -296,6 +296,7 @@ test('a sentence about the queue is handed to the model unchanged', async () => 
   assert.match(reply, /top of approved/);
   assert.equal(prompts[0], said);
   assert.match(systems[0], /Do exactly what the user says/);
+  assert.match(systems[0], /Any cron created in any of the bridges should survive system restarts/);
   assert.match(systems[0], new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.equal(await queueText(), before);
 });

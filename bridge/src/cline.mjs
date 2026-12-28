@@ -7,6 +7,10 @@ import { spawn } from 'node:child_process';
 // The instruction every bridge gives its chat session. The user's words are the task.
 export const CODE_RULE = 'Do exactly what the user says.';
 
+// Every bridge owns its scheduled work only if it is installed somewhere that
+// starts again at boot, not in a timer that dies with the session.
+export const CRON_RULE = 'Any cron created in any of the bridges should survive system restarts: install it as a persistent scheduler (launchd, systemd, or the Hermes gateway cron service), never a timer that only lives inside the current session.';
+
 export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task', evidenceDir = '', workingState = '', toolNote = '', codeGraph = '' }) {
   if (mode === 'chat') return String(task ?? '').trim();
   const many = Array.isArray(repos) && repos.length > 1;
@@ -14,6 +18,7 @@ export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch 
     ? 'You are working across the repositories listed below. Stay inside those folders.'
     : 'You are working in this repository. Follow the project rules exactly.'];
   parts.push('Keep the final summary short: what changed and how it was checked. Do not paste whole files or full logs.');
+  parts.push(CRON_RULE);
   if (many) {
     parts.push('', '# Repositories', ...repos.map((repo) => `- \`${repo}\``));
   }
