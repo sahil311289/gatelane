@@ -365,3 +365,119 @@ test('a plain message still answers under itself', async () => {
   });
   assert.equal(calls.at(-1).replyTo, 31);
 });
+
+test('messages that arrive while work runs wait in the queue and none are lost', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-msgqueue-'));
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const sent = [];
+  const handled = [];
+  const telegram = {
+    async send(text, opts = {}) {
+      sent.push({ text, replyTo: Number(opts.replyTo) || 0 });
+      return { ok: true };
+    },
+    async typing() { return { ok: true }; },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async (text) => {
+    handled.push(text);
+    if (text === 'start next') {
+      await gate;
+      return 'Finished: task';
+    }
+    return `Answered: ${text}`;
+  };
+
+  await bridge.dispatchUpdate(message('start next'));
+  for (let i = 0; i < 50 && !handled.includes('start next'); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const first = message('first follow-up');
+  const second = message('second follow-up');
+  await bridge.dispatchUpdate(first);
+  await bridge.dispatchUpdate(second);
+
+  assert.deepEqual(handled, ['start next'], 'later messages wait for the running task');
+  assert.equal(bridge.state.inbox.length, 2, 'both messages are kept in the durable queue');
+  const { readState } = await import('../src/state.mjs');
+  const saved = await readState({ QUEUE_REPO: dir });
+  assert.deepEqual(saved.inbox.map((item) => item.text), ['first follow-up', 'second follow-up'], 'queued messages survive a restart');
+  assert.equal(sent.filter((item) => item.text.startsWith('Queued.')).length, 2);
+
+  release();
+  for (let i = 0; i < 100 && handled.length < 3; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.deepEqual(handled, ['start next', 'first follow-up', 'second follow-up'], 'every message runs, in order');
+  assert.ok(sent.some((item) => item.text.startsWith('Answered: first follow-up') && item.replyTo === first.message.message_id));
+  assert.ok(sent.some((item) => item.text.startsWith('Answered: second follow-up') && item.replyTo === second.message.message_id));
+  assert.equal(bridge.state.inbox.length, 0);
+});
+
+test('messages queued while work runs are replayed after a restart in order', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-msgqueue-restart-'));
+  const values = { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' };
+  const firstBridge = createBridge({
+    values,
+    telegram: { async send() { return { ok: true }; }, async typing() { return { ok: true }; } },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  firstBridge.handle = (text) => (text === 'start next' ? new Promise(() => {}) : Promise.resolve('ok'));
+  await firstBridge.dispatchUpdate(message('start next'));
+  await firstBridge.dispatchUpdate(message('queued one'));
+  await firstBridge.dispatchUpdate(message('queued two'));
+  const { readState } = await import('../src/state.mjs');
+  assert.deepEqual(
+    (await readState({ QUEUE_REPO: dir })).inbox.map((item) => item.text),
+    ['queued one', 'queued two'],
+  );
+
+  const sent = [];
+  const handled = [];
+  let polls = 0;
+  const secondBridge = createBridge({
+    values,
+    telegram: {
+      async send(text) {
+        sent.push(text);
+        return { ok: true };
+      },
+      async updates() {
+        polls += 1;
+        return { ok: true, updates: [], offset: 0 };
+      },
+    },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  secondBridge.handle = async (text) => {
+    handled.push(text);
+    return `Answered: ${text}`;
+  };
+  await secondBridge.run({ shouldStop: () => polls >= 1 });
+  for (let i = 0; i < 100 && handled.length < 2; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.deepEqual(handled, ['queued one', 'queued two'], 'the saved queue is worked after the restart, in order');
+  assert.ok(sent.some((text) => text.startsWith('Answered: queued one')));
+  assert.ok(sent.some((text) => text.startsWith('Answered: queued two')));
+});

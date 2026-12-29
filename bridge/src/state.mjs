@@ -183,19 +183,19 @@ function cleanTurns(value) {
   return turns;
 }
 
-// Updates fetched from Telegram and not yet dispatched. Kept so a restart in the
-// gap between the poll and the handler does not lose the message.
+// Updates fetched from Telegram and not yet handled (including messages queued
+// behind work that is still running). Kept in order and without a cap: a burst
+// of messages or a restart must not drop any of them.
 function cleanInbox(value) {
   if (!Array.isArray(value)) return [];
   return value
     .filter((item) => item && typeof item === 'object' && (item.text || item.update))
-    .slice(0, 50)
     .map((item) => ({
       updateId: Number(item.updateId) || 0,
       messageId: Number(item.messageId) || 0,
       chatId: String(item.chatId ?? ''),
       text: String(item.text ?? ''),
-      ...(item.hasPhoto ? { hasPhoto: true } : {}),
+      ...(item.hasMedia ? { hasMedia: true } : item.hasPhoto ? { hasPhoto: true } : {}),
       ...(item.update && typeof item.update === 'object' ? { update: item.update } : {}),
     }));
 }

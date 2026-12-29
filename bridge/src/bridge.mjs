@@ -164,6 +164,77 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     return () => clearInterval(timer);
   };
 
+  // Every inbound message goes through one FIFO (state.inbox, saved to disk) and
+  // only one message is worked on at a time. A message that arrives while the
+  // agent is busy waits its turn instead of being merged or dropped. Stop and
+  // status run immediately so the chat stays reachable while work runs.
+  const URGENT_KINDS = new Set(['stop', 'status']);
+  const trackedWork = new Set();
+  let activeItems = 0;
+  let draining = false;
+
+  const queueBusy = () => activeItems > 0 || trackedWork.size > 0 || Boolean(state.agentBusy);
+
+  const updateForEntry = (entry) => entry.update ?? {
+    update_id: Number(entry.updateId) || 0,
+    message: {
+      message_id: Number(entry.messageId) || 0,
+      chat: { id: entry.chatId },
+      text: entry.text,
+    },
+  };
+
+  const trackWork = (promise) => {
+    const tracked = Promise.resolve(promise)
+      .catch(() => {})
+      .finally(() => {
+        trackedWork.delete(tracked);
+        scheduleDrain();
+      });
+    trackedWork.add(tracked);
+    return tracked;
+  };
+
+  const scheduleDrain = () => {
+    if (draining) return;
+    void Promise.resolve().then(drainNext);
+  };
+
+  const drainNext = () => {
+    if (draining) return;
+    if (!state.inbox.length || queueBusy()) return;
+    const entry = state.inbox[0];
+    if (!entry) return;
+    draining = true;
+    runEntry(entry, { replayed: true })
+      .catch((error) => log(`could not handle a queued message: ${error?.message ?? error}`))
+      .finally(() => {
+        draining = false;
+        if (!queueBusy() && state.inbox.length) scheduleDrain();
+      });
+  };
+
+  const runEntry = async (entry, options = {}) => {
+    activeItems += 1;
+    try {
+      return await processEntry(entry, options);
+    } finally {
+      activeItems -= 1;
+    }
+  };
+
+  const finishEntry = async (entry) => {
+    state.inbox = state.inbox.filter((item) => {
+      if (item === entry) return false;
+      const same = Number(item.updateId) === Number(entry.updateId)
+        && Number(item.messageId) === Number(entry.messageId)
+        && String(item.chatId ?? '') === String(entry.chatId ?? '');
+      return !same;
+    });
+    state.seen = remember(state.seen ?? [], updateForEntry(entry));
+    await save('inbox');
+  };
+
   const botChat = () => String(values.TELEGRAM_CHAT_ID || '').trim();
 
   // Once a day after MODEL_SYNC_TIME, check OpenRouter's most popular model and
@@ -312,7 +383,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     const result = await handleCommand({ text, ctx });
     if (typeof result?.follow === 'function') {
       const stopTyping = startTyping();
-      void Promise.resolve(result.follow())
+      const work = Promise.resolve(result.follow())
         .then(async (more) => {
           if (more) await sendText(more, { chatId: ctx.chatId });
           await clearFailure();
@@ -325,11 +396,139 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           });
         })
         .finally(() => stopTyping());
+      trackWork(work);
     }
     return result?.reply ?? '';
   }
 
-  return {
+  // Run one queued update. This is the old dispatch body, now called by the
+  // queue one message at a time instead of directly by the poll loop.
+  let bridgeApi = null;
+  async function processEntry(entry, { fromCallback = false, urgent = false } = {}) {
+    void urgent;
+    const update = updateForEntry(entry);
+    const message = readMessage(update) ?? {
+      id: Number(entry.messageId) || 0,
+      chatId: String(entry.chatId ?? ''),
+      text: String(entry.text ?? ''),
+      hasMedia: Boolean(entry.hasMedia),
+      replyTo: 0,
+    };
+    const finishInbox = async () => finishEntry(entry);
+    let text = String(message.text ?? '').trim();
+    let attachments = null;
+    if (message.hasMedia) {
+      const inbound = await prepareInbound(message);
+      attachments = inbound.attachments;
+      text = `${text}${inbound.suffix}`.trim() || inbound.defaultText;
+    }
+    if (!text) {
+      await finishInbox();
+      return false;
+    }
+    if (telegram.react && message.id) void Promise.resolve(telegram.react(message.id, '👀')).catch(() => {});
+    const kind = parseCommand(text).kind;
+    const chatId = message.chatId;
+    const messageId = message.id;
+    // When the user replies to a message, answer under that message so the
+    // original is quoted; otherwise answer under the message itself.
+    const target = Number(message.replyTo) || messageId;
+    const opts = { chatId, messageId, replyTo: target, attachments };
+    // While an agent is working, its status bubble follows the newest user
+    // message instead of staying on the older one above it. Editing a message
+    // does not move it in the chat, so a fresh bubble is posted under this
+    // message and the old one is turned into a pointer. Updates keep going
+    // there until the run completes or asks for the user.
+    const moveStatus = () => {
+      const live = ctx.activeProgress;
+      if (!live || typeof live.retarget !== 'function') return;
+      if (!state.agentBusy && !state.running && !state.progress) return;
+      void Promise.resolve(live.retarget(messageId)).catch(() => {});
+    };
+
+    if (LONG_RUNNING.has(kind)) {
+      await sendText(ackText(text), { chatId, replyTo: target });
+      await finishInbox();
+      const startedAt = Date.now();
+      const heartbeatMs = heartbeatIntervalMs(values);
+      const heartbeat = heartbeatMs > 0
+        ? setInterval(() => {
+            const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
+            const live = ctx.activeProgress;
+            const detail = typeof live?.summary === 'function' ? String(live.summary() ?? '').trim() : '';
+            const head = `Still working: ${clipText(text, 40)} (${minutes} min in).`;
+            void sendText(detail ? `${head}\n${detail}` : head, { chatId });
+          }, heartbeatMs)
+        : null;
+      heartbeat?.unref?.();
+      ctx.taskBubble = null;
+      const work = Promise.resolve()
+        .then(() => bridgeApi.handle(text, opts))
+        .then(async (reply) => {
+          if (!reply) return null;
+          const bubbleId = ctx.taskBubble;
+          ctx.taskBubble = null;
+          return deliverReply(reply, {
+            chatId,
+            replyTo: target,
+            buttons: replyButtons(reply, kind),
+            bubbleId,
+          });
+        })
+        .then(() => {
+          if (!fromCallback) moveStatus();
+          return null;
+        })
+        .catch(async (error) => {
+          ctx.taskBubble = null;
+          await noteFailure(chatId, text);
+          return sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
+        })
+        .finally(async () => {
+          if (heartbeat) clearInterval(heartbeat);
+          if (telegram.react) void Promise.resolve(telegram.react(messageId, '✅')).catch(() => {});
+        });
+      trackWork(work);
+      return true;
+    }
+
+    if (SLOW_COMMANDS.has(kind)) {
+      const work = Promise.resolve()
+        .then(() => bridgeApi.handle(text, opts))
+        .then(async (reply) => {
+          const sent = reply
+            ? await sendText(reply, { chatId, replyTo: target, buttons: replyButtons(reply, kind) })
+            : null;
+          if (!fromCallback) moveStatus();
+          return sent;
+        })
+        .catch(async (error) => {
+          log(`command failed: ${error?.message ?? error}`);
+          await noteFailure(chatId, text);
+          return sendText(`That failed: ${error?.message ?? error}`, {
+            chatId,
+            buttons: replyButtons('That failed'),
+          });
+        })
+        .finally(() => finishInbox());
+      trackWork(work);
+      return true;
+    }
+
+    try {
+      const reply = await bridgeApi.handle(text, opts);
+      if (reply) await sendText(reply, { chatId, replyTo: target, buttons: replyButtons(reply, kind) });
+      if (!fromCallback) moveStatus();
+    } catch (error) {
+      log(`command failed: ${error?.message ?? error}`);
+      await noteFailure(chatId, text);
+      await sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
+    }
+    await finishInbox();
+    return true;
+  }
+
+  bridgeApi = {
     ctx,
     values,
     handle,
@@ -369,139 +568,55 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         return false;
       }
       const isThis = (item) => item && Number(item.updateId) === updateId && Number(item.messageId) === message.id;
-      if (!state.inbox.some(isThis)) {
-        state.inbox.push({
+      const existing = state.inbox.find(isThis);
+      if (!replayed && existing) {
+        log(`skipped a message already queued: ${(message.text || '(media)').slice(0, 40)}`);
+        return false;
+      }
+      if (replayed && !existing && alreadyHandled(state.seen ?? [], update)) return false;
+      // Stop and status don't wait behind a running turn: the chat must stay
+      // reachable while work runs. Every other message takes its place in the
+      // durable FIFO, even if it arrived in the same poll as another.
+      if (!message.hasMedia && URGENT_KINDS.has(parseCommand(message.text).kind)) {
+        const urgentEntry = {
+          updateId,
+          messageId: message.id,
+          chatId: message.chatId,
+          text: message.text,
+          update,
+        };
+        return runEntry(urgentEntry, { fromCallback, replayed, urgent: true });
+      }
+      let entry = existing;
+      if (!entry) {
+        entry = {
           updateId,
           messageId: message.id,
           chatId: message.chatId,
           text: message.text,
           ...(message.hasMedia ? { hasMedia: true } : {}),
           update,
-        });
-        state.inbox = state.inbox.slice(-50);
-      }
-      const finishInbox = async () => {
-        state.inbox = state.inbox.filter((item) => !isThis(item));
-        state.seen = remember(state.seen ?? [], update);
+        };
+        state.inbox.push(entry);
         await save('inbox');
-      };
-
-      let text = message.text;
-      let attachments = null;
-      if (message.hasMedia) {
-        const inbound = await prepareInbound(message);
-        attachments = inbound.attachments;
-        text = `${text}${inbound.suffix}`.trim() || inbound.defaultText;
       }
-      if (!text) {
-        await finishInbox();
-        return false;
-      }
-      if (telegram.react && message.id) void Promise.resolve(telegram.react(message.id, '👀')).catch(() => {});
-      const kind = parseCommand(text).kind;
-      const chatId = message.chatId;
-      const messageId = message.id;
-      // When the user replies to a message, answer under that message so the
-      // original is quoted; otherwise answer under the message itself.
-      const target = Number(message.replyTo) || messageId;
-      const opts = { chatId, messageId, replyTo: target, attachments };
-      // While an agent is working, its status bubble follows the newest user
-      // message instead of staying on the older one above it. Editing a message
-      // does not move it in the chat, so a fresh bubble is posted under this
-      // message and the old one is turned into a pointer. Updates keep going
-      // there until the run completes or asks for the user.
-      const moveStatus = () => {
-        const live = ctx.activeProgress;
-        if (!live || typeof live.retarget !== 'function') return;
-        if (!state.agentBusy && !state.running && !state.progress) return;
-        void Promise.resolve(live.retarget(messageId)).catch(() => {});
-      };
-
-      if (LONG_RUNNING.has(kind)) {
-        await sendText(ackText(text), { chatId, replyTo: target });
-        await finishInbox();
-        const startedAt = Date.now();
-        const heartbeatMs = heartbeatIntervalMs(values);
-        const heartbeat = heartbeatMs > 0
-          ? setInterval(() => {
-              const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
-              const live = ctx.activeProgress;
-              const detail = typeof live?.summary === 'function' ? String(live.summary() ?? '').trim() : '';
-              const head = `Still working: ${clipText(text, 40)} (${minutes} min in).`;
-              void sendText(detail ? `${head}\n${detail}` : head, { chatId });
-            }, heartbeatMs)
-          : null;
-        heartbeat?.unref?.();
-        ctx.taskBubble = null;
-        void Promise.resolve()
-          .then(() => this.handle(text, opts))
-          .then(async (reply) => {
-            if (!reply) return null;
-            const bubbleId = ctx.taskBubble;
-            ctx.taskBubble = null;
-            return deliverReply(reply, {
-              chatId,
-              replyTo: target,
-              buttons: replyButtons(reply, kind),
-              bubbleId,
-            });
-          })
-          .then(() => {
-            if (!fromCallback) moveStatus();
-            return null;
-          })
-          .catch(async (error) => {
-            ctx.taskBubble = null;
-            await noteFailure(chatId, text);
-            return sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
-          })
-          .finally(async () => {
-            if (heartbeat) clearInterval(heartbeat);
-            if (telegram.react) void Promise.resolve(telegram.react(messageId, '✅')).catch(() => {});
-            // A message that arrived while the task ran was queued for now.
-            const queued = String(state.pendingSteer ?? '').trim();
-            if (queued) {
-              state.pendingSteer = '';
-              await save('steer');
-              await this.handle(queued, { chatId });
-            }
-          });
+      const position = state.inbox.indexOf(entry);
+      if (queueBusy() || draining || position > 0) {
+        if (!replayed) {
+          // Keep the live status under the newest message even while this
+          // message waits its turn in the queue.
+          const live = ctx.activeProgress;
+          if (
+            live && typeof live.retarget === 'function'
+            && (state.agentBusy || state.running || state.progress)
+          ) {
+            void Promise.resolve(live.retarget(message.id)).catch(() => {});
+          }
+          await sendText('Queued.', { chatId: message.chatId, replyTo: Number(message.replyTo) || message.id });
+        }
         return true;
       }
-
-      if (SLOW_COMMANDS.has(kind)) {
-        void Promise.resolve()
-          .then(() => this.handle(text, opts))
-          .then(async (reply) => {
-            const sent = reply
-              ? await sendText(reply, { chatId, replyTo: target, buttons: replyButtons(reply, kind) })
-              : null;
-            if (!fromCallback) moveStatus();
-            return sent;
-          })
-          .catch(async (error) => {
-            log(`command failed: ${error?.message ?? error}`);
-            await noteFailure(chatId, text);
-            return sendText(`That failed: ${error?.message ?? error}`, {
-              chatId,
-              buttons: replyButtons('That failed'),
-            });
-          })
-          .finally(() => finishInbox());
-        return true;
-      }
-
-      try {
-        const reply = await this.handle(text, opts);
-        if (reply) await sendText(reply, { chatId, replyTo: target, buttons: replyButtons(reply, kind) });
-        if (!fromCallback) moveStatus();
-      } catch (error) {
-        log(`command failed: ${error?.message ?? error}`);
-        await noteFailure(chatId, text);
-        await sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
-      }
-      await finishInbox();
-      return true;
+      return runEntry(entry, { fromCallback, replayed });
     },
 
     // One poll. `handled` is how many messages were acted on. `ok: false` means
@@ -556,6 +671,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.sessionTurns = saved.sessionTurns ?? state.sessionTurns ?? {};
       state.sessionUsage = saved.sessionUsage ?? state.sessionUsage ?? {};
       state.taskUsage = saved.taskUsage ?? state.taskUsage ?? null;
+      state.inbox = saved.inbox ?? state.inbox ?? [];
       state.outbox = saved.outbox ?? state.outbox ?? [];
       state.lastResume = saved.lastResume ?? state.lastResume ?? null;
       state.lastFailed = saved.lastFailed ?? state.lastFailed ?? null;
@@ -565,7 +681,9 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       const leftover = saved.inbox ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();
-      // Messages that were fetched but not finished before the restart go first.
+      // Resume work that was already running before messages that were waiting
+      // behind it, then replay the durable queue in order.
+      await this.resumeUnfinished();
       for (const record of leftover) {
         const update = record.update ?? {
           update_id: record.updateId,
@@ -578,7 +696,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         }
       }
       if (leftover.length) await save('inbox');
-      await this.resumeUnfinished();
+      scheduleDrain();
       await flushOutbox();
       let failures = 0;
       for (;;) {
@@ -661,9 +779,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         return;
       }
       if (typeof result?.follow === 'function') {
-        void Promise.resolve(result.follow())
+        const work = Promise.resolve(result.follow())
           .then((more) => (more ? sendText(more) : null))
           .catch((error) => sendText(`That failed: ${error?.message ?? error}`));
+        trackWork(work);
         return;
       }
       if (result?.reply) await sendText(result.reply);
@@ -675,6 +794,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       if (!registered?.ok) log(`command menu: ${registered?.error ?? 'not published'}`);
     },
   };
+  return bridgeApi;
 }
 
 // Ctrl-C or a service stop should not look like a crash in the chat, and the
