@@ -10,7 +10,7 @@ reads 600k tokens and writes 20k:
 
 | Model | Input | Output | Cost of a 600k-in / 20k-out task |
 |---|---|---|---|
-| **deepseek/deepseek-v4.1-flash-1214** (default) | **$0.08/M** | **$0.10/M** | **$0.05** |
+| **deepseek/deepseek-v4.1-flash-1214** (example #1 on 2026-12-28) | **$0.08/M** | **$0.10/M** | **$0.05** |
 | deepseek/deepseek-v4.1-flash-1017 | $0.036/M | $0.50/M | $0.032 |
 | qwen/qwen3-coder | $0.30/M | $1.00/M | $0.20 |
 | openai/gpt-5 | $1.25/M | $10.00/M | $0.95 |
@@ -24,7 +24,7 @@ using one Flash model for both roles until a task proves it needs more:
 
 | Role | Env value | Default | What it does |
 |---|---|---|---|
-| Coding | `OPENROUTER_CODING_MODEL` | `deepseek/deepseek-v4.1-flash-1214` | the model `cline` runs the task with |
+| Coding | `OPENROUTER_CODING_MODEL` | #1 on OpenRouter rankings (set at setup and daily) | the model `cline` runs the task with |
 | Sorting | `OPENROUTER_SORT_MODEL` | same | the daily backlog ordering and short summaries |
 
 ## The daily best-model check
@@ -61,7 +61,7 @@ The wizard prints this when it asks for the key. Set it on the key at
 | Default provider sort | Price (cheapest) |
 | Default service tier | default |
 | Allowed service tiers | default, flex, priority |
-| Default model | `deepseek/deepseek-v4.1-flash-1214` |
+| Default model | #1 on OpenRouter rankings by weekly tokens, read live at setup |
 
 It then asks for an optional budget in USD. Blank means no cap. A number is the
 most that key may spend. Set the same number as the key's credit limit.

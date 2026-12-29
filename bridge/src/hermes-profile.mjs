@@ -39,8 +39,9 @@ export function profileEnvText(text, { token = '', chatId = '' } = {}) {
 }
 
 // `gateway.standalone: true` keeps the host multiplex gateway from serving this
-// profile (it would poll a bot the bridge already polls). The ticker runs the
-// profile's cron jobs.
+// profile (it would poll a bot the bridge already polls). The profile gets its
+// own persistent launchd/systemd gateway service instead, plus the ticker below
+// as a backstop for its cron jobs.
 export function profileConfigStandalone(text) {
   let next = String(text ?? '');
   if (/^gateway:\s*$/m.test(next)) {
@@ -59,6 +60,40 @@ export function profileConfigStandalone(text) {
     return next.replace(/^gateway:.*$/m, (line) => `${line}\n  standalone: true`);
   }
   return `${next.replace(/\s*$/, '')}\n\ngateway:\n  standalone: true\n`;
+}
+
+// A cloned Hermes profile carries whatever model.default the source profile
+// had, which may be a local-only model OpenRouter rejects. Every bridge profile
+// must name the model this bridge actually uses.
+export function profileConfigModel(text, model) {
+  const value = String(model ?? '').trim();
+  let next = String(text ?? '');
+  if (!value) return next;
+  const scalar = /^[A-Za-z0-9._/~:-]+$/.test(value) ? value : JSON.stringify(value);
+  if (/^model:\s*\{\s*\}\s*$/m.test(next)) {
+    return next.replace(/^model:\s*\{\s*\}\s*$/m, `model:\n  default: ${scalar}`);
+  }
+  const lines = next.split('\n');
+  const start = lines.findIndex((line) => /^model:\s*$/.test(line));
+  if (start >= 0) {
+    let end = start + 1;
+    while (end < lines.length && (/^\s+/.test(lines[end]) || lines[end].trim() === '' || lines[end].startsWith('#'))) end += 1;
+    let found = false;
+    for (let i = start + 1; i < end; i += 1) {
+      if (/^\s+default:\s*/.test(lines[i])) {
+        lines[i] = `  default: ${scalar}`;
+        found = true;
+        break;
+      }
+    }
+    if (!found) lines.splice(start + 1, 0, `  default: ${scalar}`);
+    return lines.join('\n');
+  }
+  return `${next.replace(/\s*$/, '')}\n\nmodel:\n  default: ${scalar}\n`;
+}
+
+export function bridgeModelFor(values = {}) {
+  return String(values.OPENROUTER_CODING_MODEL || values.OPENROUTER_MODEL || values.LOCAL_LLM_MODEL || '').trim();
 }
 
 export function bridgeProfileNameFor(values = {}) {
@@ -111,12 +146,49 @@ export function ensureBridgeHermesProfile(values = {}, {
   }
   let configChanged = false;
   const beforeConfig = existsSync(configPath) ? readFileSync(configPath, 'utf8') : '';
-  const afterConfig = profileConfigStandalone(beforeConfig);
+  const model = bridgeModelFor(values);
+  const afterConfig = profileConfigModel(profileConfigStandalone(beforeConfig), model);
   if (afterConfig !== beforeConfig) {
     writeFileSync(configPath, afterConfig);
     configChanged = true;
   }
-  return { ok: true, name, dir, created, envChanged, configChanged };
+  const gateway = ensureBridgeGatewayService(values, { home, runCommand, command, log });
+  if (!gateway.ok) log(`gateway service ${name}: ${gateway.error}`);
+  return { ok: true, name, dir, created, envChanged, configChanged, model, gateway };
+}
+
+// Install this bridge profile's Hermes gateway as a persistent launchd/systemd
+// user service. Without it, a Hermes session spawns an ephemeral
+// `gateway run --idle-exit --sessions-only` process in this profile that exits
+// after 600s and misses scheduled ticks. `gateway install` is idempotent and
+// leaves an already-installed service alone.
+export function ensureBridgeGatewayService(values = {}, {
+  home = homedir(),
+  runCommand = spawnSync,
+  command = '',
+  log = () => {},
+  timeoutMs = 120_000,
+} = {}) {
+  const name = bridgeProfileName(values);
+  if (!name) return { ok: false, error: 'TELEGRAM_BOT_TOKEN is not set' };
+  const hermes = String(command || values.HERMES_COMMAND || 'hermes').trim() || 'hermes';
+  const env = { ...process.env };
+  delete env.HERMES_HOME;
+  let result;
+  try {
+    result = runCommand(hermes, ['--profile', name, 'gateway', 'install', '--start-now', '--start-on-login'], {
+      encoding: 'utf8',
+      env,
+      timeout: timeoutMs,
+    });
+  } catch (error) {
+    return { ok: false, name, error: error?.message ?? String(error) };
+  }
+  if (result?.status !== 0) {
+    const detail = String(result?.stderr || result?.stdout || '').trim().split('\n').filter(Boolean).pop() || '';
+    return { ok: false, name, error: detail || `${hermes} --profile ${name} gateway install failed` };
+  }
+  return { ok: true, name, installed: true };
 }
 
 export function listBridgeProfileDirs(home = homedir()) {

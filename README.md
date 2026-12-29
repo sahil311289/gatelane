@@ -121,7 +121,10 @@ The wizard asks for, in this order, and verifies each one:
    number), or **Jira** (a JQL search). Credentials are checked live before they
    are saved.
 7. **The models** - where the thinking happens (OpenRouter, a local model, or both),
-   then the two picks, both defaulting to DeepSeek (`deepseek/deepseek-v4.1-flash-1214`):
+   then the two picks, both defaulting to the #1 model by weekly tokens on
+   [OpenRouter's rankings](https://openrouter.ai/rankings) (checked against the live
+   model list at setup; falls back to `deepseek/deepseek-v4.1-flash-1214` only if
+   the rankings page cannot be read):
    the model that **writes the code**, and the model that **sorts the queue**. Any
    other id can be typed, and `REASONING_EFFORT` is chosen here too. OpenRouter keys
    are checked against `/key`. For a local model the wizard asks **which local
@@ -196,12 +199,13 @@ origin. `QUEUE_PUSH=false` keeps every queue commit in the folder.
 starts, so another checkout of the queue sees the same list. Choosing push when
 `origin` is missing creates a private GitHub repo.
 
-## Why DeepSeek
+## The default model
 
-Both models default to `deepseek/deepseek-v4.1-flash-1214`, the current Flash
-release. That is not a guess at what might be good: its predecessor was #1 by tokens
-processed on [OpenRouter's rankings](https://openrouter.ai/rankings) for weeks, and
-this is the same model, newer. Rates are in `docs/the-stack.md`.
+Both models default to the #1 model by weekly token usage on
+[OpenRouter's rankings](https://openrouter.ai/rankings), read live at setup and
+switched daily by the best-model check. On 2026-12-28 that is
+`deepseek/deepseek-v4.1-flash-1214`, the current Flash release. Rates are in
+`docs/the-stack.md`.
 
 It is also, at OpenRouter's published rates on 2026-12-07, the cheapest thing holding
 that spot: **$0.02 per million input tokens and $0.20 per million output tokens**.

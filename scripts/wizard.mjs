@@ -13,6 +13,7 @@ import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
 import { ensureBridgeHermesProfile, ensureCronTicker } from '../bridge/src/hermes-profile.mjs';
+import { fetchTopModel } from '../bridge/src/model-sync.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
 import { ensureHarness, harnessDirFor } from '../bridge/src/harness.mjs';
 import {
@@ -68,10 +69,13 @@ import {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STEPS = 10;
 
+// Fallback only when OpenRouter's rankings cannot be read during setup. The
+// default offered in the wizard is the #1 model by weekly tokens from the
+// public rankings page, checked against the live model list first.
 export const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 
 export const OPENROUTER_SHORTLIST = [
-  { id: DEFAULT_MODEL, hint: 'DeepSeek Flash: cheapest per task, the default' },
+  { id: DEFAULT_MODEL, hint: 'cheapest per task' },
   { id: 'anthropic/claude-sonnet-4.5', hint: 'strong all-rounder when a task is hard' },
   { id: 'openai/gpt-5', hint: 'long files, careful refactors' },
   { id: 'google/gemini-2.5-pro', hint: 'cheap reasoning, large context' },
@@ -720,7 +724,13 @@ export async function runWizard({
     prompter.info('Cost tier: Medium.');
     prompter.info('Default provider sort: Price (cheapest).');
     prompter.info('Default service tier: default. Allowed service tiers: default, flex, priority.');
-    prompter.info(`Default model: ${DEFAULT_MODEL}.`);
+    const popular = await fetchTopModel({ fetchImpl });
+    const defaultModel = popular.ok ? popular.model : DEFAULT_MODEL;
+    prompter.info(
+      popular.ok
+        ? `Default model: ${defaultModel} (OpenRouter's #1 model by weekly tokens).`
+        : `Default model: ${defaultModel}.`,
+    );
     let key = values.OPENROUTER_API_KEY ?? '';
     let keyLimit = null;
     if (key) {
@@ -776,18 +786,25 @@ export async function runWizard({
     }
 
     const live = await listOpenRouterModels({ fetchImpl });
+    const shortlist = [...OPENROUTER_SHORTLIST];
+    if (!shortlist.some((m) => m.id === defaultModel)) {
+      shortlist.unshift({
+        id: defaultModel,
+        hint: popular.ok ? "OpenRouter's #1 model by weekly tokens today" : 'the default',
+      });
+    }
     const pick = async (label, current) => {
       const picked = await prompter.choice(
         label,
         [
-          ...OPENROUTER_SHORTLIST.map((m) => ({ value: m.id, label: m.id, hint: m.hint })),
+          ...shortlist.map((m) => ({ value: m.id, label: m.id, hint: m.hint })),
           { value: '__custom__', label: 'Another model id', hint: 'anything on openrouter.ai/models' },
         ],
-        { defaultValue: current || DEFAULT_MODEL },
+        { defaultValue: current || defaultModel },
       );
       const value =
         picked === '__custom__'
-          ? await prompter.ask('Model id', { defaultValue: current || DEFAULT_MODEL })
+          ? await prompter.ask('Model id', { defaultValue: current || defaultModel })
           : picked;
       if (live.ok && live.models.length && !live.models.includes(value)) {
         prompter.warn(`${value} is not in the live list today; double-check the id.`);

@@ -8,9 +8,11 @@ import { join } from 'node:path';
 import {
   CRON_TICK_LABEL,
   cronTickPlist,
+  ensureBridgeGatewayService,
   ensureBridgeHermesProfile,
   ensureCronTicker,
   listBridgeProfileDirs,
+  profileConfigModel,
   profileConfigStandalone,
   profileEnvText,
   tickBridgeProfiles,
@@ -50,14 +52,22 @@ test('the bridge profile keeps the bot token and stays off the host gateway', ()
   assert.match(changed, /^  standalone: true$/m);
   assert.match(changed, /^  other: 1$/m);
   assert.equal(profileConfigStandalone(added), added);
+
+  const model = profileConfigModel('model:\n  default: qwen2.5-coder:7b\n', 'acme/top-model');
+  assert.match(model, /^  default: acme\/top-model$/m);
+  assert.doesNotMatch(model, /qwen2\.5/);
+  const empty = profileConfigModel('gateway:\n  standalone: true\n', 'acme/top-model');
+  assert.match(empty, /^model:\n  default: acme\/top-model$/m);
+  assert.equal(profileConfigModel(empty, 'acme/top-model'), empty, 'setting the same model is idempotent');
 });
 
-test('ensuring a bridge profile creates it once, pins its bot, and is repeatable', async () => {
+test('ensuring a bridge profile creates it once, pins its bot, sets its model and installs its gateway service', async () => {
   const home = await tempHome();
   const values = {
     TELEGRAM_BOT_TOKEN: '55555:bridge-token',
     TELEGRAM_CHAT_ID: '8614315103',
     HERMES_COMMAND: 'hermes',
+    OPENROUTER_CODING_MODEL: 'acme/top-model',
   };
   const name = bridgeProfileName(values);
   const dir = bridgeHermesHome(values, home);
@@ -66,7 +76,7 @@ test('ensuring a bridge profile creates it once, pins its bot, and is repeatable
     calls.push([cmd, ...args].join(' '));
     if (args[0] === 'profile' && args[1] === 'create') {
       mkdirSync(join(dir, 'cron'), { recursive: true });
-      writeFileSync(join(dir, 'config.yaml'), 'model:\n  default: x\n');
+      writeFileSync(join(dir, 'config.yaml'), 'model:\n  default: qwen2.5-coder:7b\n');
       writeFileSync(join(dir, '.env'), 'OPENROUTER_API_KEY=***\n');
     }
     return { status: 0, stdout: '', stderr: '' };
@@ -75,15 +85,45 @@ test('ensuring a bridge profile creates it once, pins its bot, and is repeatable
   assert.equal(first.ok, true);
   assert.equal(first.created, true);
   assert.equal(first.name, name);
+  assert.equal(first.gateway.ok, true);
   assert.doesNotMatch(calls[0], /HERMES_HOME/);
   assert.match(readFileSync(join(dir, '.env'), 'utf8'), /^TELEGRAM_BOT_TOKEN=55555:bridge-token$/m);
   assert.match(readFileSync(join(dir, '.env'), 'utf8'), /^TELEGRAM_HOME_CHANNEL=8614315103$/m);
   assert.match(readFileSync(join(dir, 'config.yaml'), 'utf8'), /^gateway:\n  standalone: true$/m);
+  assert.match(readFileSync(join(dir, 'config.yaml'), 'utf8'), /^  default: acme\/top-model$/m);
+  assert.equal(calls[0], `hermes profile create ${name} --clone --no-alias`);
+  assert.equal(calls[1], `hermes --profile ${name} gateway install --start-now --start-on-login`);
 
   const second = ensureBridgeHermesProfile(values, { home, runCommand });
   assert.equal(second.ok, true);
   assert.equal(second.created, false);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 3, 'a second run only checks the gateway service');
+  assert.equal(calls[2], `hermes --profile ${name} gateway install --start-now --start-on-login`);
+});
+
+test('a gateway service install failure is reported on the profile result', async () => {
+  const home = await tempHome();
+  const values = { TELEGRAM_BOT_TOKEN: '55555:bridge-token' };
+  const name = bridgeProfileName(values);
+  const dir = bridgeHermesHome(values, home);
+  const runCommand = (cmd, args) => {
+    if (args[0] === 'profile') {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'config.yaml'), 'model: {}\n');
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    return { status: 1, stdout: '', stderr: 'bootstrap failed\n' };
+  };
+  const result = ensureBridgeHermesProfile(values, { home, runCommand });
+  assert.equal(result.ok, true);
+  assert.equal(result.gateway.ok, false);
+  assert.match(result.gateway.error, /bootstrap failed/);
+  assert.equal(result.gateway.name, name);
+  const direct = ensureBridgeGatewayService(values, {
+    home,
+    runCommand: () => ({ status: 0, stdout: '✓ Service installed and loaded!\n', stderr: '' }),
+  });
+  assert.equal(direct.ok, true);
 });
 
 test('a failed profile create is reported, not swallowed', async () => {

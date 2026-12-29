@@ -20,6 +20,7 @@ import {
   readModelSyncState,
   runModelSync,
   updateBridgeEnvModels,
+  updateBridgeProfileModels,
 } from '../src/model-sync.mjs';
 
 const response = (body, status = 200) => ({
@@ -217,6 +218,11 @@ test('runModelSync switches every bridge env, Cline settings, Hermes default and
   await writeEnvFile(freeEnv, values, []);
   await writeEnvFile(paidEnv, { ...values, AGENT_REPO: '/other/repo', TELEGRAM_BOT_TOKEN: '999:xyz' }, []);
 
+  // A cloned bridge Hermes profile carrying the old local-only model.
+  const profileDir = join(home, '.hermes', 'profiles', 'gatelane-111111111111');
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(join(profileDir, 'config.yaml'), 'model:\n  default: qwen2.5-coder:7b\ngateway:\n  standalone: true\n');
+
   const clinePath = providersSettingsPath(home);
   await mkdir(dirname(clinePath), { recursive: true });
   await writeFile(
@@ -236,6 +242,7 @@ test('runModelSync switches every bridge env, Cline settings, Hermes default and
   assert.equal(result.model, 'acme/top-model');
   assert.equal(result.changed, true);
   assert.equal(result.changedFiles.length, 2);
+  assert.equal(result.changedProfiles.length, 1);
   assert.equal(fetchCalls.length, 2);
   assert.equal(values.OPENROUTER_CODING_MODEL, 'acme/top-model');
   assert.equal(values.OPENROUTER_SORT_MODEL, 'acme/top-model');
@@ -252,6 +259,7 @@ test('runModelSync switches every bridge env, Cline settings, Hermes default and
   const cline = JSON.parse(await readFile(clinePath, 'utf8'));
   assert.equal(cline.providers.openrouter.settings.model, 'acme/top-model');
   assert.equal(cline.providers.openrouter.settings.maxTokens, 16000);
+  assert.match(await readFile(join(profileDir, 'config.yaml'), 'utf8'), /^  default: acme\/top-model$/m);
   assert.deepEqual(calls[0], ['hermes', 'config', 'set', 'model.default', 'acme/top-model']);
 
   const state = await readModelSyncState(queue);

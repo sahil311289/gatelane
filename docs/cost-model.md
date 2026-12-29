@@ -21,7 +21,7 @@ From `openrouter.ai/models`:
 
 | Model | Input | Output |
 |---|---|---|
-| deepseek/deepseek-v4.1-flash-1214 (default) | $0.08/M | $0.10/M |
+| deepseek/deepseek-v4.1-flash-1214 (#1 on 2026-12-28) | $0.08/M | $0.10/M |
 | deepseek/deepseek-v4.1-flash-1017 | $0.036/M | $0.50/M |
 | qwen/qwen3-coder | $0.30/M | $1.00/M |
 | openai/gpt-5 | $1.25/M | $10.00/M |

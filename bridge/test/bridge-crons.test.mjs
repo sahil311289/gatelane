@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 import { migrateBridgeCrons, ownerBridge } from '../../scripts/bridge-crons.mjs';
 import { bridgeHermesHome } from '../src/hermes.mjs';
+import { updateBridgeProfileModels } from '../src/model-sync.mjs';
 
 test('a job belongs to the bridge whose repo it works in or names', () => {
   const bridges = [
@@ -74,4 +75,17 @@ test('migrating moves bridge crons out of the host store into the bridge profile
   assert.equal(again.moved.length, 0);
   assert.equal(JSON.parse(readFileSync(join(bridgeDir, 'cron', 'jobs.json'), 'utf8')).jobs.length, 1);
   assert.equal(existsSync(defaultPath), true);
+});
+
+test('updating bridge profile models replaces a local-only cloned default', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-profile-models-'));
+  const dir = join(home, '.hermes', 'profiles', 'gatelane-222222222222');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'config.yaml'), 'model:\n  default: qwen2.5-coder:7b\n');
+  const updated = await updateBridgeProfileModels(home, 'acme/top-model');
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].changed, true);
+  assert.match(readFileSync(join(dir, 'config.yaml'), 'utf8'), /^  default: acme\/top-model$/m);
+  const again = await updateBridgeProfileModels(home, 'acme/top-model');
+  assert.equal(again[0].changed, false);
 });

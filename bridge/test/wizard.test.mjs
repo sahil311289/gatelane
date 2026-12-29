@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { runWizard as runWizardImpl, DEFAULT_MODEL } from '../../scripts/wizard.mjs';
+import { bridgeProfileName } from '../src/hermes.mjs';
+
+const RANKED_TOP = 'anthropic/claude-sonnet-4.5';
 
 // Seat files stay in the test directory. The real home keeps the machine's free bridge.
 async function runWizard(opts = {}) {
@@ -96,13 +99,19 @@ function hostCommand(cmd, args, opts) {
 
 // One fake server for Telegram, OpenRouter and a local model.
 function fakeFetch({ chatId = 8614315, openRouter = true, models = ['qwen2.5-coder:7b'], seen = null } = {}) {
+  const top = 'anthropic/claude-sonnet-4.5';
+  const ranking = {
+    '@type': 'ItemList',
+    name: 'Top LLMs by weekly token usage on OpenRouter',
+    itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Top Model', item: `https://openrouter.ai/${top}` }],
+  };
   return async (url) => {
     const string = String(url);
     seen?.push(string);
     const respond = (body, status = 200) => ({
       ok: status >= 200 && status < 300,
       status,
-      text: async () => JSON.stringify(body),
+      text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
     });
     if (string.includes('api.telegram.org') && string.includes('getMe')) {
       return respond({ ok: true, result: { username: 'gatelane_bot', first_name: 'Gatelane' } });
@@ -113,13 +122,16 @@ function fakeFetch({ chatId = 8614315, openRouter = true, models = ['qwen2.5-cod
         result: [{ update_id: 1, message: { chat: { id: chatId, type: 'private', first_name: 'Sam' } } }],
       });
     }
+    if (string.includes('openrouter.ai/rankings')) {
+      return respond(`<html><script type="application/ld+json">${JSON.stringify(ranking)}</script></html>`);
+    }
     if (string.includes('openrouter.ai/api/v1/key')) {
       return openRouter
         ? respond({ data: { label: 'mine', is_free_tier: false } })
         : respond({ error: { message: 'bad key' } }, 401);
     }
     if (string.includes('openrouter.ai/api/v1/models')) {
-      return respond({ data: [{ id: 'anthropic/claude-sonnet-4.5' }] });
+      return respond({ data: [{ id: top }] });
     }
     if (string.includes('/models')) {
       return respond({ data: models.map((id) => ({ id })) });
@@ -169,14 +181,14 @@ test('the wizard writes a complete .env for a fresh setup', async () => {
   assert.equal(values.GATE_COMMAND, 'go test ./...', 'gate detected from go.mod');
   assert.equal(values.QUEUE_FILE, 'QUEUE.md');
   assert.equal(values.MODEL_ORDER, 'openrouter');
-  assert.equal(values.OPENROUTER_CODING_MODEL, DEFAULT_MODEL, 'DeepSeek writes the code by default');
-  assert.equal(values.OPENROUTER_SORT_MODEL, DEFAULT_MODEL, 'DeepSeek sorts the queue by default');
+  assert.equal(values.OPENROUTER_CODING_MODEL, RANKED_TOP, 'the #1 ranked model writes the code by default');
+  assert.equal(values.OPENROUTER_SORT_MODEL, RANKED_TOP, 'the #1 ranked model sorts the queue by default');
   assert.equal(values.OPENROUTER_KEY_LIMIT, '20');
   const told = prompter.asked.filter((line) => line.startsWith('info:')).join('\n');
   assert.match(told, /Cost tier: Medium/);
   assert.match(told, /Price \(cheapest\)/);
   assert.match(told, /Allowed service tiers: default, flex, priority/);
-  assert.match(told, new RegExp(DEFAULT_MODEL.replace(/[.]/g, '\\.')));
+  assert.match(told, /Default model: anthropic\/claude-sonnet-4\.5 \(OpenRouter's #1 model by weekly tokens\)/);
   assert.equal(values.TASK_TIMEOUT_MINUTES, '0', 'no time limit by default');
   assert.equal((await stat(envPath)).mode & 0o777, 0o600);
 
@@ -881,6 +893,9 @@ test('the wizard can pick Hermes, sets it up and saves AGENT_CLI=hermes', async 
       hermesCalls.push([cmd, ...args]);
       return { status: 0, stdout: '', stderr: '' };
     }
+    if (cmd === 'launchctl') {
+      return { status: args[0] === 'list' ? 1 : 0, stdout: '', stderr: '' };
+    }
     return spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
   };
   const prompter = scripted([
@@ -896,6 +911,7 @@ test('the wizard can pick Hermes, sets it up and saves AGENT_CLI=hermes', async 
     prompter,
     fetchImpl: fakeFetch(),
     envPath,
+    home,
     runCommand,
   });
   assert.equal(result.written, true, prompter.asked.join('\n'));
@@ -905,9 +921,12 @@ test('the wizard can pick Hermes, sets it up and saves AGENT_CLI=hermes', async 
   assert.equal(values.CLINE_COMMAND, undefined);
   assert.ok(installed.includes('hermes'), 'the wizard looks for the hermes binary');
   assert.ok(!installed.includes('cline'), 'the wizard does not require cline when Hermes is picked');
+  const profileName = bridgeProfileName({ TELEGRAM_BOT_TOKEN: '123456789:AAHsecret' });
   assert.deepEqual(hermesCalls, [
     ['hermes', 'config', 'set', 'model.provider', 'openrouter'],
-    ['hermes', 'config', 'set', 'model.default', DEFAULT_MODEL],
+    ['hermes', 'config', 'set', 'model.default', RANKED_TOP],
+    ['hermes', 'profile', 'create', profileName, '--clone', '--no-alias'],
+    ['hermes', '--profile', profileName, 'gateway', 'install', '--start-now', '--start-on-login'],
   ]);
   const infos = prompter.asked.join('\n');
   assert.match(infos, /passes OPENROUTER_API_KEY from \.env to Hermes/);

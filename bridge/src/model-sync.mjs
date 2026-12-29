@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { applyCliModel } from './cli-config.mjs';
 import { parseEnv, writeEnvFile } from './env.mjs';
+import { listBridgeProfileDirs, profileConfigModel } from './hermes-profile.mjs';
 import { requestJson } from './http.mjs';
 import { gatelaneHome, listPaidBridges } from './instances.mjs';
 import { parseSortTime, stampOf } from './sort.mjs';
@@ -231,6 +232,29 @@ function hermesSetModel(command, model, runCommand, cwd = ROOT) {
   }
 }
 
+// Every bridge Hermes profile keeps its own model.default. A cloned profile can
+// carry a local-only model that OpenRouter rejects, so the daily sync updates
+// them along with the host Hermes config.
+export async function updateBridgeProfileModels(home, model, { read = readFile, write = writeFile } = {}) {
+  const results = [];
+  for (const profile of listBridgeProfileDirs(home)) {
+    const path = join(profile.dir, 'config.yaml');
+    try {
+      const before = await read(path, 'utf8');
+      const after = profileConfigModel(before, model);
+      if (after !== before) {
+        await write(path, after, 'utf8');
+        results.push({ name: profile.name, path, changed: true });
+      } else {
+        results.push({ name: profile.name, path, changed: false });
+      }
+    } catch (error) {
+      results.push({ name: profile.name, path, changed: false, error: error?.message ?? String(error) });
+    }
+  }
+  return results;
+}
+
 // Check the ranking (unless it already ran today) and switch everything.
 export async function runModelSync({
   values = {},
@@ -286,10 +310,13 @@ export async function runModelSync({
 
   const command = String(hermesCommand || values.HERMES_COMMAND || 'hermes').trim() || 'hermes';
   const hermes = hermesSetModel(command, top.model, runCommand);
+  const profiles = await updateBridgeProfileModels(home, top.model, { read, write });
 
   const changedFiles = envResults.filter((row) => row.changed).map((row) => row.path);
+  const changedProfiles = profiles.filter((row) => row.changed).map((row) => row.path);
   const warnings = [];
   for (const row of envResults) if (row.error) warnings.push(`${row.path}: ${row.error}`);
+  for (const row of profiles) if (row.error) warnings.push(`${row.path}: ${row.error}`);
   if (cline?.ok === false) warnings.push(`Cline settings: ${cline.error}`);
   if (hermes.ok === false) warnings.push(`Hermes model.default: ${hermes.error}`);
 
@@ -302,17 +329,23 @@ export async function runModelSync({
     rank: top.rank,
     previousModel: current || String(previous.model || ''),
     changedFiles,
+    changedProfiles,
     cline: { ok: cline?.ok !== false, changed: Number(cline?.changed ?? 0), ...(cline?.error ? { error: cline.error } : {}) },
     hermes: { ok: hermes.ok, changed: Boolean(hermes.changed), ...(hermes.error ? { error: hermes.error } : {}) },
     lastError: '',
   };
   await writeModelSyncState(root, next, { write }).catch(() => {});
 
-  const switched = changedFiles.length > 0 || Number(cline?.changed ?? 0) > 0 || Boolean(hermes.changed) || (current && current !== top.model);
+  const switched =
+    changedFiles.length > 0 ||
+    changedProfiles.length > 0 ||
+    Number(cline?.changed ?? 0) > 0 ||
+    Boolean(hermes.changed) ||
+    (current && current !== top.model);
   const meta = `OpenRouter's most popular model is ${top.name || top.model} (${top.model}, #${top.rank} by weekly tokens)`;
   const warningText = warnings.length ? `\nWarnings: ${warnings.join('; ')}` : '';
   const message = switched
-    ? `Model sync: ${meta}. Switched ${changedFiles.length} bridge config(s) to it.${warningText}`
+    ? `Model sync: ${meta}. Switched ${changedFiles.length + changedProfiles.length} bridge config(s) to it.${warningText}`
     : `Model sync: already on ${meta}.${warningText}`;
   log(message);
   return {
@@ -324,7 +357,9 @@ export async function runModelSync({
     previousModel: next.previousModel,
     changed: Boolean(switched),
     changedFiles,
+    changedProfiles,
     envResults,
+    profiles,
     cline,
     hermes,
     warnings,
