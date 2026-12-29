@@ -299,3 +299,69 @@ test('a photo sent to the bot is downloaded and attached to the turn', async () 
   assert.equal(sent.length, 1);
   assert.match(sent[0], /^looked at it\n\ntoday usage: 0 in \/ 0 out · \$0\.0000$/);
 });
+
+test('a reply to an earlier message answers under that message', async () => {
+  const calls = [];
+  let capturedOpts = null;
+  const telegram = {
+    async send(text, opts = {}) {
+      calls.push({ text, replyTo: Number(opts.replyTo) || 0 });
+      return { ok: true, result: { message_id: calls.length } };
+    },
+    async typing() {
+      return { ok: true };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: '/tmp/none', QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async (text, opts) => {
+    capturedOpts = opts;
+    return 'here you go';
+  };
+  await bridge.dispatchUpdate({
+    update_id: 20,
+    message: {
+      message_id: 21,
+      chat: { id: 4242, type: 'private' },
+      text: 'and this?',
+      date: 1,
+      reply_to_message: { message_id: 42, chat: { id: 4242, type: 'private' }, text: 'the original' },
+    },
+  });
+  assert.equal(capturedOpts.messageId, 21);
+  assert.equal(capturedOpts.replyTo, 42);
+  assert.equal(calls.at(-1).replyTo, 42);
+});
+
+test('a plain message still answers under itself', async () => {
+  const calls = [];
+  const telegram = {
+    async send(text, opts = {}) {
+      calls.push({ text, replyTo: Number(opts.replyTo) || 0 });
+      return { ok: true, result: { message_id: calls.length } };
+    },
+    async typing() {
+      return { ok: true };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: '/tmp/none', QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async () => 'ok';
+  await bridge.dispatchUpdate({
+    update_id: 30,
+    message: { message_id: 31, chat: { id: 4242, type: 'private' }, text: 'status', date: 1 },
+  });
+  assert.equal(calls.at(-1).replyTo, 31);
+});

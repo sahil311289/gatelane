@@ -401,7 +401,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       const kind = parseCommand(text).kind;
       const chatId = message.chatId;
       const messageId = message.id;
-      const opts = { chatId, messageId, replyTo: messageId, attachments };
+      // When the user replies to a message, answer under that message so the
+      // original is quoted; otherwise answer under the message itself.
+      const target = Number(message.replyTo) || messageId;
+      const opts = { chatId, messageId, replyTo: target, attachments };
       // While an agent is working, its status bubble follows the newest user
       // message instead of staying on the older one above it. Editing a message
       // does not move it in the chat, so a fresh bubble is posted under this
@@ -415,7 +418,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       };
 
       if (LONG_RUNNING.has(kind)) {
-        await sendText(ackText(text), { chatId, replyTo: messageId });
+        await sendText(ackText(text), { chatId, replyTo: target });
         await finishInbox();
         const startedAt = Date.now();
         const heartbeatMs = heartbeatIntervalMs(values);
@@ -438,7 +441,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
             ctx.taskBubble = null;
             return deliverReply(reply, {
               chatId,
-              replyTo: messageId,
+              replyTo: target,
               buttons: replyButtons(reply, kind),
               bubbleId,
             });
@@ -471,7 +474,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           .then(() => this.handle(text, opts))
           .then(async (reply) => {
             const sent = reply
-              ? await sendText(reply, { chatId, replyTo: messageId, buttons: replyButtons(reply, kind) })
+              ? await sendText(reply, { chatId, replyTo: target, buttons: replyButtons(reply, kind) })
               : null;
             if (!fromCallback) moveStatus();
             return sent;
@@ -490,7 +493,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
       try {
         const reply = await this.handle(text, opts);
-        if (reply) await sendText(reply, { chatId, replyTo: messageId, buttons: replyButtons(reply, kind) });
+        if (reply) await sendText(reply, { chatId, replyTo: target, buttons: replyButtons(reply, kind) });
         if (!fromCallback) moveStatus();
       } catch (error) {
         log(`command failed: ${error?.message ?? error}`);
