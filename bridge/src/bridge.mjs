@@ -598,7 +598,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           update,
         };
         state.inbox.push(entry);
-        await save('inbox');
+        if (!(await save('inbox'))) {
+          state.inbox = state.inbox.filter((item) => item !== entry);
+          throw new Error('could not save the queued message');
+        }
       }
       const position = state.inbox.indexOf(entry);
       if (queueBusy() || draining || position > 0) {
@@ -633,16 +636,26 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           retryAfter: Number(fetched.retryAfter) || 0,
         };
       }
-      state.offset = fetched.offset;
       let handled = 0;
+      let failed = false;
       for (const update of fetched.updates) {
         try {
           if (await this.dispatchUpdate(update)) handled += 1;
         } catch (error) {
+          failed = true;
           log(`could not handle an update: ${error?.message ?? error}`);
+          break;
         }
       }
-      await save('state');
+      // Only move the Telegram offset past the batch once every update in it
+      // is safely in the durable inbox or already handled. If a dispatch threw
+      // (for example the disk save failed), leave the offset where it was so
+      // the next poll fetches the same batch again; the ones already queued or
+      // seen are skipped by dedupe, so nothing is lost and nothing runs twice.
+      if (!failed) {
+        state.offset = fetched.offset;
+        await save('state');
+      }
       return { ok: true, handled };
     },
 

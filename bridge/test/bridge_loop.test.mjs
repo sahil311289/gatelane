@@ -416,7 +416,7 @@ test('messages that arrive while work runs wait in the queue and none are lost',
   assert.equal(sent.filter((item) => item.text.startsWith('Queued.')).length, 2);
 
   release();
-  for (let i = 0; i < 100 && handled.length < 3; i += 1) {
+  for (let i = 0; i < 200 && !(handled.length >= 3 && sent.some((item) => item.text.startsWith('Answered: second follow-up'))); i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.deepEqual(handled, ['start next', 'first follow-up', 'second follow-up'], 'every message runs, in order');
@@ -474,10 +474,110 @@ test('messages queued while work runs are replayed after a restart in order', as
     return `Answered: ${text}`;
   };
   await secondBridge.run({ shouldStop: () => polls >= 1 });
-  for (let i = 0; i < 100 && handled.length < 2; i += 1) {
+  for (let i = 0; i < 200 && !(handled.length >= 2 && sent.some((text) => text.startsWith('Answered: queued two'))); i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.deepEqual(handled, ['queued one', 'queued two'], 'the saved queue is worked after the restart, in order');
   assert.ok(sent.some((text) => text.startsWith('Answered: queued one')));
   assert.ok(sent.some((text) => text.startsWith('Answered: queued two')));
+});
+
+test('a long queued message is kept whole, in FIFO order, through a restart', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-longmsg-'));
+  const values = { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' };
+  const longText = `Long request: ${'abcdefghij'.repeat(5000)}: end`;
+  const firstBridge = createBridge({
+    values,
+    telegram: { async send() { return { ok: true }; }, async typing() { return { ok: true }; } },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  firstBridge.handle = (text) => (text === 'start next' ? new Promise(() => {}) : Promise.resolve('ok'));
+  await firstBridge.dispatchUpdate(message('start next'));
+  const longUpdate = message(longText);
+  await firstBridge.dispatchUpdate(longUpdate);
+  await firstBridge.dispatchUpdate(message('after the long one'));
+  const { readState } = await import('../src/state.mjs');
+  const saved = await readState({ QUEUE_REPO: dir });
+  assert.equal(saved.inbox[0].text, longText, 'the full long message is on disk, not truncated');
+  assert.deepEqual(saved.inbox.map((item) => item.text), [longText, 'after the long one']);
+
+  const handled = [];
+  let polls = 0;
+  const secondBridge = createBridge({
+    values,
+    telegram: {
+      async send() { return { ok: true }; },
+      async updates() {
+        polls += 1;
+        return { ok: true, updates: [], offset: 0 };
+      },
+    },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  secondBridge.handle = async (text) => {
+    handled.push(text);
+    return 'ok';
+  };
+  await secondBridge.run({ shouldStop: () => polls >= 1 });
+  for (let i = 0; i < 100 && handled.length < 2; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(handled[0], longText, 'the long message reaches the handler whole');
+  assert.equal(handled[1], 'after the long one', 'the next message still runs after it');
+});
+
+test('a failed dispatch does not advance the offset past unqueued messages', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-batch-retry-'));
+  const updates = [message('one'), message('two'), message('three')];
+  const handled = [];
+  const telegram = {
+    async send() { return { ok: true }; },
+    async updates({ offset }) {
+      return offset >= updates.length + 1
+        ? { ok: true, updates: [], offset }
+        : { ok: true, updates, offset: updates.length + 1 };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async (text) => {
+    handled.push(text);
+    return `Answered: ${text}`;
+  };
+  const original = bridge.dispatchUpdate.bind(bridge);
+  let failOnce = true;
+  bridge.dispatchUpdate = async (update, opts) => {
+    if (failOnce && update.message?.text === 'two') {
+      failOnce = false;
+      throw new Error('disk full');
+    }
+    return original(update, opts);
+  };
+
+  await bridge.poll({ timeoutSeconds: 0 });
+  assert.ok(!bridge.state.offset, 'the offset stays put when a message in the batch could not be queued');
+  assert.deepEqual(handled, ['one']);
+
+  await bridge.poll({ timeoutSeconds: 0 });
+  assert.equal(bridge.state.offset, updates.length + 1, 'the next poll catches up once the batch is safe');
+  assert.deepEqual(handled, ['one', 'two', 'three'], 'no message is lost and none runs twice');
+  assert.equal(bridge.state.inbox.length, 0);
 });
