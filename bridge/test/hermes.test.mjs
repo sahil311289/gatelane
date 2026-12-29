@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import {
   agentBackend,
   agentCommand,
+  bridgeHermesHome,
+  bridgeProfileName,
   buildHermesArgs,
   extractHermesUsage,
   hermesBaseUrl,
@@ -255,6 +257,16 @@ test('hermes speech drops a session_id trailer and keeps the answer', () => {
   const env = hermesEnv({ OPENROUTER_API_KEY: 'sk-or-x' }, { PATH: '/bin' });
   assert.equal(env.OPENROUTER_API_KEY, 'sk-or-x');
   assert.equal(env.PATH, '/bin');
+  assert.equal(env.HERMES_HOME, undefined);
+});
+
+test('every bridge runs Hermes in its own profile so its crons report back to it', () => {
+  const values = { TELEGRAM_BOT_TOKEN: '777:bot', OPENROUTER_API_KEY: 'sk-or-x' };
+  const name = bridgeProfileName(values);
+  const env = hermesEnv(values, { PATH: '/bin', HOME: '/tmp/home' });
+  assert.equal(env.HERMES_HOME, join('/tmp/home', '.hermes', 'profiles', name));
+  assert.equal(env.HERMES_HOME, bridgeHermesHome(values, '/tmp/home'));
+  assert.match(env.HERMES_HOME, /gatelane-[0-9a-f]{12}$/);
 });
 
 test('hermes usage JSON maps to the bridge counters and is removed after reading', async () => {

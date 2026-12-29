@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 import { startBridge } from '../bridge/src/daemon.mjs';
+import { ensureBridgeHermesProfile, ensureCronTicker } from '../bridge/src/hermes-profile.mjs';
 import { prepareEvidenceForBranch } from '../bridge/src/evidence.mjs';
 import { ensureHarness, harnessDirFor } from '../bridge/src/harness.mjs';
 import {
@@ -1127,6 +1128,16 @@ export async function runWizard({
   prompter.ok(`Saved ${envPath} (mode 0600).`);
   if (agentBackend === 'hermes') {
     await setupHermesAgent({ prompter, values, runCommand });
+    const profile = ensureBridgeHermesProfile(values, {
+      home,
+      runCommand,
+      command: String(values.HERMES_COMMAND || 'hermes').trim() || 'hermes',
+    });
+    if (profile.ok) prompter.ok(`Hermes profile ${profile.name} ready: crons made in this bridge report back here.`);
+    else prompter.warn(`Could not set up the bridge's Hermes profile: ${profile.error}`);
+    const ticker = ensureCronTicker({ root: ROOT, home, runCommand });
+    if (ticker.ok) prompter.ok('Bridge cron ticker installed (starts at boot).');
+    else prompter.warn(`Could not install the bridge cron ticker: ${ticker.error}`);
   }
   const evidence = await prepareEvidenceForBranch(values).catch((error) => ({ error: error?.message ?? String(error) }));
   if (evidence.dir) {

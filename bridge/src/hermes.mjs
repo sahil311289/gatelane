@@ -4,7 +4,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { normalizeReasoning } from './reasoning.mjs';
@@ -46,10 +46,27 @@ export function hermesSessionName(values = {}, key = 'chat') {
   return `gatelane-${digest}`;
 }
 
+// Each bridge owns a Hermes profile named from its bot token, so a cron made in
+// this bridge is stored under this bridge's cron jobs and delivered through the
+// same Telegram bot that serves the bridge.
+export function bridgeProfileName(values = {}) {
+  const token = String(values.TELEGRAM_BOT_TOKEN ?? '').trim();
+  if (!token) return '';
+  const digest = createHash('sha256').update(token).digest('hex').slice(0, 12);
+  return `gatelane-${digest}`;
+}
+
+export function bridgeHermesHome(values = {}, home = homedir()) {
+  const name = bridgeProfileName(values);
+  return name ? join(String(home || homedir()), '.hermes', 'profiles', name) : '';
+}
+
 export function hermesEnv(values = {}, base = process.env) {
   const env = { ...base };
   const key = String(values.OPENROUTER_API_KEY ?? '').trim();
   if (key) env.OPENROUTER_API_KEY = key;
+  const profileHome = bridgeHermesHome(values, String(base.HOME || homedir()));
+  if (profileHome) env.HERMES_HOME = profileHome;
   return env;
 }
 

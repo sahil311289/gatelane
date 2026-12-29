@@ -1,0 +1,297 @@
+// Every bridge runs Hermes under its own profile, named from its bot token.
+// That profile keeps the bridge's crons in its own job store and carries the
+// bridge's Telegram bot token, so a cron created in a bridge reports back to
+// that same bridge instead of the host gateway's bot. The profile is marked
+// standalone so the host gateway neither polls the bridge's bot nor ticks its
+// store; a small persistent launchd/systemd ticker runs `hermes cron tick` for
+// each bridge profile instead.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { bridgeHermesHome, bridgeProfileName } from './hermes.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const CRON_TICK_LABEL = 'dev.gatelane.cron-tick';
+export const BRIDGE_PROFILE_PREFIX = 'gatelane-';
+
+function xml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// Keep the bridge's own bot credentials in the profile's .env, and nothing else
+// Telegram-shaped from a previous clone.
+export function profileEnvText(text, { token = '', chatId = '' } = {}) {
+  let next = String(text ?? '');
+  const bot = String(token ?? '').trim();
+  const chat = String(chatId ?? '').trim();
+  if (bot) next = next.replace(/^TELEGRAM_BOT_TOKEN=.*$/gm, '');
+  if (chat) next = next.replace(/^TELEGRAM_HOME_CHANNEL=.*$/gm, '');
+  const extra = [];
+  if (bot) extra.push(`TELEGRAM_BOT_TOKEN=${bot}`);
+  if (chat) extra.push(`TELEGRAM_HOME_CHANNEL=${chat}`);
+  if (!extra.length) return next;
+  next = next.replace(/\s*$/, '');
+  return `${next}\n\n${extra.join('\n')}\n`;
+}
+
+// `gateway.standalone: true` keeps the host multiplex gateway from serving this
+// profile (it would poll a bot the bridge already polls). The ticker runs the
+// profile's cron jobs.
+export function profileConfigStandalone(text) {
+  let next = String(text ?? '');
+  if (/^gateway:\s*$/m.test(next)) {
+    if (/^\s+standalone:\s*(true|false)\s*$/m.test(next)) {
+      return next.replace(/^(\s+standalone:).*$/m, '$1 true');
+    }
+    return next.replace(/^gateway:\s*$/m, 'gateway:\n  standalone: true');
+  }
+  if (/^gateway:\s*\{\s*\}\s*$/m.test(next)) {
+    return next.replace(/^gateway:\s*\{\s*\}\s*$/m, 'gateway:\n  standalone: true');
+  }
+  if (/^gateway:/m.test(next)) {
+    if (/^\s+standalone:\s*(true|false)\s*$/m.test(next)) {
+      return next.replace(/^(\s+standalone:).*$/m, '$1 true');
+    }
+    return next.replace(/^gateway:.*$/m, (line) => `${line}\n  standalone: true`);
+  }
+  return `${next.replace(/\s*$/, '')}\n\ngateway:\n  standalone: true\n`;
+}
+
+export function bridgeProfileNameFor(values = {}) {
+  return bridgeProfileName(values);
+}
+
+export function ensureBridgeHermesProfile(values = {}, {
+  home = homedir(),
+  runCommand = spawnSync,
+  command = '',
+  log = () => {},
+} = {}) {
+  const name = bridgeProfileName(values);
+  if (!name) return { ok: false, error: 'TELEGRAM_BOT_TOKEN is not set' };
+  const dir = bridgeHermesHome(values, home);
+  const envPath = join(dir, '.env');
+  const configPath = join(dir, 'config.yaml');
+  let created = false;
+  if (!existsSync(configPath)) {
+    const hermes = String(command || values.HERMES_COMMAND || 'hermes').trim() || 'hermes';
+    const env = { ...process.env };
+    delete env.HERMES_HOME;
+    let result;
+    try {
+      result = runCommand(hermes, ['profile', 'create', name, '--clone', '--no-alias'], {
+        encoding: 'utf8',
+        env,
+        timeout: 120_000,
+      });
+    } catch (error) {
+      return { ok: false, name, dir, error: error?.message ?? String(error) };
+    }
+    if (result?.status !== 0) {
+      const detail = String(result?.stderr || result?.stdout || '').trim().split('\n').filter(Boolean).pop() || '';
+      return { ok: false, name, dir, error: detail || `${hermes} profile create ${name} failed` };
+    }
+    created = true;
+    log(`hermes profile ${name} created for this bridge`);
+  }
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  let envChanged = false;
+  const beforeEnv = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
+  const afterEnv = profileEnvText(beforeEnv, {
+    token: values.TELEGRAM_BOT_TOKEN,
+    chatId: values.TELEGRAM_CHAT_ID,
+  });
+  if (afterEnv !== beforeEnv || !existsSync(envPath)) {
+    writeFileSync(envPath, afterEnv, { mode: 0o600 });
+    envChanged = true;
+  }
+  let configChanged = false;
+  const beforeConfig = existsSync(configPath) ? readFileSync(configPath, 'utf8') : '';
+  const afterConfig = profileConfigStandalone(beforeConfig);
+  if (afterConfig !== beforeConfig) {
+    writeFileSync(configPath, afterConfig);
+    configChanged = true;
+  }
+  return { ok: true, name, dir, created, envChanged, configChanged };
+}
+
+export function listBridgeProfileDirs(home = homedir()) {
+  const root = join(String(home || homedir()), '.hermes', 'profiles');
+  let entries = [];
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(BRIDGE_PROFILE_PREFIX))
+    .map((entry) => {
+      const dir = join(root, entry.name);
+      let isDir = false;
+      try {
+        isDir = statSync(dir).isDirectory();
+      } catch {
+        isDir = false;
+      }
+      return isDir && existsSync(join(dir, 'config.yaml')) ? { name: entry.name, dir } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// One tick for every bridge profile. The Hermes tick lock keeps two tickers
+// from firing the same job at once.
+export function tickBridgeProfiles({
+  home = homedir(),
+  command = '',
+  runCommand = spawnSync,
+  log = () => {},
+  timeoutMs = 15 * 60 * 1000,
+} = {}) {
+  const hermes = String(command || process.env.HERMES_COMMAND || 'hermes').trim() || 'hermes';
+  const profiles = listBridgeProfileDirs(home);
+  const results = [];
+  for (const profile of profiles) {
+    let result;
+    try {
+      result = runCommand(hermes, ['cron', 'tick'], {
+        encoding: 'utf8',
+        env: { ...process.env, HERMES_HOME: profile.dir },
+        timeout: timeoutMs,
+      });
+    } catch (error) {
+      result = { status: 1, stderr: error?.message ?? String(error) };
+    }
+    const ok = result?.status === 0;
+    const detail = ok ? '' : String(result?.stderr || result?.stdout || 'hermes cron tick failed').trim().split('\n').slice(-1)[0];
+    if (!ok) log(`cron tick ${profile.name}: ${detail}`);
+    results.push({ name: profile.name, dir: profile.dir, ok, detail });
+  }
+  return { ok: results.every((entry) => entry.ok), profiles: results };
+}
+
+export function cronTickPlist({
+  label = CRON_TICK_LABEL,
+  nodePath,
+  script,
+  cwd,
+  logPath,
+  pathEnv,
+  intervalSeconds = 60,
+}) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${xml(label)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xml(nodePath)}</string>
+    <string>${xml(script)}</string>
+    <string>--once</string>
+  </array>
+  <key>WorkingDirectory</key><string>${xml(cwd)}</string>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>${Number(intervalSeconds) || 60}</integer>
+  <key>StandardOutPath</key><string>${xml(logPath)}</string>
+  <key>StandardErrorPath</key><string>${xml(logPath)}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>${xml(pathEnv)}</string>
+    <key>GATELANE_SERVICE</key><string>1</string>
+  </dict>
+</dict>
+</plist>
+`;
+}
+
+export function cronTickSystemd({ nodePath, script, cwd, pathEnv }) {
+  const service = `[Unit]
+Description=Gatelane bridge cron ticker
+
+[Service]
+Type=oneshot
+WorkingDirectory=${cwd}
+ExecStart="${nodePath}" "${script}" --once
+Environment=PATH=${pathEnv}
+`;
+  const timer = `[Unit]
+Description=Gatelane bridge cron ticker
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=gatelane-cron-tick.service
+
+[Install]
+WantedBy=timers.target
+`;
+  return { service, timer };
+}
+
+// Installs the persistent ticker that fires bridge-profile crons. Returns the
+// paths and whether the scheduler is loaded; a failure here is reported, never
+// swallowed into "crons work".
+export function ensureCronTicker({
+  root = ROOT,
+  home = homedir(),
+  platform = process.platform,
+  execPath = process.execPath,
+  uid = typeof process.getuid === 'function' ? process.getuid() : 0,
+  runCommand = spawnSync,
+  log = () => {},
+  pathEnv = process.env.PATH || '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+} = {}) {
+  const script = join(root, 'scripts', 'cron-tick.mjs');
+  const logPath = join(root, 'logs', 'cron-tick.log');
+  mkdirSync(dirname(logPath), { recursive: true });
+  if (platform === 'darwin') {
+    const plistPath = join(home, 'Library', 'LaunchAgents', `${CRON_TICK_LABEL}.plist`);
+    mkdirSync(dirname(plistPath), { recursive: true });
+    const text = cronTickPlist({ nodePath: execPath, script, cwd: root, logPath, pathEnv });
+    const before = existsSync(plistPath) ? readFileSync(plistPath, 'utf8') : '';
+    if (before !== text) writeFileSync(plistPath, text);
+    const run = (cmd, args) => runCommand(cmd, args, { encoding: 'utf8' }) ?? { status: 1, stdout: '', stderr: '' };
+    const domain = `gui/${uid}`;
+    const target = `${domain}/${CRON_TICK_LABEL}`;
+    const listed = run('launchctl', ['list', CRON_TICK_LABEL]);
+    const already = listed.status === 0 && before === text;
+    if (!already) {
+      if (listed.status === 0) run('launchctl', ['bootout', target]);
+      run('launchctl', ['enable', target]);
+      const boot = run('launchctl', ['bootstrap', domain, plistPath]);
+      if (boot.status !== 0) {
+        const detail = String(boot.stderr || boot.stdout || '').trim().split('\n').filter(Boolean).pop() || '';
+        const error = detail || 'launchctl bootstrap failed';
+        log(`cron ticker: ${error}`);
+        return { ok: false, error, plistPath, logPath };
+      }
+    }
+    log(`cron ticker ready (${CRON_TICK_LABEL})`);
+    return { ok: true, already, plistPath, logPath, label: CRON_TICK_LABEL };
+  }
+  if (platform === 'linux') {
+    const unitDir = join(home, '.config', 'systemd', 'user');
+    mkdirSync(unitDir, { recursive: true });
+    const { service, timer } = cronTickSystemd({ nodePath: execPath, script, cwd: root, pathEnv });
+    const servicePath = join(unitDir, 'gatelane-cron-tick.service');
+    const timerPath = join(unitDir, 'gatelane-cron-tick.timer');
+    writeFileSync(servicePath, service);
+    writeFileSync(timerPath, timer);
+    const run = (cmd, args) => runCommand(cmd, args, { encoding: 'utf8' }) ?? { status: 1 };
+    run('systemctl', ['--user', 'daemon-reload']);
+    const enabled = run('systemctl', ['--user', 'enable', '--now', 'gatelane-cron-tick.timer']);
+    if (enabled.status !== 0) {
+      const detail = String(enabled.stderr || enabled.stdout || '').trim() || 'systemctl --user enable failed';
+      log(`cron ticker: ${detail}`);
+      return { ok: false, error: detail, servicePath, timerPath, logPath };
+    }
+    log('cron ticker ready (gatelane-cron-tick.timer)');
+    return { ok: true, servicePath, timerPath, logPath, label: 'gatelane-cron-tick.timer' };
+  }
+  return { ok: false, error: `no persistent scheduler supported on ${platform}`, logPath };
+}

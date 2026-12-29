@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { parseEnv } from './env.mjs';
 import { applyCliMaxTokens, cliMaxOutputTokens } from './cli-config.mjs';
 import { agentBackend, agentCommand } from './hermes.mjs';
+import { ensureBridgeHermesProfile, ensureCronTicker } from './hermes-profile.mjs';
 import { transcribeVoiceFile, voiceCommand } from './voice.mjs';
 import { gatelaneHome } from './instances.mjs';
 import { acquireBotLock, releaseBotLock } from './lock.mjs';
@@ -736,6 +737,15 @@ export async function main() {
     console.error(`Cannot start:\n- ${problems.join('\n- ')}\n\nRun make wizard.`);
     process.exitCode = 1;
     return;
+  }
+  if (agentBackend(values) === 'hermes') {
+    // Every bridge runs Hermes in its own profile so crons made here stay here.
+    const profile = ensureBridgeHermesProfile(values, { log: (line) => console.log(line) });
+    if (!profile.ok) console.error(`Hermes profile: ${profile.error}`);
+    if (process.env.GATELANE_SERVICE === '1') {
+      const ticker = ensureCronTicker({ root: ROOT, log: (line) => console.log(line) });
+      if (!ticker.ok) console.error(`Cron ticker: ${ticker.error}`);
+    }
   }
 
   let lock = await acquireBotLock({ dir: gatelaneHome(), token: values.TELEGRAM_BOT_TOKEN });

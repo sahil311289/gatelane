@@ -151,7 +151,10 @@ function rotateHermesSession(ctx, key, why) {
   if (!ctx.state.hermesSessions || typeof ctx.state.hermesSessions !== 'object' || Array.isArray(ctx.state.hermesSessions)) {
     ctx.state.hermesSessions = {};
   }
-  ctx.state.hermesSessions[key] = { name: `${base}-${Date.now().toString(36)}`, signature };
+  const previous = ctx.state.hermesSessions?.[key]?.name || '';
+  let nextName = `${base}-${Date.now().toString(36)}`;
+  if (nextName === previous) nextName = `${base}-${Date.now().toString(36)}r`;
+  ctx.state.hermesSessions[key] = { name: nextName, signature };
   if (!ctx.state.sessionTurns || typeof ctx.state.sessionTurns !== 'object') ctx.state.sessionTurns = {};
   ctx.state.sessionTurns[key] = 0;
   if (!ctx.state.sessionUsage || typeof ctx.state.sessionUsage !== 'object') ctx.state.sessionUsage = {};

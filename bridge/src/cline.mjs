@@ -9,7 +9,7 @@ export const CODE_RULE = 'Do exactly what the user says.';
 
 // Every bridge owns its scheduled work only if it is installed somewhere that
 // starts again at boot, not in a timer that dies with the session.
-export const CRON_RULE = 'Any cron created in any of the bridges should survive system restarts: install it as a persistent scheduler (launchd, systemd, or the Hermes gateway cron service), never a timer that only lives inside the current session.';
+export const CRON_RULE = 'Any cron created in any of the bridges should survive system restarts: install it as a persistent scheduler (launchd, systemd, or the Hermes gateway cron service), never a timer that only lives inside the current session. Any cron created in a bridge reports back to that same bridge: deliver its output to the bridge that created it, never to another bridge.';
 
 export function buildPrompt({ task, rules = '', queueFile = 'README.md', branch = '', gateCommand = '', extra = '', repos = [], picked = false, queueText = '', history = [], mode = 'task', evidenceDir = '', workingState = '', toolNote = '', codeGraph = '' }) {
   if (mode === 'chat') return String(task ?? '').trim();
