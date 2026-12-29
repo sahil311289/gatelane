@@ -209,7 +209,7 @@ function cleanOutbox(value) {
     .map((item) => ({
       chatId: String(item.chatId ?? ''),
       ...(Number(item.replyTo) ? { replyTo: Number(item.replyTo) } : {}),
-      text: String(item.text).slice(0, 30_000),
+      text: String(item.text),
       at: Number(item.at) || 0,
     }));
 }

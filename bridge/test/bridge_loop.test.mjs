@@ -249,6 +249,47 @@ test('a reply Telegram refuses is queued and sent when it answers again', async 
   assert.equal(bridge.state.outbox.length, 0);
 });
 
+test('a long undelivered reply is kept whole in the outbox', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-outbox-long-'));
+  const long = `Long reply: ${'abcdefghij'.repeat(5000)}: end`;
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram: { async send() { return { ok: false, error: 'Bad Gateway' }; } },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  await bridge.sendText(long, { footer: false });
+  const { readState } = await import('../src/state.mjs');
+  assert.equal((await readState({ QUEUE_REPO: dir })).outbox[0].text, long, 'the queued reply is not truncated');
+});
+
+test('a long message that fails is kept whole for retry', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-failed-long-'));
+  const long = `Long request: ${'abcdefghij'.repeat(5000)}: end`;
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram: { async send() { return { ok: true }; }, async typing() { return { ok: true }; } },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async () => { throw new Error('boom'); };
+  await bridge.dispatchUpdate(message(long));
+  const { readState } = await import('../src/state.mjs');
+  const saved = await readState({ QUEUE_REPO: dir });
+  assert.equal(saved.lastFailed.text, long, 'the whole failed message is kept for retry');
+  assert.equal(saved.inbox.length, 0);
+});
+
 test('a photo sent to the bot is downloaded and attached to the turn', async () => {
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

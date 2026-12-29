@@ -99,7 +99,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       result = { ok: false, error: error?.message ?? String(error) };
     }
     if (result && result.ok === false) {
-      state.outbox.push({ chatId: to, replyTo: Number(replyTo) || 0, text: clean.slice(0, 30_000), at: Date.now() });
+      state.outbox.push({ chatId: to, replyTo: Number(replyTo) || 0, text: clean, at: Date.now() });
       state.outbox = state.outbox.slice(-20);
       log(`reply queued (${result.error || 'telegram unreachable'})`);
       await save('outbox');
@@ -147,7 +147,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   };
 
   const noteFailure = async (chatId, text) => {
-    state.lastFailed = { chatId: String(chatId || ''), text: String(text ?? '').trim().slice(0, 4000) };
+    state.lastFailed = { chatId: String(chatId || ''), text: String(text ?? '').trim() };
     await save('failed');
   };
   const clearFailure = async () => {
