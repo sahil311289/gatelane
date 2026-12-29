@@ -164,6 +164,31 @@ test('bridge cron ticks visit only gatelane bridge profiles with their own HERME
   assert.equal(calls[0].home, bridgeDir);
 });
 
+test('detached bridge cron ticks start one child per profile and do not wait for a long job', async () => {
+  const home = await tempHome();
+  const profilesRoot = join(home, '.hermes', 'profiles');
+  const a = join(profilesRoot, 'gatelane-aaaaaaaaaaaa');
+  const b = join(profilesRoot, 'gatelane-bbbbbbbbbbbb');
+  for (const dir of [a, b]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'config.yaml'), 'gateway:\n  standalone: true\n');
+  }
+  const spawned = [];
+  const result = tickBridgeProfiles({
+    home,
+    command: 'hermes',
+    detached: true,
+    spawnCommand: (cmd, args, opts) => {
+      spawned.push({ cmd, args, home: opts.env.HERMES_HOME, detached: opts.detached });
+      return { pid: 4242, unref() {} };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(spawned.map((s) => s.home), [a, b]);
+  assert.ok(spawned.every((s) => s.detached === true && s.args.join(' ') === 'cron tick'));
+  assert.ok(result.profiles.every((p) => p.ok && p.pid === 4242));
+});
+
 test('the cron ticker plist starts at boot and fires every minute', () => {
   const plist = cronTickPlist({
     nodePath: '/usr/bin/node',

@@ -17,6 +17,7 @@ export function main(argv = process.argv.slice(2), { home = homedir(), log = con
   const result = tickBridgeProfiles({
     home,
     command,
+    detached: true,
     log: (line) => log(`${new Date().toISOString()} ${line}`),
   });
   log(`${new Date().toISOString()} bridge cron tick: ${result.profiles.length} profile(s), ${result.ok ? 'ok' : 'errors'}`);

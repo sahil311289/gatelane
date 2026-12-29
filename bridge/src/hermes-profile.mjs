@@ -6,8 +6,8 @@
 // store; a small persistent launchd/systemd ticker runs `hermes cron tick` for
 // each bridge profile instead.
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -216,11 +216,15 @@ export function listBridgeProfileDirs(home = homedir()) {
 }
 
 // One tick for every bridge profile. The Hermes tick lock keeps two tickers
-// from firing the same job at once.
+// from firing the same job at once. With `detached` each profile tick runs as
+// its own child and is not awaited: a long agent job in one bridge must not
+// hold the ticker and starve every other bridge's scheduled runs.
 export function tickBridgeProfiles({
   home = homedir(),
   command = '',
   runCommand = spawnSync,
+  spawnCommand = spawn,
+  detached = false,
   log = () => {},
   timeoutMs = 15 * 60 * 1000,
 } = {}) {
@@ -228,6 +232,33 @@ export function tickBridgeProfiles({
   const profiles = listBridgeProfileDirs(home);
   const results = [];
   for (const profile of profiles) {
+    if (detached) {
+      let child;
+      try {
+        const logsDir = join(profile.dir, 'logs');
+        mkdirSync(logsDir, { recursive: true });
+        const logFd = openSync(join(logsDir, 'cron-tick.log'), 'a');
+        try {
+          child = spawnCommand(hermes, ['cron', 'tick'], {
+            env: { ...process.env, HERMES_HOME: profile.dir },
+            detached: true,
+            stdio: ['ignore', logFd, logFd],
+          });
+        } finally {
+          closeSync(logFd);
+        }
+        child.unref();
+        const ok = typeof child.pid === 'number';
+        const detail = ok ? '' : 'could not start hermes cron tick';
+        if (!ok) log(`cron tick ${profile.name}: ${detail}`);
+        results.push({ name: profile.name, dir: profile.dir, ok, detail, pid: child.pid });
+      } catch (error) {
+        const detail = error?.message ?? String(error);
+        log(`cron tick ${profile.name}: ${detail}`);
+        results.push({ name: profile.name, dir: profile.dir, ok: false, detail });
+      }
+      continue;
+    }
     let result;
     try {
       result = runCommand(hermes, ['cron', 'tick'], {
