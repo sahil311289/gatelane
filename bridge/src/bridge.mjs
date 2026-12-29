@@ -3,19 +3,20 @@
 // the chat is handled as soon as it arrives, and the reply is sent back to that
 // chat. A restart resumes an unfinished task. Nothing else runs on a clock.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseEnv } from './env.mjs';
 import { applyCliMaxTokens, cliMaxOutputTokens } from './cli-config.mjs';
-import { agentBackend, agentCommand } from './hermes.mjs';
+import { agentBackend, agentCommand, bridgeHermesHome, bridgeProfileName } from './hermes.mjs';
 import { ensureBridgeHermesProfile, ensureCronTicker } from './hermes-profile.mjs';
 import { transcribeVoiceFile, voiceCommand } from './voice.mjs';
 import { gatelaneHome } from './instances.mjs';
-import { acquireBotLock, releaseBotLock } from './lock.mjs';
+import { acquireBotLock, acquireHermesBotLock, releaseBotLock, releaseHermesBotLock, releaseHermesBotLockSync } from './lock.mjs';
 import { assertExtraSeat, licenseStopMessage, recordLicenseOk, renewSeat, scheduleLicenseCheck, seatDirectory } from './license.mjs';
 import { pullQueueRepo, syncNote } from './git.mjs';
 import { createWorkspaceGit, syncWorkRepos } from './workspace.mjs';
@@ -675,7 +676,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
 // Ctrl-C or a service stop should not look like a crash in the chat, and the
 // in-memory running marker should not survive into the queue file.
-export function installShutdown({ bridge, telegram, exit = (code) => process.exit(code), log = console.log, lockPath = '' } = {}) {
+export function installShutdown({ bridge, telegram, exit = (code) => process.exit(code), log = console.log, lockPath = '', hermesLockPath = '' } = {}) {
   let stopping = false;
   const stop = async (signal) => {
     if (stopping) return;
@@ -703,6 +704,7 @@ export function installShutdown({ bridge, telegram, exit = (code) => process.exi
       await saveState(bridge.values ?? {}, stateSnapshot(bridge.state)).catch(() => {});
     }
     await releaseBotLock(lockPath);
+    await releaseHermesBotLock(hermesLockPath);
     exit(0);
   };
   process.once('SIGINT', () => void stop('SIGINT'));
@@ -717,6 +719,15 @@ export async function main() {
     process.exitCode = 1;
     return;
   }
+  const values = loaded.values;
+  const hermesLock = await acquireHermesBotLock({
+    token: values.TELEGRAM_BOT_TOKEN,
+    profileHome: bridgeHermesHome(values, homedir()),
+    profileName: bridgeProfileName(values),
+  });
+  process.once('exit', () => {
+    releaseHermesBotLockSync(hermesLock.path, { readSync: readFileSync, unlinkSync });
+  });
   const seatDir = seatDirectory();
   const seatClaim = !process.env.GATELANE_ENV;
   const seat = await assertExtraSeat({
@@ -731,7 +742,6 @@ export async function main() {
     return;
   }
   await recordLicenseOk(seatDir);
-  const values = loaded.values;
   const problems = problemsWith(values);
   if (problems.length) {
     console.error(`Cannot start:\n- ${problems.join('\n- ')}\n\nRun make wizard.`);
@@ -807,7 +817,7 @@ export async function main() {
       log(`could not set the cline cli output cap: ${cliCap.error}`);
     }
   }
-  const stop = installShutdown({ bridge, telegram: bridge.ctx.telegram, log, lockPath: lock.path });
+  const stop = installShutdown({ bridge, telegram: bridge.ctx.telegram, log, lockPath: lock.path, hermesLockPath: hermesLock.path });
   const stopChecking = scheduleLicenseCheck({
     check: () => renewSeat({
       token: values.TELEGRAM_BOT_TOKEN,
