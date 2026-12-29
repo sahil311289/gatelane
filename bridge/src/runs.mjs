@@ -516,7 +516,7 @@ async function persistTurn(ctx, active) {
     ctx.state.active = null;
     ctx.state.progress = null;
   } else {
-    const text = String(active.text ?? '').trim().slice(0, 2000);
+    const text = String(active.text ?? '').trim();
     const chatId = String(active.chatId ?? '').trim();
     ctx.state.active = text || chatId
       ? { chatId, kind: active.kind === 'task' ? 'task' : 'chat', text }

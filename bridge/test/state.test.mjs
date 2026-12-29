@@ -63,6 +63,19 @@ test('a missing or corrupt file is a clean start', async () => {
   });
 });
 
+test('a long active turn and failed request are kept whole across a save', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-state-long-'));
+  const values = { QUEUE_REPO: dir };
+  const long = `Long request: ${'abcdefghij'.repeat(5000)}: end`;
+  await saveState(values, {
+    active: { chatId: '4242', kind: 'chat', text: long },
+    lastFailed: { chatId: '4242', text: long },
+  });
+  const back = await readState(values);
+  assert.equal(back.active.text, long, 'the whole active request survives a restart');
+  assert.equal(back.lastFailed.text, long, 'the whole failed request is kept for retry');
+});
+
 test('the offset and seen list survive a save', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gatelane-state-'));
   const values = { QUEUE_REPO: dir };

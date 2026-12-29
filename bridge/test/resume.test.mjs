@@ -161,6 +161,19 @@ test('a chat turn is unfinished until it finishes, and a shutdown keeps it', asy
   await (await runOneOff({ ctx: cut, text: 'fix the login' })).follow();
   assert.equal(cut.state.active.text, 'fix the login');
   assert.equal((await readState(values)).active.text, 'fix the login');
+
+  const long = `Long turn: ${'abcdefghij'.repeat(5000)}: end`;
+  const longCut = {
+    values,
+    state: {},
+    runCline: async () => {
+      longCut.state.stopping = true;
+      return { ok: true, output: 'cut' };
+    },
+  };
+  await (await runOneOff({ ctx: longCut, text: long })).follow();
+  assert.equal(longCut.state.active.text, long);
+  assert.equal((await readState(values)).active.text, long, 'a long unfinished turn survives whole');
 });
 
 test('the same unfinished work is not resumed again inside the cooldown', async () => {

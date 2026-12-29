@@ -535,6 +535,54 @@ test('a long queued message is kept whole, in FIFO order, through a restart', as
   assert.equal(handled[1], 'after the long one', 'the next message still runs after it');
 });
 
+test('a whole poll batch is queued in order, including a long message, and none is lost', async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-batch-fifo-'));
+  const longText = `Long request: ${'abcdefghij'.repeat(5000)}: end`;
+  const batch = [message('start next'), message(longText), message('third'), message('fourth')];
+  const handled = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let polls = 0;
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram: {
+      async send() { return { ok: true }; },
+      async typing() { return { ok: true }; },
+      async updates({ offset }) {
+        polls += 1;
+        return polls === 1
+          ? { ok: true, updates: batch, offset: batch.length + 1 }
+          : { ok: true, updates: [], offset };
+      },
+    },
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  bridge.handle = async (text) => {
+    handled.push(text);
+    if (text === 'start next') await gate;
+    return `Answered: ${text.slice(0, 20)}`;
+  };
+
+  await bridge.poll({ timeoutSeconds: 0 });
+  assert.deepEqual(handled, ['start next'], 'the first message starts before the rest of the batch');
+  assert.deepEqual(bridge.state.inbox.map((item) => item.text), [longText, 'third', 'fourth'], 'the rest of the batch is saved in order');
+  const { readState } = await import('../src/state.mjs');
+  assert.equal((await readState({ QUEUE_REPO: dir })).inbox[0].text, longText, 'the long queued message is whole on disk');
+
+  release();
+  for (let i = 0; i < 200 && handled.length < 4; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.deepEqual(handled, ['start next', longText, 'third', 'fourth'], 'every message in the batch runs in FIFO order');
+  assert.equal(bridge.state.inbox.length, 0);
+});
+
 test('a failed dispatch does not advance the offset past unqueued messages', async () => {
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

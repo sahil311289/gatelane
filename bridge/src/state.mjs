@@ -245,12 +245,12 @@ function cleanFailed(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const text = String(value.text ?? '').trim();
   if (!text) return null;
-  return { chatId: String(value.chatId ?? '').trim(), text: text.slice(0, 4000) };
+  return { chatId: String(value.chatId ?? '').trim(), text };
 }
 
 function cleanActive(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const text = String(value.text ?? '').trim().slice(0, 2000);
+  const text = String(value.text ?? '').trim();
   const chatId = String(value.chatId ?? '').trim();
   if (!text && !chatId) return null;
   return {
