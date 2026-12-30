@@ -21,6 +21,7 @@ import {
 } from '../src/hermes.mjs';
 import { runCline } from '../src/cline.mjs';
 import { createBridge } from '../src/bridge.mjs';
+import { readCostUsage } from '../src/usage.mjs';
 import { readRules, runOneOff, runStart, sessionSignature, toolActivity } from '../src/runs.mjs';
 
 test('the agent backend defaults to hermes and switches on AGENT_CLI=cline', () => {
@@ -62,8 +63,9 @@ test('hermes args run one-shot with usage file and a named chat session', () => 
     thinking: 'low',
     system: 'Be brief.',
     sessionName: 'gatelane-abc',
+    usageFile: '/tmp/chat-u.json',
   });
-  assert.equal(chat[0], 'chat');
+  assert.deepEqual(chat.slice(0, 3), ['--usage-file', '/tmp/chat-u.json', 'chat']);
   assert.equal(chat[chat.indexOf('--continue') + 1], 'gatelane-abc');
   assert.ok(chat.includes('--create-if-missing'));
   assert.ok(chat.includes('--oneshot'));
@@ -340,6 +342,13 @@ test('a hermes chat turn runs the hermes chat command, not the Cline hub', async
     log: () => {},
     runCline: async (payload) => {
       seen.push(payload);
+      const file = payload.args[payload.args.indexOf('--usage-file') + 1];
+      if (file) {
+        await writeFile(
+          file,
+          JSON.stringify({ input_tokens: 12000, output_tokens: 200, reasoning_tokens: 10, estimated_cost_usd: 0.0016, api_calls: 1 }),
+        );
+      }
       return { ok: true, output: 'Hermes says hi\n\nsession_id: local-1\n', exitCode: 0 };
     },
   };
@@ -349,7 +358,8 @@ test('a hermes chat turn runs the hermes chat command, not the Cline hub', async
   assert.equal(seen.length, 1);
   assert.equal(seen[0].command, 'hermes');
   assert.equal(seen[0].mergeStderr, false);
-  assert.equal(seen[0].args[0], 'chat');
+  assert.equal(seen[0].args[0], '--usage-file');
+  assert.equal(seen[0].args[2], 'chat');
   assert.ok(seen[0].args.includes('--continue'));
   assert.ok(seen[0].args.includes('--create-if-missing'));
   assert.equal(seen[0].args[seen[0].args.indexOf('--provider') + 1], 'openrouter');
@@ -357,6 +367,12 @@ test('a hermes chat turn runs the hermes chat command, not the Cline hub', async
   assert.equal(seen[0].args[seen[0].args.indexOf('--reasoning') + 1], 'high');
   assert.equal(seen[0].args[seen[0].args.indexOf('--base-url') + 1], 'https://openrouter.ai/api/v1');
   assert.match(seen[0].args.at(-1), /hello there/);
+  const cost = await readCostUsage({ QUEUE_REPO: repo });
+  assert.equal(cost.inputTokens, 12000);
+  assert.equal(cost.outputTokens, 200);
+  assert.equal(cost.reasoningTokens, 10);
+  assert.equal(cost.cost, 0.0016);
+  assert.equal(cost.calls, 1);
 });
 
 function streamOutput({ text = 'Done.', input = 1000, output = 10, tools = [] } = {}) {

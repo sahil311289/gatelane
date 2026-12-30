@@ -85,6 +85,11 @@ export function buildHermesArgs({
   const lead = String(system ?? '').trim();
   const full = lead ? `${lead}\n\n${said}` : said;
   const args = [];
+  // --usage-file is a top-level flag, accepted before the chat subcommand: it
+  // records the run's estimated cost, api_calls and reasoning tokens that
+  // stream-json's result event does not carry. The stream's token counts stay
+  // as a fallback, and chat sessions carry it too so their turns record cost.
+  if (usageFile) args.push('--usage-file', usageFile);
   if (sessionName) {
     args.push('chat');
     // The bridge already carries the rules, ledger and task in the prompt, and
@@ -108,10 +113,6 @@ export function buildHermesArgs({
   // readable step and elapsed time instead of nothing until the final answer.
   // The prompt already has the rulebook digest and working state; do not let
   // Hermes load AGENTS.md/memory a second time.
-  // --usage-file is a top-level flag, accepted before the chat subcommand: it
-  // records estimated cost, api_calls and reasoning tokens that stream-json's
-  // result event does not carry. The stream's token counts stay as a fallback.
-  if (usageFile) args.push('--usage-file', usageFile);
   args.push('chat');
   if (provider) args.push('--provider', provider);
   if (model) args.push('--model', model);

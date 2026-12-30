@@ -1659,12 +1659,14 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
           }
         }
       : undefined;
+    const usageFile = hermes ? hermesUsagePath() : '';
     const args = hermes
       ? (ctx.buildArgs ?? buildHermesArgs)(
           hermesOptions(values, prompt, {
             timeoutMinutes: minutes,
             system: chatSystem,
             sessionName: hermesSessionFor(ctx, key),
+            usageFile,
           }),
         )
       : (ctx.buildArgs ?? buildClineArgs)({
@@ -1689,9 +1691,16 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     if (flags) flags.failed = !run.ok;
     const stream = hermes ? parseHermesStream(run.output) : null;
     if (stream?.sawTool && flags) flags.sawTool = true;
-    const cliUsage = hermes
-      ? stream.usage
-      : extractCliUsage(run.output);
+    let cliUsage;
+    if (hermes) {
+      // The usage file carries the turn's estimated cost and reasoning tokens
+      // (stream-json's result event has tokens but no cost); the stream stays
+      // as the fallback when the file was not written.
+      const fromFile = await extractHermesUsage(usageFile);
+      cliUsage = fromFile.ok ? fromFile : stream.usage;
+    } else {
+      cliUsage = extractCliUsage(run.output);
+    }
     if (cliUsage.ok) {
       recordCliSessionUsage(ctx.state, chatKey(ctx), cliUsage);
       await recordCostUsage(values, cliUsage).catch(() => {});
