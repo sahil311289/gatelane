@@ -2309,7 +2309,7 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   // The live bubble is edited directly, not through the bridge's sendText, so
   // the daily usage footer is added here; when the bubble is absent the same
   // text goes back through sendText, which adds it instead.
-  const shown = await live.finish(await withUsageFooter(ctx.values, last), { cancelled });
+  const shown = await live.finish(await withUsageFooter(ctx.values, last, { model: ctx.llm?.codingModel || '' }), { cancelled });
   if (last && !cancelled && !failed && typeof ctx.speakReply === 'function') {
     await ctx.speakReply(last, { replyTo: Number(replyTo) || 0 }).catch(() => {});
   }

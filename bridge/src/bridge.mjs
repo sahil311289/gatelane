@@ -91,7 +91,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   const sendText = async (text, { chatId, replyTo = 0, buttons = null, footer = true } = {}) => {
     const raw = String(text ?? '').trim();
     if (!raw) return { ok: true };
-    const clean = footer ? await withUsageFooter(values, raw) : raw;
+    const clean = footer ? await withUsageFooter(values, raw, { model: ctx.llm?.codingModel || '' }) : raw;
     const to = String(chatId || values.TELEGRAM_CHAT_ID || '').trim();
     let result;
     try {
@@ -141,7 +141,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   // it (no second "Finished" bubble); if the edit fails, the full reply is sent
   // as a normal message instead.
   const deliverReply = async (reply, { chatId, replyTo = 0, buttons = null, bubbleId = null, speak = true } = {}) => {
-    const text = await withUsageFooter(values, reply);
+    const text = await withUsageFooter(values, reply, { model: ctx.llm?.codingModel || '' });
     if (!text) return { ok: true };
     if (bubbleId && telegram.edit) {
       const chunks = splitForTelegram(text);

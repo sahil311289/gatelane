@@ -123,23 +123,31 @@ export function costUsageLine(cost = {}) {
   return bits.join(' ');
 }
 
+// The model configured for this bridge, so the footer can name what answered.
+export function activeModel(values = {}) {
+  return String(values.CLINE_MODEL || values.OPENROUTER_CODING_MODEL || values.LOCAL_LLM_MODEL || '').trim();
+}
+
 // The compact line carried by every reply: today's tokens and cost, nothing
-// else. Read from the local daily ledger, so it costs no model tokens.
-export function usageFooter(cost = {}) {
+// else, plus the model that answered when one is known. Read from the local
+// daily ledger, so it costs no model tokens.
+export function usageFooter(cost = {}, { model = '' } = {}) {
   const c = { ...emptyCostUsage(), ...cost };
   const fmt = (value) => Number(value || 0).toLocaleString('en-US');
   const reasoning = c.reasoningTokens ? ` (${fmt(c.reasoningTokens)} reasoning)` : '';
-  return `today usage: ${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out${reasoning} · $${Number(c.cost || 0).toFixed(4)}`;
+  const named = String(model ?? '').trim();
+  const who = named ? ` · ${named}` : '';
+  return `today usage: ${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out${reasoning} · $${Number(c.cost || 0).toFixed(4)}${who}`;
 }
 
 // Appends the daily usage footer to a reply. A reply that already carries the
 // detailed `today usage:` line (the usage/status command) is left as it is.
-export async function withUsageFooter(values = {}, text = '', { now = new Date(), read = readFile } = {}) {
+export async function withUsageFooter(values = {}, text = '', { now = new Date(), read = readFile, model = '' } = {}) {
   const body = String(text ?? '').trimEnd();
   if (!body) return '';
   if (body.includes('today usage:')) return body;
   const cost = await readCostUsage(values, { now, read });
-  return `${body}\n\n${usageFooter(cost)}`;
+  return `${body}\n\n${usageFooter(cost, { model: model || activeModel(values) })}`;
 }
 
 export function usagePath(values = {}) {

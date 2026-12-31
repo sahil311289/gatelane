@@ -184,3 +184,51 @@ test('every Telegram reply carries the daily tokens and cost footer', async () =
   assert.match(sent[0], /today usage: 900 in \/ 100 out · \$0\.0012$/);
   assert.equal((sent[0].match(/today usage:/g) ?? []).length, 1);
 });
+
+test('the usage footer names the model that answered', async () => {
+  const dir = await workspace();
+  await recordCostUsage({ QUEUE_REPO: dir }, { inputTokens: 1000, outputTokens: 200, cost: 0.0025, calls: 1 });
+  const cost = await readCostUsage({ QUEUE_REPO: dir });
+  assert.equal(
+    usageFooter(cost, { model: 'deepseek/deepseek-v4.1-flash-1214' }),
+    'today usage: 1,000 in / 200 out · $0.0025 · deepseek/deepseek-v4.1-flash-1214',
+  );
+  const named = await withUsageFooter(
+    { QUEUE_REPO: dir, OPENROUTER_CODING_MODEL: 'deepseek/deepseek-v4.1-flash-1214' },
+    'done',
+  );
+  assert.match(named, /today usage: 1,000 in \/ 200 out · \$0\.0025 · deepseek\/deepseek-v4\.1-flash-1214$/);
+  const bare = await withUsageFooter({ QUEUE_REPO: dir }, 'done');
+  assert.match(bare, /today usage: 1,000 in \/ 200 out · \$0\.0025$/);
+});
+
+test('a Telegram reply footer carries the live model from the bridge', async () => {
+  const dir = await workspace();
+  await recordCostUsage({ QUEUE_REPO: dir }, { inputTokens: 900, outputTokens: 100, cost: 0.0012, calls: 1 });
+  const sent = [];
+  const bridge = createBridge({
+    values: {
+      TELEGRAM_CHAT_ID: '4242',
+      AGENT_REPO: dir,
+      QUEUE_REPO: dir,
+      QUEUE_FILE: 'QUEUE.md',
+      OPENROUTER_CODING_MODEL: 'from-env/model',
+    },
+    telegram: {
+      async send(text) {
+        sent.push(text);
+        return { ok: true, result: { message_id: 1 } };
+      },
+    },
+    llm: { codingModel: 'deepseek/deepseek-v4.1-flash-1214' },
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  await bridge.dispatchUpdate({
+    update_id: 1,
+    message: { message_id: 1, chat: { id: 4242, type: 'private' }, text: 'rules', date: 1 },
+  });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /today usage: 900 in \/ 100 out · \$0\.0012 · deepseek\/deepseek-v4\.1-flash-1214$/);
+});
