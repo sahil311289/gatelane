@@ -90,6 +90,19 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
     record(true, 'voice transcription', 'off');
   }
 
+  const voiceReplyOn = ['true', '1', 'yes', 'on'].includes(String(values.VOICE_REPLY ?? '').trim().toLowerCase());
+  if (voiceReplyOn) {
+    const fallback = process.platform === 'darwin' ? 'say' : 'espeak-ng';
+    const name = String(values.VOICE_TTS_COMMAND || fallback).trim() || fallback;
+    const path = which(name);
+    record(
+      Boolean(path),
+      `voice reply ${name} ${path || 'not found'}`,
+      '',
+      path ? '' : 'Install local text-to-speech (say on macOS, espeak-ng on Linux), or set VOICE_REPLY=false and use "voice on" in chat when it is available',
+    );
+  }
+
   const token = values.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) {
     record(false, 'TELEGRAM_BOT_TOKEN set', '', 'Run make wizard, step 2');

@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -42,6 +42,113 @@ export function voiceConfig(values = {}, { home = homedir() } = {}) {
     manifestUrl: String(values.VOICE_MODEL_MANIFEST ?? '').trim() || VOICE_MODEL_MANIFEST_URL,
     binary: String(values.WHISPER_COMMAND ?? '').trim() || 'whisper-cli',
   };
+}
+
+// Spoken replies are local too: the system's own text-to-speech (say on
+// macOS, espeak-ng on Linux) writes an audio file and ffmpeg turns it into the
+// Ogg/Opus voice note Telegram expects. No paid speech API is called.
+export function voiceReplyConfig(values = {}) {
+  const raw = String(values.VOICE_REPLY ?? '').trim().toLowerCase();
+  const enabled = ['true', '1', 'yes', 'on'].includes(raw);
+  const binary =
+    String(values.VOICE_TTS_COMMAND ?? '').trim() || (process.platform === 'darwin' ? 'say' : 'espeak-ng');
+  const rate = Number(String(values.VOICE_REPLY_RATE ?? '').trim());
+  return {
+    enabled,
+    binary,
+    voice: String(values.VOICE_REPLY_VOICE ?? '').trim(),
+    rate: Number.isFinite(rate) && rate > 0 ? Math.round(rate) : 0,
+    ffmpeg: String(values.FFMPEG_COMMAND ?? '').trim() || 'ffmpeg',
+  };
+}
+
+// The chat toggle in state wins over the .env default, so "voice on" works
+// even when VOICE_REPLY is false and survives restarts.
+export function voiceReplyEnabled(values = {}, state = null) {
+  if (state && typeof state.voiceReply === 'boolean') return state.voiceReply;
+  return voiceReplyConfig(values).enabled;
+}
+
+// A spoken answer should not read markdown punctuation, URLs or code fences
+// aloud. Keep the words and drop the markup; cap very long replies at a
+// sentence boundary so the voice note stays short.
+export function speakableText(text, { limit = 4000 } = {}) {
+  let said = String(text ?? '')
+    .replace(/\r/g, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<(?:https?:\/\/|\/\/)[^>\s]+>/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s{0,3}(?:[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1$2')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/^\s*\|.*\|\s*$/gm, (line) => line.replace(/\|/g, ', '))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (limit > 0 && said.length > limit) {
+    const cut = said.slice(0, limit);
+    const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '), cut.lastIndexOf('\n'));
+    said = (end > limit * 0.6 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '')).trim();
+  }
+  return said;
+}
+
+export async function synthesizeSpeech({
+  text,
+  values = {},
+  run = runProcess,
+  read = readFile,
+  write = writeFile,
+  mkdtempImpl = mkdtemp,
+  rmImpl = rm,
+  tmpRoot = tmpdir(),
+} = {}) {
+  const config = voiceReplyConfig(values);
+  const said = speakableText(text);
+  if (!said) return { ok: false, error: 'nothing to speak' };
+  const dir = await mkdtempImpl(join(tmpRoot, 'gatelane-tts-'));
+  const textPath = join(dir, 'speech.txt');
+  const isSay = /(^|[\\/])say$/i.test(config.binary);
+  const rawPath = join(dir, `speech.${isSay ? 'aiff' : 'wav'}`);
+  const oggPath = join(dir, 'speech.ogg');
+  const cleanup = async () => {
+    await rmImpl(dir, { recursive: true, force: true }).catch(() => {});
+  };
+  try {
+    await write(textPath, said);
+    const ttsArgs = isSay
+      ? ['-f', textPath, '-o', rawPath, ...(config.voice ? ['-v', config.voice] : []), ...(config.rate ? ['-r', String(config.rate)] : [])]
+      : ['-f', textPath, '-w', rawPath, ...(config.voice ? ['-v', config.voice] : []), ...(config.rate ? ['-s', String(config.rate)] : [])];
+    const spoken = await run({ binary: config.binary, args: ttsArgs, timeoutMs: 120_000, label: config.binary });
+    if (!spoken.ok) return { ok: false, error: `text-to-speech failed: ${spoken.error || 'unknown error'}` };
+    const converted = await run({
+      binary: config.ffmpeg,
+      args: ['-y', '-loglevel', 'error', '-i', rawPath, '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', '-ar', '48000', '-ac', '1', oggPath],
+      timeoutMs: 60_000,
+      label: 'ffmpeg',
+    });
+    if (!converted.ok) return { ok: false, error: `audio conversion failed: ${converted.error || 'ffmpeg error'}` };
+    const content = await read(oggPath);
+    if (!content?.length) return { ok: false, error: 'text-to-speech produced no audio' };
+    return { ok: true, content, filename: 'reply.ogg', mimeType: 'audio/ogg', engine: config.binary, voice: config.voice };
+  } catch (error) {
+    return { ok: false, error: error?.message ?? String(error) };
+  } finally {
+    await cleanup();
+  }
 }
 
 // whisper-cli with --no-timestamps/--no-prints writes the transcript (possibly
@@ -105,6 +212,9 @@ export function voiceCommand(text) {
     [/^(?:please\s+)?sort(?:\s+(?:the\s+)?(?:queue|tasks?|list))?(?:\s+now)?(?:\s+please)?$/, () => 'sort now'],
     [/^(?:please\s+)?(?:new|fresh)\s+(?:session|chat)(?:\s+please)?$/, () => 'new'],
     [/^(?:please\s+)?compact(?:\s+(?:the\s+)?(?:session|context))?(?:\s+please)?$/, () => 'compact'],
+    [/^(?:please\s+)?(?:turn\s+)?(?:voice|speak)(?:\s+repl(?:y|ies))?\s+(on|off)(?:\s+please)?$/, (match) => `voice ${match[1].toLowerCase()}`],
+    [/^(?:please\s+)?(?:voice|speak)\s+test(?:\s+please)?$/, () => 'voice test'],
+    [/^(?:please\s+)?(?:turn\s+)?voice(?:\s+repl(?:y|ies))?(?:\s+(?:status|please))?$/, () => 'voice'],
   ];
   for (const [pattern, command] of rules) {
     const match = pattern.exec(spoken);

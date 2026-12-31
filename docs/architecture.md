@@ -28,7 +28,10 @@ Four moving parts, one queue, one process.
 
 Two small modules stay beside the pipeline: `voice.mjs` converts a Telegram voice
 note with `ffmpeg` and transcribes it locally with `whisper.cpp`, caching the ggml
-model from the free `gatelane-models` GitHub repo; `cli-config.mjs` writes the CLI
+model from the free `gatelane-models` GitHub repo; it also speaks replies from
+the other direction when `voice on` is set in chat, using the system's local
+text-to-speech (`say` on macOS, `espeak-ng` on Linux) and `ffmpeg` to make the
+voice note, with no paid speech API. `cli-config.mjs` writes the CLI
 output cap (`maxTokens`) into Cline's provider settings file on start, since the
 CLI has no `--max-tokens` flag. Both keep the single-process shape and need no
 external API key. `model-sync.mjs` is the daily best-model check: after

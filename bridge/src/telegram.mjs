@@ -406,6 +406,21 @@ export function createTelegram({
       return postForm(`${apiBase}/bot${cleanToken}/sendVideo`, form, { timeoutMs: 120_000 });
     },
 
+    // A spoken reply goes back as a Telegram voice note (Ogg/Opus). replyTo
+    // keeps it under the message it answers, like the text reply beside it.
+    async sendVoice({ filename = 'reply.ogg', content, caption = '', replyTo = 0, to = chat } = {}) {
+      if (!content) return { ok: false, error: 'no voice content' };
+      const form = new FormData();
+      form.set('chat_id', to || chat);
+      if (replyTo && Number(replyTo)) {
+        form.set('reply_to_message_id', String(Number(replyTo)));
+        form.set('allow_sending_without_reply', 'true');
+      }
+      if (caption) form.set('caption', caption.slice(0, 1000));
+      form.set('voice', new Blob([content], { type: 'audio/ogg' }), filename);
+      return postForm(`${apiBase}/bot${cleanToken}/sendVoice`, form, { timeoutMs: 120_000 });
+    },
+
     // Several photos in one album message instead of a pile of bubbles.
     async sendAlbum({ photos = [], caption = '' } = {}) {
       const items = photos.slice(0, 10);

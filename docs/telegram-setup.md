@@ -98,6 +98,10 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
   locally without a model. `delete 3` (or `delete task 3 from backlog`) removes numbered
   tasks from a queue section without starting an agent run. If transcription fails, the
   saved file and reason are passed to the agent.
+- Answers can also be listened to: `voice on` makes the bot send each model answer as a
+  Telegram voice note beside the text, spoken on this machine with the system's text-to-speech
+  (`say` on macOS, `espeak-ng` on Linux) and converted by `ffmpeg` — no paid speech service.
+  `voice off` stops it, `voice` shows whether it is on, and `voice test` sends a sample now.
 - One-tap buttons follow the actions: after a task finishes, tap `Ship it`, `Diff`, a rework
   preset (`Rework tests`, `Rework review`, `Rework simplify`) or `Status` instead of typing
   the words; `stop` stays reachable while a task runs. The `approved` list shows `Start 1/2/3`

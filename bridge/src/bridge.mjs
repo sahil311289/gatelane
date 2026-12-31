@@ -14,7 +14,7 @@ import { parseEnv } from './env.mjs';
 import { applyCliMaxTokens, cliMaxOutputTokens } from './cli-config.mjs';
 import { agentBackend, agentCommand, bridgeHermesHome, bridgeProfileName } from './hermes.mjs';
 import { ensureBridgeHermesProfile, ensureCronTicker } from './hermes-profile.mjs';
-import { transcribeVoiceFile, voiceCommand } from './voice.mjs';
+import { speakableText, synthesizeSpeech, transcribeVoiceFile, voiceCommand, voiceReplyEnabled } from './voice.mjs';
 import { gatelaneHome } from './instances.mjs';
 import { acquireBotLock, acquireHermesBotLock, releaseBotLock, releaseHermesBotLock, releaseHermesBotLockSync } from './lock.mjs';
 import { assertExtraSeat, licenseStopMessage, recordLicenseOk, renewSeat, scheduleLicenseCheck, seatDirectory } from './license.mjs';
@@ -64,7 +64,7 @@ export function problemsWith(values) {
   return problems;
 }
 
-export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile, envPath = '' }) {
+export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile, synthesize = synthesizeSpeech, envPath = '' }) {
   const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand, envPath };
   if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
   if (!state.hermesSessions || typeof state.hermesSessions !== 'object') state.hermesSessions = {};
@@ -74,6 +74,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   if (!Array.isArray(state.inbox)) state.inbox = [];
   if (!Array.isArray(state.outbox)) state.outbox = [];
   if (state.progress === undefined) state.progress = null;
+  if (state.voiceReply === undefined) state.voiceReply = null;
 
   const save = async (what = 'state') => {
     try {
@@ -107,10 +108,39 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     return result;
   };
 
+  // A spoken reply: when voice is on, the text everything already sends goes
+  // out with a Telegram voice note made on this machine (say / espeak-ng and
+  // ffmpeg). A failure is logged and never blocks or replaces the text reply.
+  const speakReply = async (text, { chatId, replyTo = 0, force = false } = {}) => {
+    if (!force && !voiceReplyEnabled(values, state)) return { ok: false, skipped: true };
+    if (!telegram?.sendVoice) return { ok: false, error: 'telegram sendVoice is not available' };
+    const said = speakableText(text);
+    if (!said) return { ok: false, error: 'nothing to speak' };
+    const made = await synthesize({ text: said, values });
+    if (!made?.ok) {
+      log(`voice reply skipped: ${made?.error || 'speech synthesis failed'}`);
+      return { ok: false, error: made?.error || 'speech synthesis failed' };
+    }
+    try {
+      const result = await telegram.sendVoice({
+        filename: made.filename || 'reply.ogg',
+        content: made.content,
+        replyTo: Number(replyTo) || 0,
+        to: String(chatId || values.TELEGRAM_CHAT_ID || '').trim(),
+      });
+      if (result && result.ok === false) log(`voice reply not delivered: ${result.error || 'telegram rejected it'}`);
+      return result || { ok: false, error: 'no result' };
+    } catch (error) {
+      log(`voice reply not delivered: ${error?.message ?? error}`);
+      return { ok: false, error: error?.message ?? String(error) };
+    }
+  };
+  ctx.speakReply = speakReply;
+
   // A finished task reply replaces the progress bubble when Telegram can edit
   // it (no second "Finished" bubble); if the edit fails, the full reply is sent
   // as a normal message instead.
-  const deliverReply = async (reply, { chatId, replyTo = 0, buttons = null, bubbleId = null } = {}) => {
+  const deliverReply = async (reply, { chatId, replyTo = 0, buttons = null, bubbleId = null, speak = true } = {}) => {
     const text = await withUsageFooter(values, reply);
     if (!text) return { ok: true };
     if (bubbleId && telegram.edit) {
@@ -123,11 +153,14 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           for (let i = 1; i < chunks.length; i += 1) {
             await sendText(chunks[i], { chatId, buttons: i === chunks.length - 1 ? buttons : null, footer: false });
           }
+          if (speak) await speakReply(reply, { chatId, replyTo });
           return { ok: true, edited: true };
         }
       }
     }
-    return sendText(text, { chatId, replyTo, buttons, footer: false });
+    const sent = await sendText(text, { chatId, replyTo, buttons, footer: false });
+    if (speak) await speakReply(reply, { chatId, replyTo });
+    return sent;
   };
 
   const flushOutbox = async () => {
@@ -534,6 +567,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     handle,
     state,
     sendText,
+    speakReply,
     flushOutbox,
 
     // Turn one update into work. `true` means it was a real command or message.
@@ -691,6 +725,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       state.active = saved.active ?? null;
       state.progress = saved.progress ?? state.progress ?? null;
       state.cleanStop = saved.cleanStop ?? state.cleanStop ?? false;
+      state.voiceReply = typeof saved.voiceReply === 'boolean' ? saved.voiceReply : state.voiceReply;
       const leftover = saved.inbox ?? [];
       if (state.offset) log(`resuming at update ${state.offset}`);
       await this.publishCommands();

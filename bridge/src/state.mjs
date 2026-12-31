@@ -41,6 +41,7 @@ export async function readState(values, { read = readFile } = {}) {
       active: cleanActive(parsed.active),
       progress: cleanProgress(parsed.progress),
       cleanStop: Boolean(parsed.cleanStop),
+      voiceReply: typeof parsed.voiceReply === 'boolean' ? parsed.voiceReply : null,
     };
   } catch {
     return emptyState();
@@ -66,6 +67,7 @@ function emptyState() {
     active: null,
     progress: null,
     cleanStop: false,
+    voiceReply: null,
   };
 }
 
@@ -88,6 +90,7 @@ export function stateSnapshot(state = {}) {
     active: state.active ?? null,
     progress: state.progress ?? null,
     cleanStop: Boolean(state.cleanStop),
+    voiceReply: typeof state.voiceReply === 'boolean' ? state.voiceReply : null,
   };
 }
 
@@ -95,7 +98,7 @@ export function stateSnapshot(state = {}) {
 // half-written state file behind. The previous good copy stays until the rename.
 export async function saveState(
   values,
-  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null, progress = null, cleanStop = false } = {},
+  { offset = 0, seen = [], chat = [], sessions = {}, hermesSessions = {}, sessionSignatures = {}, sessionTurns = {}, sessionUsage = {}, taskUsage = null, inbox = [], outbox = [], lastResume = null, lastFailed = null, active = null, progress = null, cleanStop = false, voiceReply = null } = {},
   { write = writeFile, renameImpl = rename, mkdirImpl = mkdir } = {},
 ) {
   const path = statePath(values);
@@ -117,6 +120,7 @@ export async function saveState(
     active: cleanActive(active),
     progress: cleanProgress(progress),
     cleanStop: Boolean(cleanStop),
+    voiceReply: typeof voiceReply === 'boolean' ? voiceReply : null,
   };
   const previous = writeQueues.get(path) ?? Promise.resolve();
   const task = previous.catch(() => {}).then(async () => {

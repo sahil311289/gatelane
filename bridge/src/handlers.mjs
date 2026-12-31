@@ -24,6 +24,7 @@ import { runModelSync } from './model-sync.mjs';
 import { getAllowance, licenseBase, seatDirectory } from './license.mjs';
 import { startBridge } from './daemon.mjs';
 import { clarifySpec, draftSpec, newestSpec, planSpec, specReady, specSlug, tasksSpec, writeSpec } from './spec.mjs';
+import { voiceReplyConfig, voiceReplyEnabled } from './voice.mjs';
 
 export async function summarizeTask(llm, full) {
   const text = String(full ?? '').trim();
@@ -359,6 +360,8 @@ export async function handleCommand({ text, ctx }) {
       return { reply: await statusReply({ ctx }) };
     case 'usage':
       return { reply: await usageReply({ ctx }) };
+    case 'voice':
+      return voiceControlReply({ ctx, command });
     case 'newSession':
       return newSessionReply({ ctx });
     case 'compact':
@@ -425,6 +428,36 @@ export async function handleCommand({ text, ctx }) {
     default:
       return runOneOff({ ctx, text: command.text ?? text });
   }
+}
+
+async function voiceControlReply({ ctx, command }) {
+  const mode = String(command.mode || 'status').toLowerCase();
+  const { values } = ctx;
+  if (mode === 'on' || mode === 'off') {
+    if (ctx.state) ctx.state.voiceReply = mode === 'on';
+    if (ctx.values && ctx.state) await saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+    return {
+      reply:
+        mode === 'on'
+          ? 'Voice replies are on. Answers come as text and as a voice note, spoken on this machine with no paid service. Say "voice off" to stop.'
+          : 'Voice replies are off. Say "voice on" to hear answers as voice notes.',
+    };
+  }
+  if (mode === 'test') {
+    if (typeof ctx.speakReply !== 'function') return { reply: 'Voice replies are not available on this bridge.' };
+    const sent = await ctx.speakReply('Voice replies are working. Answers are read aloud on this machine.', {
+      chatId: ctx.chatId,
+      force: true,
+    });
+    if (sent?.ok) return { reply: 'Sent a test voice note.' };
+    return { reply: `Could not send a voice note: ${sent?.error || 'speech synthesis failed'}` };
+  }
+  const config = voiceReplyConfig(values);
+  const on = voiceReplyEnabled(values, ctx.state);
+  const voice = config.voice ? `, voice ${config.voice}` : '';
+  return {
+    reply: `Voice replies are ${on ? 'on' : 'off'} (local text-to-speech via ${config.binary}${voice}; no paid service). Say "voice on" or "voice off".`,
+  };
 }
 
 async function modelSyncReply(ctx) {

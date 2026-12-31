@@ -2310,6 +2310,9 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   // the daily usage footer is added here; when the bubble is absent the same
   // text goes back through sendText, which adds it instead.
   const shown = await live.finish(await withUsageFooter(ctx.values, last), { cancelled });
+  if (last && !cancelled && !failed && typeof ctx.speakReply === 'function') {
+    await ctx.speakReply(last, { replyTo: Number(replyTo) || 0 }).catch(() => {});
+  }
   const captured = await postRunMedia(ctx, { sinceMs: startedAt, caption: String(text ?? '').trim().slice(0, 40) });
   const note = captured ? `${captured} screenshot${captured === 1 ? '' : 's'} posted.` : '';
   if (shown) return note;

@@ -60,7 +60,17 @@ test('a missing or corrupt file is a clean start', async () => {
     active: null,
     progress: null,
     cleanStop: false,
+    voiceReply: null,
   });
+});
+
+test('the voice reply toggle survives a save and reload', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-state-voice-'));
+  const values = { QUEUE_REPO: dir };
+  await saveState(values, { voiceReply: true });
+  assert.equal((await readState(values)).voiceReply, true);
+  await saveState(values, { voiceReply: false });
+  assert.equal((await readState(values)).voiceReply, false);
 });
 
 test('a long active turn and failed request are kept whole across a save', async () => {

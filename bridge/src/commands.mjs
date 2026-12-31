@@ -18,6 +18,7 @@ const START_BRIDGE = /^(?:start|run)\s+(?:the\s+)?bridge\s+#?(\d+|all)$/i;
 // allowed to run comes up in one reply, which is how the owner's machine brings
 // its three up together.
 const ENABLE_ALL_BRIDGES = /^(?:enable|turn on|start|run)\s+(?:all|every)\s+(?:(?:the\s+)?(?:#?\d+\s+)?bridges?)$/i;
+const VOICE = /^\/?(?:voice|speak)(?:\s+(on|off|status|test))?[.!]?$/i;
 const SHIP = /^(ship it|ship|merge it|done it)$/i;
 const MARK_DONE = /^(?:mark|set)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)\s+(?:as\s+)?(?:done|complete[d]?)[.!]?$/i;
 const DONE = /^(?:done|complete|close)\s+(?:the\s+)?(?:approved\s+)?(?:task\s+)?#?(\d+)[.!]?$/i;
@@ -59,6 +60,7 @@ export const BOT_COMMANDS = [
   { command: 'new', description: 'Start a fresh chat session (clears old context)' },
   { command: 'compact', description: 'Rotate the session with a short recap of the recent chat' },
   { command: 'usage', description: 'Model, reasoning, session tokens, lifetime cost and daily spend' },
+  { command: 'voice', description: 'Read answers aloud as voice notes (on, off or test)' },
   { command: 'retry', description: 'Retry the last request that failed' },
   { command: 'sort', description: 'Re-sort the approved queue' },
   { command: 'ship', description: 'Merge the finished branch and mark the task done' },
@@ -133,6 +135,10 @@ export function parseCommand(raw) {
   if (/^\/?new$/i.test(text)) return { kind: 'newSession' };
   if (/^\/?compact$/i.test(text)) return { kind: 'compact' };
   if (/^\/?retry$/i.test(text)) return { kind: 'retry' };
+  const voice = VOICE.exec(text);
+  if (voice && (voice[1] || /^\/?(?:voice|speak)$/i.test(text))) {
+    return { kind: 'voice', mode: String(voice[1] || 'status').toLowerCase() };
+  }
   if (/^\/?logs?(\s+file)?$/i.test(text)) return { kind: 'logs', asFile: /file/i.test(text) };
   if (/^\/?proof(\s+file)?$/i.test(text)) return { kind: 'proof', asFile: /\s+file$/i.test(text) };
   if (BRIDGES.test(text)) return { kind: 'bridges' };
@@ -284,6 +290,8 @@ export const HELP = [
   'rules          how the workflow is configured right now',
   'status         queue counts, running task, last gate result',
   'usage          model, reasoning effort, session turns and daily spend',
+  'voice          read answers aloud as voice notes, spoken on this machine',
+  'voice on/off   turn spoken replies on or off ("voice test" sends one now)',
   'new            start a fresh chat session (clears the old context)',
   'compact        start a fresh session with a short recap of the recent chat',
   'retry          run the last request that failed again',
