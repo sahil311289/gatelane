@@ -1341,13 +1341,38 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
       text = final;
       status = '';
       const chunks = splitForTelegram(final);
+      const buttons = typeof ctx?.voiceButtons === 'function' ? ctx.voiceButtons() : null;
+      const remember = (id) => {
+        try {
+          ctx?.noteReply?.(id, final);
+        } catch {
+          // the button fallback still works without the in-memory map
+        }
+      };
       if (!messageId) {
-        const sent = await telegram.send(chunks[0] ?? final, { replyTo });
-        for (const chunk of chunks.slice(1)) await telegram.send(chunk);
+        const sent = await telegram.send(chunks[0] ?? final, {
+          replyTo,
+          ...(chunks.length === 1 && buttons ? { buttons } : {}),
+        });
+        let lastSent = sent;
+        for (let i = 1; i < chunks.length; i += 1) {
+          lastSent = await telegram.send(chunks[i], {
+            ...(i === chunks.length - 1 && buttons ? { buttons } : {}),
+          });
+        }
+        remember(lastSent?.result?.message_id ?? sent?.result?.message_id);
         return Boolean(sent?.ok);
       }
-      if (telegram.edit) await telegram.edit(messageId, chunks[0] ?? final);
-      for (const chunk of chunks.slice(1)) await telegram.send(chunk);
+      if (telegram.edit) {
+        await telegram.edit(messageId, chunks[0] ?? final, chunks.length === 1 && buttons ? { buttons } : {});
+      }
+      let lastSent = { result: { message_id: messageId } };
+      for (let i = 1; i < chunks.length; i += 1) {
+        lastSent = await telegram.send(chunks[i], {
+          ...(i === chunks.length - 1 && buttons ? { buttons } : {}),
+        });
+      }
+      remember(lastSent?.result?.message_id ?? messageId);
       return true;
     },
   };

@@ -102,6 +102,9 @@ phone without opening a folder on the laptop. Nothing is kept in `/tmp`. Files (
   Telegram voice note beside the text, spoken on this machine with the system's text-to-speech
   (`say` on macOS, `espeak-ng` on Linux) and converted by `ffmpeg` — no paid speech service.
   `voice off` stops it, `voice` shows whether it is on, and `voice test` sends a sample now.
+  Because local speech is free, every answer carries the choice right under the message when
+  voice replies are off (`Voice reply` for that message, `Voice on (text + voice)` for all
+  answers) and a `Text only` button when they are on, so both options are always one tap away.
 - One-tap buttons follow the actions: after a task finishes, tap `Ship it`, `Diff`, a rework
   preset (`Rework tests`, `Rework review`, `Rework simplify`) or `Status` instead of typing
   the words; `stop` stays reachable while a task runs. The `approved` list shows `Start 1/2/3`

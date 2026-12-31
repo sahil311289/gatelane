@@ -31,7 +31,10 @@ note with `ffmpeg` and transcribes it locally with `whisper.cpp`, caching the gg
 model from the free `gatelane-models` GitHub repo; it also speaks replies from
 the other direction when `voice on` is set in chat, using the system's local
 text-to-speech (`say` on macOS, `espeak-ng` on Linux) and `ffmpeg` to make the
-voice note, with no paid speech API. `cli-config.mjs` writes the CLI
+voice note, with no paid speech API. Spoken replies cost nothing, so every
+answer also carries inline buttons offering both choices: `Voice reply` for
+that message, `Voice on (text + voice)` for every answer, and `Text only` to
+switch back. `cli-config.mjs` writes the CLI
 output cap (`maxTokens`) into Cline's provider settings file on start, since the
 CLI has no `--max-tokens` flag. Both keep the single-process shape and need no
 external API key. `model-sync.mjs` is the daily best-model check: after

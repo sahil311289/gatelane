@@ -439,8 +439,8 @@ async function voiceControlReply({ ctx, command }) {
     return {
       reply:
         mode === 'on'
-          ? 'Voice replies are on. Answers come as text and as a voice note, spoken on this machine with no paid service. Say "voice off" to stop.'
-          : 'Voice replies are off. Say "voice on" to hear answers as voice notes.',
+          ? 'Voice replies are on. Answers come as text and as a voice note, spoken on this machine with no paid service. Tap "Text only" under any answer or say "voice off" to stop.'
+          : 'Voice replies are off. Answers come as text; tap "Voice reply" under any answer for a voice note, or "Voice on" (or say "voice on") to hear every answer too.',
     };
   }
   if (mode === 'test') {
@@ -456,7 +456,7 @@ async function voiceControlReply({ ctx, command }) {
   const on = voiceReplyEnabled(values, ctx.state);
   const voice = config.voice ? `, voice ${config.voice}` : '';
   return {
-    reply: `Voice replies are ${on ? 'on' : 'off'} (local text-to-speech via ${config.binary}${voice}; no paid service). Say "voice on" or "voice off".`,
+    reply: `Voice replies are ${on ? 'on' : 'off'} (local text-to-speech via ${config.binary}${voice}; no paid service). Every answer carries a voice option button: "Voice reply" for one message, "Voice on" for text plus voice on every answer, and "Text only" to switch back. Say "voice on" or "voice off" too.`,
   };
 }
 

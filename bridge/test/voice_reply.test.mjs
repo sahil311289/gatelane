@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createBridge } from '../src/bridge.mjs';
+import { createBridge, voiceOptionButtons } from '../src/bridge.mjs';
 import { parseCommand } from '../src/commands.mjs';
 import { handleCommand } from '../src/handlers.mjs';
 import { createTelegram } from '../src/telegram.mjs';
@@ -185,4 +185,79 @@ test('the voice command toggles, reports and tests spoken replies', async () => 
   assert.match(test.reply, /Sent a test voice note/);
   assert.equal(spoken.length, 1);
   assert.equal(spoken[0].opts.force, true);
+});
+
+test('every answer offers both voice choices inline by default', () => {
+  const off = voiceOptionButtons({}, null).flat().map((button) => button.callback_data);
+  assert.deepEqual(off, ['voice-this', 'voice-on']);
+  assert.match(voiceOptionButtons({}, null).flat().map((button) => button.text).join(' '), /Voice reply.*Voice on/);
+  const on = voiceOptionButtons({ VOICE_REPLY: 'true' }, null).flat();
+  assert.deepEqual(on.map((button) => button.callback_data), ['voice-off']);
+  assert.equal(on[0].text, '🔇 Text only');
+});
+
+test('reply buttons speak the answer on one tap and let the user turn voice on', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-voice-buttons-'));
+  const sent = [];
+  const sentVoice = [];
+  const heard = [];
+  const telegram = {
+    async send(text, options = {}) {
+      sent.push({ text, options });
+      return { ok: true, result: { message_id: 70 } };
+    },
+    async sendVoice(payload) {
+      sentVoice.push(payload);
+      return { ok: true, result: { message_id: 71 } };
+    },
+    async answerCallback() {
+      return { ok: true };
+    },
+  };
+  const state = { voiceReply: false };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '42', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md' },
+    telegram,
+    state,
+    log: () => {},
+    synthesize: async ({ text }) => {
+      heard.push(text);
+      return { ok: true, content: Buffer.from('ogg'), filename: 'reply.ogg' };
+    },
+  });
+
+  await bridge.sendText('Hello **there**', { chatId: '42' });
+  assert.equal(sent.length, 1);
+  const rows = sent[0].options.buttons;
+  assert.deepEqual(rows.flat().map((button) => button.callback_data), ['voice-this', 'voice-on']);
+
+  // One tap on "Voice reply" sends a voice note of that answer, keeping text.
+  await bridge.dispatchUpdate({
+    update_id: 900,
+    callback_query: {
+      id: 'cb-1',
+      data: 'voice-this',
+      from: { id: '42' },
+      message: { message_id: 70, chat: { id: '42' } },
+    },
+  });
+  assert.deepEqual(heard, ['Hello there']);
+  assert.equal(sentVoice.length, 1);
+  assert.equal(sentVoice[0].replyTo, 70);
+  assert.equal(state.voiceReply, false, 'one message as voice does not flip the global toggle');
+
+  // One tap on "Voice on" turns voice replies on for every answer.
+  await bridge.dispatchUpdate({
+    update_id: 901,
+    callback_query: {
+      id: 'cb-2',
+      data: 'voice-on',
+      from: { id: '42' },
+      message: { message_id: 72, chat: { id: '42' } },
+    },
+  });
+  assert.equal(state.voiceReply, true);
+  const confirmation = sent.find((item) => /Voice replies are on/.test(item.text));
+  assert.ok(confirmation);
+  assert.deepEqual(confirmation.options.buttons.flat().map((button) => button.callback_data), ['voice-off']);
 });

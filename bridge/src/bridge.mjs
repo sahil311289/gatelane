@@ -64,6 +64,18 @@ export function problemsWith(values) {
   return problems;
 }
 
+// Spoken text is free (local say/espeak-ng + ffmpeg), so every answer offers
+// both choices right under the message: hear this one, switch voice replies on
+// for every answer, or go back to text only.
+export function voiceOptionButtons(values = {}, state = null) {
+  return voiceReplyEnabled(values, state)
+    ? [[{ text: '🔇 Text only', callback_data: 'voice-off' }]]
+    : [[
+        { text: '🔊 Voice reply', callback_data: 'voice-this' },
+        { text: 'Voice on (text + voice)', callback_data: 'voice-on' },
+      ]];
+}
+
 export function createBridge({ values, telegram, llm, git, source, state = {}, log = console.log, transcribe = transcribeVoiceFile, synthesize = synthesizeSpeech, envPath = '' }) {
   const ctx = { values, telegram, llm, git, source, state, log, runGate: runGateCommand, envPath };
   if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
@@ -75,6 +87,20 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   if (!Array.isArray(state.outbox)) state.outbox = [];
   if (state.progress === undefined) state.progress = null;
   if (state.voiceReply === undefined) state.voiceReply = null;
+
+  // Recent answer text per Telegram message id, so the one-tap "Voice reply"
+  // button under a message can speak that exact answer without storing chat
+  // text in state.json. Bounded; old buttons fall back to "voice on".
+  const recentReplies = new Map();
+  const noteReplyText = (messageId, text) => {
+    const id = Number(messageId) || 0;
+    if (!id) return;
+    const body = String(text ?? '').replace(/\n\ntoday usage:[^\n]*$/, '').trim();
+    recentReplies.set(id, body);
+    if (recentReplies.size > 100) recentReplies.delete(recentReplies.keys().next().value);
+  };
+  ctx.noteReply = noteReplyText;
+  ctx.voiceButtons = () => voiceOptionButtons(values, state);
 
   const save = async (what = 'state') => {
     try {
@@ -88,17 +114,21 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
   // A reply that Telegram refuses stays in the outbox and is sent when the
   // connection comes back, instead of disappearing.
-  const sendText = async (text, { chatId, replyTo = 0, buttons = null, footer = true } = {}) => {
+  const sendText = async (text, { chatId, replyTo = 0, buttons = null, footer = true, offerVoice = true } = {}) => {
     const raw = String(text ?? '').trim();
     if (!raw) return { ok: true };
     const clean = footer ? await withUsageFooter(values, raw, { model: ctx.llm?.codingModel || '' }) : raw;
     const to = String(chatId || values.TELEGRAM_CHAT_ID || '').trim();
+    const rows = [...(Array.isArray(buttons) ? buttons : [])];
+    if (offerVoice) rows.push(...voiceOptionButtons(values, state));
+    const markup = rows.length ? rows : null;
     let result;
     try {
-      result = await telegram.send(clean, { to, replyTo: Number(replyTo) || 0, ...(buttons ? { buttons } : {}) });
+      result = await telegram.send(clean, { to, replyTo: Number(replyTo) || 0, ...(markup ? { buttons: markup } : {}) });
     } catch (error) {
       result = { ok: false, error: error?.message ?? String(error) };
     }
+    if (result && result.ok !== false) noteReplyText(result?.lastId ?? result?.result?.message_id, clean);
     if (result && result.ok === false) {
       state.outbox.push({ chatId: to, replyTo: Number(replyTo) || 0, text: clean, at: Date.now() });
       state.outbox = state.outbox.slice(-20);
@@ -143,15 +173,22 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
   const deliverReply = async (reply, { chatId, replyTo = 0, buttons = null, bubbleId = null, speak = true } = {}) => {
     const text = await withUsageFooter(values, reply, { model: ctx.llm?.codingModel || '' });
     if (!text) return { ok: true };
+    const rows = [...(Array.isArray(buttons) ? buttons : []), ...voiceOptionButtons(values, state)];
     if (bubbleId && telegram.edit) {
       const chunks = splitForTelegram(text);
       if (chunks.length) {
         const first = await telegram
-          .edit(bubbleId, chunks[0], buttons && chunks.length === 1 ? { buttons } : {})
+          .edit(bubbleId, chunks[0], chunks.length === 1 ? { buttons: rows } : {})
           .catch(() => null);
         if (first?.ok) {
+          noteReplyText(bubbleId, reply);
           for (let i = 1; i < chunks.length; i += 1) {
-            await sendText(chunks[i], { chatId, buttons: i === chunks.length - 1 ? buttons : null, footer: false });
+            await sendText(chunks[i], {
+              chatId,
+              buttons: i === chunks.length - 1 ? rows : null,
+              footer: false,
+              offerVoice: false,
+            });
           }
           if (speak) await speakReply(reply, { chatId, replyTo });
           return { ok: true, edited: true };
@@ -579,7 +616,23 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         if (cb) {
           if (cb.chatId !== botChat()) return false;
           if (telegram.answerCallback) void Promise.resolve(telegram.answerCallback(cb.id, '')).catch(() => {});
+          if (cb.data === 'voice-this') {
+            const said = recentReplies.get(Number(cb.messageId)) || '';
+            if (!said) {
+              return sendText(
+                'I can no longer read that message aloud. Tap "Voice on" under a new answer, or say "voice on", to get voice notes with every reply.',
+                { chatId: cb.chatId, replyTo: cb.messageId },
+              );
+            }
+            const voice = await speakReply(said, { chatId: cb.chatId, replyTo: cb.messageId, force: true });
+            if (voice?.ok) return true;
+            return sendText(`Could not send a voice note: ${voice?.error || 'speech synthesis failed'}`, {
+              chatId: cb.chatId,
+              replyTo: cb.messageId,
+            });
+          }
           const text = callbackCommand(cb.data);
+          if (!text) return false;
           return this.dispatchUpdate(
             {
               update_id: Number(update.update_id ?? cb.messageId ?? 0) || Date.now(),
@@ -1029,6 +1082,8 @@ export function ackText(text) {
 // is passed through as text, still only from the allowed chat.
 const CALLBACK_COMMANDS = {
   'start-next': 'start next',
+  'voice-on': 'voice on',
+  'voice-off': 'voice off',
   ship: 'ship it',
   stop: 'stop',
   status: 'status',

@@ -291,7 +291,7 @@ export const HELP = [
   'status         queue counts, running task, last gate result',
   'usage          model, reasoning effort, session turns and daily spend',
   'voice          read answers aloud as voice notes, spoken on this machine',
-  'voice on/off   turn spoken replies on or off ("voice test" sends one now)',
+  'voice on/off   turn spoken replies on or off (buttons under each answer do this too)',
   'new            start a fresh chat session (clears the old context)',
   'compact        start a fresh session with a short recap of the recent chat',
   'retry          run the last request that failed again',

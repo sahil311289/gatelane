@@ -294,6 +294,7 @@ export function createTelegram({
       const chunks = splitForTelegram(text);
       if (!chunks.length) return { ok: true };
       let first = { ok: true };
+      let lastFinal = null;
       for (let index = 0; index < chunks.length; index += 1) {
         const chunk = chunks[index];
         const html = markdownToHtml(chunk);
@@ -322,9 +323,10 @@ export function createTelegram({
           });
         }
         if (index === 0) first = final;
+        lastFinal = final;
         if (!final.ok) return final;
       }
-      return { ...first, chunks: chunks.length };
+      return { ...first, chunks: chunks.length, lastId: lastFinal?.result?.message_id ?? first?.result?.message_id };
     },
 
     // One message is edited as the answer grows, the way the Cline Telegram
