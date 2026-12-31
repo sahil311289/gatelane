@@ -450,7 +450,8 @@ async function voiceControlReply({ ctx, command }) {
       force: true,
     });
     if (sent?.ok) return { reply: 'Sent a test voice note.' };
-    return { reply: `Could not send a voice note: ${sent?.error || 'speech synthesis failed'}` };
+    ctx.log?.(`voice note failed: ${sent?.error || 'speech synthesis failed'}`);
+    return { reply: 'Could not send a voice note.' };
   }
   const config = voiceReplyConfig(values);
   const on = voiceReplyEnabled(values, ctx.state);

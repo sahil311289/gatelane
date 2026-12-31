@@ -371,7 +371,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       downloaded = { ok: false, error: error?.message ?? String(error) };
     }
     if (!downloaded?.ok) {
-      info.defaultText = `The user sent an attachment, but I could not download it (${downloaded?.error ?? 'unknown error'}).`;
+      info.defaultText = 'The user sent an attachment, but I could not download it.';
       return info;
     }
     const original = message.photo
@@ -459,8 +459,9 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           await clearFailure();
         })
         .catch(async (error) => {
+          log(`command failed: ${error?.message ?? error}`);
           if (!/^\/?retry$/i.test(String(text ?? '').trim())) await noteFailure(ctx.chatId, text);
-          return sendText(`That failed: ${error?.message ?? error}`, {
+          return sendText('That failed. Please try again.', {
             chatId: ctx.chatId,
             buttons: replyButtons('That failed'),
           });
@@ -550,9 +551,10 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
           return null;
         })
         .catch(async (error) => {
+          log(`command failed: ${error?.message ?? error}`);
           ctx.taskBubble = null;
           await noteFailure(chatId, text);
-          return sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
+          return sendText('That failed. Please try again.', { chatId, buttons: replyButtons('That failed') });
         })
         .finally(async () => {
           if (heartbeat) clearInterval(heartbeat);
@@ -575,7 +577,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         .catch(async (error) => {
           log(`command failed: ${error?.message ?? error}`);
           await noteFailure(chatId, text);
-          return sendText(`That failed: ${error?.message ?? error}`, {
+          return sendText('That failed. Please try again.', {
             chatId,
             buttons: replyButtons('That failed'),
           });
@@ -592,7 +594,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     } catch (error) {
       log(`command failed: ${error?.message ?? error}`);
       await noteFailure(chatId, text);
-      await sendText(`That failed: ${error?.message ?? error}`, { chatId, buttons: replyButtons('That failed') });
+      await sendText('That failed. Please try again.', { chatId, buttons: replyButtons('That failed') });
     }
     await finishInbox();
     return true;
@@ -626,7 +628,8 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
             }
             const voice = await speakReply(said, { chatId: cb.chatId, replyTo: cb.messageId, force: true });
             if (voice?.ok) return true;
-            return sendText(`Could not send a voice note: ${voice?.error || 'speech synthesis failed'}`, {
+            log(`voice note failed: ${voice?.error || 'speech synthesis failed'}`);
+            return sendText('Could not send a voice note.', {
               chatId: cb.chatId,
               replyTo: cb.messageId,
             });
@@ -876,13 +879,16 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
         result = await (ctx.startTurn ?? runOneOff)({ ctx, text: prompt, resuming: true, progress: savedProgress });
       } catch (error) {
         log(`could not resume: ${error?.message ?? error}`);
-        await sendText(`Could not resume the unfinished task: ${error?.message ?? error}`);
+        await sendText('Could not resume the unfinished task.');
         return;
       }
       if (typeof result?.follow === 'function') {
         const work = Promise.resolve(result.follow())
           .then((more) => (more ? sendText(more) : null))
-          .catch((error) => sendText(`That failed: ${error?.message ?? error}`));
+          .catch((error) => {
+            log(`command failed: ${error?.message ?? error}`);
+            return sendText('That failed. Please try again.');
+          });
         trackWork(work);
         return;
       }

@@ -6,6 +6,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Changed
 
+- **Chat prompt no longer tells the agent to stop with a `WAITING ON YOU` marker.** Removed the stop/continue instruction from `chatInstruction` in `bridge/src/runs.mjs`; turns keep running until the task is complete or the agent actually needs an answer.
+
 - **Reliable status updates while an agent works.** Long chat turns and task runs now keep the live bubble ticking (current step and elapsed time stay visible even after streamed text arrives, and a deleted/un-editable bubble is replaced automatically) and post a separate `Still working: … · step · elapsed` message every `HEARTBEAT_MINUTES` (default 5, read from the bridge `.env`, 0 disables) so the chat notifies you and keeps a visible progress trail. Asking `status update?` (or `progress`, `what's happening`) while a turn is running answers with the live step/time instead of steering the agent and replying `Steering current task.`, and `/status` includes the same live progress. If a bubble edit fails, the bridge logs why instead of silently dropping it.
 
 - **Live status follows the newest message.** While a chat turn or a task run is working, any new message you send moves the status bubble under that newest message (editing cannot move a Telegram message, so a fresh bubble is posted and the old one becomes a pointer) and the fresh bubble keeps updating with steps and elapsed time until the run completes or asks for the user. Back-to-back messages no longer leave the progress above the fold, and each move posts a real message, so the chat notifies again instead of silently editing an older bubble.

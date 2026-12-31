@@ -17,7 +17,7 @@ import { agentSpeech, buildClineArgs, buildPrompt, CODE_RULE, CRON_RULE, extract
 import { agentBackend, agentCommand, buildHermesArgs, extractHermesUsage, hermesBaseUrl, hermesEnv, hermesReasoning, hermesSessionName, hermesSpeech, hermesUsagePath, parseHermesStream } from './hermes.mjs';
 import { actSessionConfig, connectHub, hubDropped, hubRetryDelayMs, modelFetchReset, readHubLock, runHubTurn } from './hubchat.mjs';
 import { collectEvidence, evidenceDirFor, postEvidence, prepareEvidenceForBranch, readWatermark, writeWatermark } from './evidence.mjs';
-import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting, WAITING } from './keepgoing.mjs';
+import { asksAQuestion, asksForUser, handedBackNote, keepGoingLimit, keepGoingPrompt, stripWaiting } from './keepgoing.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { buildProofMarkdown, writeProof } from './proof.mjs';
 import { writeRunLog } from './runlog.mjs';
@@ -567,7 +567,8 @@ async function runStartWork({ ctx, target, note = '', rework = false, automatic 
   try {
     synced = await Promise.resolve((ctx.syncRepos ?? syncWorkRepos)(values));
   } catch (error) {
-    return `Not starting: could not fetch the repos: ${error?.message ?? error}`;
+    ctx.log?.(`could not fetch the repos: ${error?.message ?? error}`);
+    return 'Not starting: could not fetch the repos.';
   }
   const blocked = (synced.repos ?? []).filter((repo) => !repo.skipped && (!repo.ok || (repo.held && !allowDirtyTree(values))));
   if (blocked.length) return `Not starting: ${blocked.map((repo) => syncNote(repo)).join('; ')}.`;
@@ -1592,7 +1593,6 @@ export function chatInstruction(values = {}) {
     'Their latest message is the task. Carry it out, including running the commands that produce the result they asked for.',
     'The queue lists other work. It does not replace, postpone, or narrow what they just asked. If they ask for something the queue calls finished or out of scope, do that thing anyway.',
     'Keep chat messages short: report what changed and the result instead of pasting whole files, diffs, or command output. Read only the files you need and do not re-read work already in context.',
-    `Stop only when you need an answer from them, and then end your message with the line ${WAITING}. A turn that ends without that line is continued for you, so do not stop between the steps of the work you were asked to do.`,
   ];
   if (repos.length) parts.push(`The code is in ${repos.join(', ')}.`);
   if (queue) parts.push(`The queue file is ${queue}.`);
@@ -1744,9 +1744,11 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     }
     noteHermesTurn();
     if (speech) return speech;
+    if (!run.ok) ctx.log?.(`agent run failed: ${run.error || 'no exit code'}`);
+    // Local error details stay in the bridge log; the chat gets a plain line.
     return run.ok
       ? 'The model finished without a reply of its own.'
-      : `Stopped before answering (${run.error || 'no exit code'}).`;
+      : 'Stopped before answering.';
   }
 }
 
@@ -2296,8 +2298,9 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
         // programming error) is reported instead of silently starting a cold CLI
         // run that costs tokens again.
         failed = true;
-        last = `That failed: ${error?.message ?? error}`;
         ctx.log?.(`hub chat failed: ${error?.message ?? error}`);
+        // Local error details stay in the bridge log, never in the chat.
+        last = 'That failed. Please try again.';
         break;
       }
     }
