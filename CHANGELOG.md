@@ -6,6 +6,8 @@ Newest first. Dates are the day the change landed on `main`.
 
 ### Changed
 
+- **A timed-out chat turn starts a fresh Hermes session and says how long it ran.** When a Hermes chat turn is stopped by `CHAT_TIMEOUT_MINUTES` with no answer, the bridge reports `Stopped after N min before answering. Send that again to continue in a fresh session.` instead of the generic `Stopped before answering.`, and rotates the named session so the abandoned tool transcript is not re-sent on every later message. A killed turn had left the session growing past the input cap (hundreds of tool steps, ~500k tokens per call), making each retry slower and timing out again.
+
 - **Chat prompt no longer tells the agent to stop with a `WAITING ON YOU` marker.** Removed the stop/continue instruction from `chatInstruction` in `bridge/src/runs.mjs`; turns keep running until the task is complete or the agent actually needs an answer.
 
 - **Reliable status updates while an agent works.** Long chat turns and task runs now keep the live bubble ticking (current step and elapsed time stay visible even after streamed text arrives, and a deleted/un-editable bubble is replaced automatically) and post a separate `Still working: … · step · elapsed` message every `HEARTBEAT_MINUTES` (default 5, read from the bridge `.env`, 0 disables) so the chat notifies you and keeps a visible progress trail. Asking `status update?` (or `progress`, `what's happening`) while a turn is running answers with the live step/time instead of steering the agent and replying `Steering current task.`, and `/status` includes the same live progress. If a bubble edit fails, the bridge logs why instead of silently dropping it.

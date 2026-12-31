@@ -1745,6 +1745,15 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     noteHermesTurn();
     if (speech) return speech;
     if (!run.ok) ctx.log?.(`agent run failed: ${run.error || 'no exit code'}`);
+    // A turn cut off by the chat timeout is not an answer. Rotate the named
+    // session so the abandoned tool transcript is not re-sent on every later
+    // message (it grows past the input cap and makes each retry slower), and
+    // say how long it ran instead of the generic line.
+    if (hermes && run.timedOut) {
+      const waited = minutes > 0 ? ` after ${minutes} min` : '';
+      rotateHermesSession(ctx, key, `chat turn stopped${waited} before answering; starting a fresh session`);
+      return `Stopped${waited} before answering. Send that again to continue in a fresh session.`;
+    }
     // Local error details stay in the bridge log; the chat gets a plain line.
     return run.ok
       ? 'The model finished without a reply of its own.'

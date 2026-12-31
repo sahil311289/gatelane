@@ -577,17 +577,23 @@ test('a hermes chat cut off mid-turn reports stopped instead of dumping its tool
     JSON.stringify({ type: 'tool_result', name: 'terminal', output: '{"output":"still running"}', is_error: false }),
     'Session: local-123',
   ].join('\n');
+  const seen = [];
   const ctx = {
-    values: { AGENT_CLI: 'hermes', AGENT_REPO: repo, TELEGRAM_CHAT_ID: '42' },
+    values: { AGENT_CLI: 'hermes', AGENT_REPO: repo, TELEGRAM_CHAT_ID: '42', CHAT_TIMEOUT_MINUTES: '10' },
     state,
     telegram: null,
     log: () => {},
-    runCline: async () => ({ ok: false, timedOut: true, exitCode: null, error: 'stopped after 10 min', output: rawTrace }),
+    runCline: async (payload) => {
+      seen.push(payload);
+      return { ok: false, timedOut: true, exitCode: null, error: 'stopped after 10 min', output: rawTrace };
+    },
   };
   const reply = await (await runOneOff({ ctx, text: 'what is running?' })).follow();
-  assert.match(reply, /Stopped before answering/);
+  assert.match(reply, /Stopped after 10 min before answering/);
   assert.doesNotMatch(reply, /tool_use|tool_result/);
   assert.doesNotMatch(state.chat.at(-1).text, /tool_use|tool_result/);
+  const nameOf = (payload) => payload.args[payload.args.indexOf('--continue') + 1];
+  assert.notEqual(state.hermesSessions['42'].name, nameOf(seen[0]), 'the cut-off session is rotated so its tool trace is not resent');
 });
 
 test('hermes keeps a turn going on the same session when it stopped with work left', async () => {
