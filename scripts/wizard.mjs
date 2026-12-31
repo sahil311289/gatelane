@@ -28,13 +28,14 @@ import {
 } from '../bridge/src/codegraph.mjs';
 import { engineFor, engineForUrl, LOCAL_ENGINES, suggestBaseFor } from '../bridge/src/local.mjs';
 import { installLocalEngineService, waitForEngine } from '../bridge/src/local-service.mjs';
+import { ensureLocalModel, startOllamaCompose } from '../bridge/src/local-setup.mjs';
 import { maskSecret } from '../bridge/src/secrets.mjs';
 import { bridgeEnvPath, ensureInstallId, gatelaneHome, listPaidBridges, newBridgeId } from '../bridge/src/instances.mjs';
 import { getAllowance, holdPaidSeat, licenseBase, paidSeatCount, registerFree, rememberFreeMark, seatDirectory, startCheckout } from '../bridge/src/license.mjs';
 import { makePrompter, bold, dim, green, red } from '../bridge/src/prompt.mjs';
 import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import { REASONING_OPTIONS, reasoningEffort } from '../bridge/src/reasoning.mjs';
-import { VOICE_MODEL_MANIFEST_URL } from '../bridge/src/voice.mjs';
+import { VOICE_MODEL_MANIFEST_URL, ensureVoiceModel } from '../bridge/src/voice.mjs';
 import { ensureVoicePackages } from '../bridge/src/voice-setup.mjs';
 import {
   detectGateCommand,
@@ -213,6 +214,7 @@ export async function runWizard({
   maxPolls = 200,
   seatDir = seatDirectory(),
   installEngineService = installLocalEngineService,
+  ensureVoiceModelImpl = ensureVoiceModel,
   // Where the login service is written. Tests point it at a temp folder.
   serviceHome = home,
   engineWaitMs = 90_000,
@@ -865,6 +867,8 @@ export async function runWizard({
       });
     }
     let model = values.LOCAL_LLM_MODEL ?? '';
+    let presentModels = [];
+    let serverUp = false;
     for (;;) {
       const check = await checkLocalModel(baseUrl, '', { fetchImpl });
       if (!check.ok) {
@@ -876,7 +880,37 @@ export async function runWizard({
         if (picked?.service && !/^HTTP \d+/.test(String(check.error))) {
           const binPath = commandPath(picked.service.command, runCommand);
           if (!binPath) {
-            prompter.info(`${picked.label} is not on PATH yet: ${picked.start}.`);
+            let startedWithDocker = false;
+            if (picked.value === 'ollama') {
+              const dockerPath = commandPath('docker', runCommand);
+              if (dockerPath) {
+                const viaDocker = await prompter.yesNo(
+                  'Start Ollama with Docker now (make local) and keep it running after a restart?',
+                  { defaultValue: true },
+                );
+                if (viaDocker) {
+                  prompter.info('Starting Ollama (docker compose). The first run pulls the engine and qwen2.5-coder:7b...');
+                  const up = await startOllamaCompose({
+                    dockerPath,
+                    stackDir: join(ROOT, 'stack'),
+                    runCommand,
+                  });
+                  if (!up.ok) {
+                    prompter.warn(`Docker could not start Ollama: ${up.error}`);
+                  } else {
+                    prompter.ok('Started Ollama (docker compose).');
+                    startedWithDocker = true;
+                    const ready = await waitForEngine({ baseUrl, fetchImpl, sleep, timeoutMs: engineWaitMs });
+                    if (ready.ok) {
+                      prompter.ok(`Answering after ${Math.round(ready.waitedMs / 1000)}s.`);
+                      continue; // back round the loop, now with a model list to pick from
+                    }
+                    prompter.warn(`It did not answer within ${Math.round((ready.waitedMs || 0) / 1000)}s: ${ready.error}`);
+                  }
+                }
+              }
+            }
+            if (!startedWithDocker) prompter.info(`${picked.label} is not on PATH yet: ${picked.start}.`);
           } else {
             const keep = await prompter.yesNo(
               `Start ${picked.label} now and keep it running after a restart? (no sudo)`,
@@ -903,6 +937,8 @@ export async function runWizard({
         baseUrl = await prompter.ask('Local model server URL', { defaultValue: suggestion || baseUrl });
         continue;
       }
+      serverUp = true;
+      presentModels = Array.isArray(check.models) ? check.models : [];
       if (check.models.length) {
         prompter.ok(`Server is up with ${check.models.length} model(s).`);
         const options = check.models.slice(0, 20).map((id) => ({ value: id, label: id }));
@@ -918,6 +954,20 @@ export async function runWizard({
     }
     values.LOCAL_LLM_BASE_URL = baseUrl;
     values.LOCAL_LLM_MODEL = model;
+    if (picked && model) {
+      await ensureLocalModel({
+        engine: picked,
+        model,
+        present: presentModels.includes(model),
+        baseUrl,
+        prompter,
+        findCommand: (name) => commandPath(name, runCommand),
+        runCommand,
+        fetchImpl,
+      });
+    } else if (model && serverUp && !presentModels.includes(model)) {
+      prompter.warn(`The server at ${baseUrl} did not list ${model}; load it there before the first task.`);
+    }
     if (picked?.warm && model) prompter.info(`Load it before your first task: ${picked.warm(model)}`);
   }
 
@@ -1065,6 +1115,18 @@ export async function runWizard({
       validate: (v) => (/^(?:auto|[a-z]{2,3})$/i.test(v.trim()) ? null : 'A language code like en, or auto'),
     });
     values.VOICE_MODEL_MANIFEST = values.VOICE_MODEL_MANIFEST || VOICE_MODEL_MANIFEST_URL;
+    prompter.info(`Downloading the Whisper ${values.VOICE_MODEL} model once (it is cached for later runs)...`);
+    const voiceModel = await ensureVoiceModelImpl({ values, home, fetchImpl });
+    if (voiceModel.ok) {
+      prompter.ok(
+        voiceModel.cached
+          ? `Whisper model ready: ${voiceModel.path}`
+          : `Downloaded Whisper model to ${voiceModel.path}`,
+      );
+    } else {
+      prompter.warn(`Could not download the Whisper model yet: ${voiceModel.error || 'download failed'}`);
+      prompter.info('It will be tried again automatically on the first voice note.');
+    }
   } else {
     values.VOICE_MODEL = values.VOICE_MODEL || '';
     values.VOICE_LANGUAGE = values.VOICE_LANGUAGE || '';

@@ -11,6 +11,10 @@ export const LOCAL_ENGINES = [
     base: 'http://localhost:11434',
     start: 'make local  (docker compose, pulls qwen2.5-coder:7b)',
     note: 'works everywhere; sizes are limited by the memory you give it',
+    warm: (model) => `ollama pull ${model}`,
+    // Installed natively (brew install ollama): the wizard can keep `ollama serve`
+    // up as a login service, with no sudo.
+    service: { command: 'ollama', args: ['serve'] },
   },
   {
     value: 'magnitude',

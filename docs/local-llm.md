@@ -16,6 +16,12 @@ Then point Gatelane at it — easiest through the wizard:
 make wizard           # choose "A local model" when it asks where the thinking happens
 ```
 
+If nothing is answering, the wizard offers to start Ollama (as a login service when the
+native `ollama` binary is installed, otherwise with `docker compose`), and when the
+model you pick is not in the server's list it downloads it for you (`ollama pull`, or
+`docker exec gatelane-ollama ollama pull`, and `magnitude models pull` for Magnitude).
+If no download command is available it prints the exact manual command.
+
 or by hand in `.env`:
 
 ```sh

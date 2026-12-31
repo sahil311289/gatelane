@@ -131,8 +131,9 @@ The wizard asks for, in this order, and verifies each one:
    engine** - Ollama, **Magnitude**, or another OpenAI-compatible server (LM Studio,
    vLLM, llama.cpp) - fills in that engine's base URL (`http://127.0.0.1:10100/inference`
    for Magnitude; a bare host is named with the right path when it is wrong), asks
-   the server through `/v1/models`, and offers to start Magnitude as a login service
-   when nothing answers.
+   the server through `/v1/models`, offers to start Ollama (native login service or
+   Docker) or Magnitude when nothing answers, and downloads the chosen local model
+   when it is not on the server yet (`ollama pull`, or `magnitude models pull`).
 8. **The rules** - every workflow rule you might want to change: tasks open at
    once, whether the next task starts on its own, how often tasks may update
    automatically, whether a merge needs "ship it", whether the gate must pass,
@@ -143,8 +144,9 @@ The wizard asks for, in this order, and verifies each one:
    output in chat, evidence folder (always `.evidence/` in the queue repo), log
    level, context compaction, output-token caps - and **voice notes**: `make wizard`
    checks for `whisper-cli` and `ffmpeg`, offers to install missing Homebrew packages
-   (`brew install whisper.cpp ffmpeg`), asks for the Whisper model and language, and
-   turns voice off (with the manual command) if the tools still cannot be installed.
+   (`brew install whisper.cpp ffmpeg`), asks for the Whisper model and language,
+   downloads that model once into `~/.config/gatelane/models`, and turns voice off
+   (with the manual command) if the tools still cannot be installed.
 10. **A summary to confirm** - then it writes `.env` with `0600`, and offers to
     build a local **CodeGraph** index (`.codegraph/`) for each work repo so the
     agent can search symbols and call paths with fewer tokens; saying yes when
@@ -434,10 +436,12 @@ and "delete task 3" becomes `delete 3` without an agent turn eating it.
 | `VOICE_MODEL_MANIFEST` | GitHub `model.json` | where the split model manifest is fetched once; override for a self-hosted or local model |
 | `VOICE_MODEL_PATH` | `~/.config/gatelane/models/ggml-<model>.bin` | use a model file already on disk |
 
-`make wizard` checks for `whisper-cli` and `ffmpeg` when voice is on and offers to
-install missing Homebrew packages (`brew install whisper.cpp ffmpeg`); if they still
-cannot be installed it saves `VOICE_TRANSCRIBE=false` with the manual command instead of
-leaving it broken. `make doctor` reports both tools. If transcription fails, the saved
+`make wizard` checks for `whisper-cli` and `ffmpeg` when voice is on, offers to
+install missing Homebrew packages (`brew install whisper.cpp ffmpeg`), and downloads
+the chosen Whisper model once during setup; if the tools still cannot be installed it
+saves `VOICE_TRANSCRIBE=false` with the manual command instead of leaving it broken. If
+the model download fails during setup it is retried automatically on the first voice
+note. `make doctor` reports both tools. If transcription fails, the saved
 file under `.gatelane/inbox/` and the reason are passed to the agent.
 
 ## From a terminal or CI (no Telegram)
@@ -525,9 +529,10 @@ lives under `/inference`, not at the bare host - a bare `http://127.0.0.1:10100`
 404. `make wizard` offers Magnitude by name and fills the base URL in; when nothing is
 answering on the port, it offers to start Magnitude and keep it running as a login
 service, with no sudo (a launchd agent on macOS, a systemd user unit on Linux, logs in
-`~/.gatelane/logs/magnitude.log`). The first request loads the model, so warm it first
-with `magnitude models load <model-id>`; and `LOCAL_LLM_MODEL` must be the exact id from
-`magnitude models list`. `make doctor` names the engine once it answers.
+`~/.gatelane/logs/magnitude.log`). The wizard also runs `magnitude models pull` for the
+chosen model when the server does not list it yet. The first request loads the model, so
+warm it first with `magnitude models load <model-id>`; and `LOCAL_LLM_MODEL` must be the
+exact id from `magnitude models list`. `make doctor` names the engine once it answers.
 
 ```sh
 cd stack && docker compose up -d       # Ollama: ollama + qwen2.5-coder:7b

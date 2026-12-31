@@ -142,7 +142,7 @@ test('a platform with no user supervisor asks for a manual start', async () => {
 });
 
 test('an engine with no service definition is refused', async () => {
-  const result = await installLocalEngineService({ existsImpl: () => true,  engine: engineFor('ollama'), binPath: '/opt/ollama', runCommand: commandLog().runCommand });
+  const result = await installLocalEngineService({ existsImpl: () => true, engine: { value: 'other', label: 'Other' }, binPath: '/opt/other', runCommand: commandLog().runCommand });
   assert.equal(result.ok, false);
 });
 

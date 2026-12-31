@@ -292,6 +292,105 @@ test('the wizard saves voice off if Homebrew cannot install the voice tools', as
   assert.match(infos, /Try manually: brew install whisper\.cpp ffmpeg/);
 });
 
+test('the wizard downloads a missing local model and the Whisper model during setup', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const pullCalls = [];
+  let pulled = false;
+  const base = fakeFetch({ models: ['other-model'] });
+  const voiceModels = [];
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Which local engine?', 'ollama'],
+    ['Which local model?', '__custom__'],
+    ['Model id', 'qwen2.5-coder:7b'],
+  ]);
+  const runCommand = (cmd, args) => {
+    if (cmd === 'which' || cmd === 'where') {
+      return { status: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
+    }
+    pullCalls.push([cmd, args]);
+    pulled = true;
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    if (pulled && String(url).includes('/models')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ data: [{ id: 'other-model' }, { id: 'qwen2.5-coder:7b' }] }),
+      };
+    }
+    return base(url);
+  };
+  const result = await runWizard({
+    prompter,
+    fetchImpl,
+    envPath,
+    home,
+    runCommand,
+    ensureVoiceModelImpl: async (args) => {
+      voiceModels.push(args.values.VOICE_MODEL);
+      return { ok: true, path: '/tmp/whisper.bin', cached: false };
+    },
+  });
+  assert.equal(result.written, true);
+  assert.deepEqual(pullCalls[0], ['/usr/bin/ollama', ['pull', 'qwen2.5-coder:7b']]);
+  assert.deepEqual(voiceModels, ['base.en'], 'the Whisper model is prepared during setup');
+  const infos = prompter.asked.filter((line) => line.startsWith('info:')).join('\n');
+  assert.match(infos, /Downloading qwen2\.5-coder:7b/);
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.LOCAL_LLM_MODEL, 'qwen2.5-coder:7b');
+});
+
+test('the wizard offers to start Ollama with Docker when nothing answers', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const calls = [];
+  let up = false;
+  const base = fakeFetch();
+  const prompter = scripted([
+    ['Token', '123:abc'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['Where should the thinking happen', 'local'],
+    ['Which local engine?', 'ollama'],
+    ['Local model server URL', 'http://localhost:11434'],
+    ['Start Ollama with Docker now', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: async (url) => {
+      if (String(url).includes('11434') && !String(url).includes('/models')) return base(url);
+      if (String(url).includes('11434') && !up) throw new Error('connect ECONNREFUSED');
+      return base(url);
+    },
+    envPath,
+    home,
+    engineWaitMs: 100,
+    sleep: async () => {},
+    ensureVoiceModelImpl: async () => ({ ok: true, path: '/tmp/whisper.bin', cached: true }),
+    runCommand: (cmd, args, opts) => {
+      if (cmd === 'which' || cmd === 'where') {
+        // No native ollama, but Docker is available.
+        if (args[0] === 'ollama') return { status: 1, stdout: '', stderr: '' };
+        return { status: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
+      }
+      calls.push({ cmd, args, cwd: opts?.cwd });
+      if (args[0] === 'compose') up = true;
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(result.written, true);
+  assert.ok(calls.some((call) => call.args[0] === 'compose' && call.cwd?.endsWith('stack')), 'docker compose up runs in stack/');
+  assert.equal((await readEnvFile(envPath)).values.LOCAL_LLM_MODEL, 'qwen2.5-coder:7b');
+});
+
 test('a rerun keeps every answer and asks for no secret again', async () => {
   const repo = await gitRepo({ 'package.json': '{"scripts":{"test":"node --test"}}' });
   const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
