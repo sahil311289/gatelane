@@ -7,7 +7,7 @@ page is what it is doing, for when you want to see the pieces.
 
 - Node 20 or newer (`node --version`)
 - git, and a repo you want worked on
-- an agent CLI: either Cline (`npm i -g cline`, or `brew install cline`) or Hermes (`hermes --version`; see hermes-agent.nousresearch.com/docs). The wizard asks which one to run and checks it.
+- an agent CLI: either Cline (`npm i -g cline`, or `brew install cline`) or Hermes (`hermes --version`; see hermes-agent.nousresearch.com/docs). The wizard asks which one to run, checks it, and offers to install it (and git) when missing.
 - a Telegram account
 - either an OpenRouter key or a machine that can run a local model
 

@@ -37,6 +37,7 @@ import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import { REASONING_OPTIONS, reasoningEffort } from '../bridge/src/reasoning.mjs';
 import { VOICE_MODEL_MANIFEST_URL, ensureVoiceModel } from '../bridge/src/voice.mjs';
 import { ensureVoicePackages } from '../bridge/src/voice-setup.mjs';
+import { ensurePrerequisites } from '../bridge/src/prereq-setup.mjs';
 import {
   detectGateCommand,
   detectLanguages,
@@ -283,13 +284,11 @@ export async function runWizard({
   if (!found.git) missing.push('git');
   if (!found.agent) missing.push(agentBackend);
   if (missing.length) {
-    const hint =
-      agentBackend === 'hermes'
-        ? 'Hermes: https://hermes-agent.nousresearch.com/docs'
-        : 'Cline: npm i -g cline';
-    prompter.info(`Install the rest first: ${missing.join(', ')}. ${hint}`);
-    const goOn = await prompter.yesNo('Continue anyway and fix it later?', { defaultValue: false });
-    if (!goOn) return { written: false, reason: `missing:${missing.join(',')}` };
+    const prereq = await ensurePrerequisites({ agentBackend, prompter, runCommand });
+    if (!prereq.ok) {
+      const goOn = await prompter.yesNo('Continue anyway and fix it later?', { defaultValue: false });
+      if (!goOn) return { written: false, reason: `missing:${prereq.missing.join(',')}` };
+    }
   }
 
   // 2. bot token -----------------------------------------------------------
