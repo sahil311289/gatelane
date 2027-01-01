@@ -165,6 +165,8 @@ export async function ensureAllProfiles({ root = ROOT, home = homedir(), runComm
       home,
       runCommand,
       command: bridge.values.HERMES_COMMAND || 'hermes',
+      bridgeName: bridge.id || 'main',
+      bridgeEnvPath: bridge.envPath,
       log,
     });
     results.push({ id: bridge.id || 'main', ...result });

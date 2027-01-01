@@ -7,10 +7,14 @@ import { join } from 'node:path';
 
 import {
   CRON_TICK_LABEL,
+  WATCHDOG_JOB_NAME,
+  WATCHDOG_SCRIPT,
+  bridgeNameFromEnvPath,
   cronTickPlist,
   ensureBridgeGatewayService,
   ensureBridgeHermesProfile,
   ensureCronTicker,
+  ensureWatchdogCron,
   listBridgeProfileDirs,
   profileConfigModel,
   profileConfigStandalone,
@@ -79,13 +83,22 @@ test('ensuring a bridge profile creates it once, pins its bot, sets its model an
       writeFileSync(join(dir, 'config.yaml'), 'model:\n  default: qwen2.5-coder:7b\n');
       writeFileSync(join(dir, '.env'), 'OPENROUTER_API_KEY=***\n');
     }
+    if (args[0] === '--profile' && args[2] === 'cron' && args[3] === 'create') {
+      mkdirSync(join(dir, 'cron'), { recursive: true });
+      writeFileSync(
+        join(dir, 'cron', 'jobs.json'),
+        JSON.stringify({ jobs: [{ id: 'watchdogjob', name: 'Gatelane guardrail watchdog', script: 'gatelane-watchdog.sh' }] }),
+      );
+    }
     return { status: 0, stdout: '', stderr: '' };
   };
-  const first = ensureBridgeHermesProfile(values, { home, runCommand });
+  const first = ensureBridgeHermesProfile(values, { home, runCommand, bridgeEnvPath: '/x/.config/gatelane/bridges/2541b231/.env' });
   assert.equal(first.ok, true);
   assert.equal(first.created, true);
   assert.equal(first.name, name);
   assert.equal(first.gateway.ok, true);
+  assert.equal(first.watchdog.ok, true);
+  assert.equal(first.watchdog.created, true);
   assert.doesNotMatch(calls[0], /HERMES_HOME/);
   assert.match(readFileSync(join(dir, '.env'), 'utf8'), /^TELEGRAM_BOT_TOKEN=55555:bridge-token$/m);
   assert.match(readFileSync(join(dir, '.env'), 'utf8'), /^TELEGRAM_HOME_CHANNEL=8614315103$/m);
@@ -93,12 +106,15 @@ test('ensuring a bridge profile creates it once, pins its bot, sets its model an
   assert.match(readFileSync(join(dir, 'config.yaml'), 'utf8'), /^  default: acme\/top-model$/m);
   assert.equal(calls[0], `hermes profile create ${name} --clone --no-alias`);
   assert.equal(calls[1], `hermes --profile ${name} gateway install --start-now --start-on-login`);
+  assert.match(calls[2], new RegExp(`^hermes --profile ${name} cron create 15m --name Gatelane guardrail watchdog --no-agent --script gatelane-watchdog\\.sh --no-wrap-response --deliver telegram:8614315103$`));
+  assert.match(readFileSync(join(dir, 'scripts', 'gatelane-watchdog.sh'), 'utf8'), /--bridge 2541b231$/m);
 
-  const second = ensureBridgeHermesProfile(values, { home, runCommand });
+  const second = ensureBridgeHermesProfile(values, { home, runCommand, bridgeEnvPath: '/x/.config/gatelane/bridges/2541b231/.env' });
   assert.equal(second.ok, true);
   assert.equal(second.created, false);
-  assert.equal(calls.length, 3, 'a second run only checks the gateway service');
-  assert.equal(calls[2], `hermes --profile ${name} gateway install --start-now --start-on-login`);
+  assert.equal(second.watchdog.already, true);
+  assert.equal(calls.length, 4, 'a second run only checks the gateway service; the watchdog job already exists');
+  assert.equal(calls[3], `hermes --profile ${name} gateway install --start-now --start-on-login`);
 });
 
 test('a gateway service install failure is reported on the profile result', async () => {
@@ -226,4 +242,58 @@ test('installing the cron ticker writes the launch agent and bootstraps it', asy
   assert.equal(existsSync(plistPath), true);
   assert.match(readFileSync(plistPath, 'utf8'), /dev\.gatelane\.cron-tick/);
   assert.ok(calls.some((line) => line.startsWith('launchctl bootstrap gui/501')));
+});
+
+test('every bridge profile gets its own watchdog cron that checks only that bridge', async () => {
+  const home = await tempHome();
+  const values = { TELEGRAM_BOT_TOKEN: '55555:bridge-token', TELEGRAM_CHAT_ID: '8614315103' };
+  const name = bridgeProfileName(values);
+  const dir = bridgeHermesHome(values, home);
+  mkdirSync(join(dir, 'cron'), { recursive: true });
+  writeFileSync(join(dir, 'config.yaml'), 'model: {}\n');
+  const calls = [];
+  const runCommand = (cmd, args, opts) => {
+    calls.push({ line: [cmd, ...args].join(' '), env: opts?.env });
+    if (args[2] === 'cron') {
+      writeFileSync(
+        join(dir, 'cron', 'jobs.json'),
+        JSON.stringify({ watchdogjob: { id: 'watchdogjob', name: WATCHDOG_JOB_NAME, script: WATCHDOG_SCRIPT } }),
+      );
+    }
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  assert.equal(bridgeNameFromEnvPath('/h/.config/gatelane/bridges/62c0b047/.env'), '62c0b047');
+  assert.equal(bridgeNameFromEnvPath('/repo/.env'), 'main');
+  const first = ensureWatchdogCron(values, {
+    home,
+    runCommand,
+    root: '/repo',
+    nodePath: '/usr/bin/node',
+    bridgeName: '62c0b047',
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.created, true);
+  const script = readFileSync(join(dir, 'scripts', WATCHDOG_SCRIPT), 'utf8');
+  assert.match(script, /^#!\/bin\/bash\n/);
+  assert.match(script, /exec \/usr\/bin\/node \/repo\/scripts\/watchdog\.mjs --bridge 62c0b047$/m);
+  assert.deepEqual(calls[0].env.HERMES_HOME, undefined);
+  assert.match(calls[0].line, /^hermes --profile gatelane-[0-9a-f]{12} cron create 15m /);
+  assert.match(calls[0].line, /--no-agent --script gatelane-watchdog\.sh --no-wrap-response --deliver telegram:8614315103$/);
+  const second = ensureWatchdogCron(values, { home, runCommand, root: '/repo', nodePath: '/usr/bin/node', bridgeName: '62c0b047' });
+  assert.equal(second.already, true);
+  assert.equal(calls.length, 1, 'an existing watchdog job is not created twice');
+  const failed = ensureWatchdogCron({ TELEGRAM_BOT_TOKEN: '55555:other' }, {
+    home,
+    bridgeName: 'x',
+    runCommand: () => ({ status: 1, stderr: 'cron create refused\n' }),
+  }).ok;
+  assert.equal(failed, false, 'a profile without an installed profile directory reports a failure instead of crashing');
+  const dir2 = bridgeHermesHome({ TELEGRAM_BOT_TOKEN: '55555:other' }, home);
+  mkdirSync(join(dir2, 'cron'), { recursive: true });
+  const denied = ensureWatchdogCron({ TELEGRAM_BOT_TOKEN: '55555:other' }, {
+    home,
+    runCommand: () => ({ status: 1, stderr: 'cron create refused\n' }),
+  });
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /cron create refused/);
 });

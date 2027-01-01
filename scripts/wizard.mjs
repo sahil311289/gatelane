@@ -1210,6 +1210,7 @@ export async function runWizard({
       home,
       runCommand,
       command: String(values.HERMES_COMMAND || 'hermes').trim() || 'hermes',
+      bridgeEnvPath: envPath,
     });
     if (profile.ok) prompter.ok(`Hermes profile ${profile.name} ready: crons made in this bridge report back here.`);
     else prompter.warn(`Could not set up the bridge's Hermes profile: ${profile.error}`);

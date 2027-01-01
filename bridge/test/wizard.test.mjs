@@ -1026,6 +1026,7 @@ test('the wizard can pick Hermes, sets it up and saves AGENT_CLI=hermes', async 
     ['hermes', 'config', 'set', 'model.default', RANKED_TOP],
     ['hermes', 'profile', 'create', profileName, '--clone', '--no-alias'],
     ['hermes', '--profile', profileName, 'gateway', 'install', '--start-now', '--start-on-login'],
+    ['hermes', '--profile', profileName, 'cron', 'create', '15m', '--name', 'Gatelane guardrail watchdog', '--no-agent', '--script', 'gatelane-watchdog.sh', '--no-wrap-response', '--deliver', 'telegram:8614315'],
   ]);
   const infos = prompter.asked.join('\n');
   assert.match(infos, /passes OPENROUTER_API_KEY from \.env to Hermes/);

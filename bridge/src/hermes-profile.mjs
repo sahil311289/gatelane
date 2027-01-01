@@ -100,11 +100,107 @@ export function bridgeProfileNameFor(values = {}) {
   return bridgeProfileName(values);
 }
 
+// The bridge name the watchdog filters on: 'main' for the free checkout bridge,
+// or the extra bridge's id (from ~/.config/gatelane/bridges/<id>/.env).
+export function bridgeNameFromEnvPath(envPath = '') {
+  const match = /[\\/]bridges[\\/]([a-z0-9]+)[\\/]\.env$/.exec(String(envPath ?? '').trim());
+  return match ? match[1] : 'main';
+}
+
+export const WATCHDOG_JOB_NAME = 'Gatelane guardrail watchdog';
+export const WATCHDOG_SCRIPT = 'gatelane-watchdog.sh';
+export const WATCHDOG_EVERY = '15m';
+
+export function watchdogScriptText({ nodePath = process.execPath, root = ROOT, bridgeName = 'main' } = {}) {
+  return [
+    '#!/bin/bash',
+    `# Gatelane guardrail watchdog for bridge ${bridgeName}: silent unless this bridge needs attention.`,
+    `exec ${nodePath} ${join(root, 'scripts', 'watchdog.mjs')} --bridge ${bridgeName}`,
+    '',
+  ].join('\n');
+}
+
+function readCronJobs(profileDir) {
+  const path = join(profileDir, 'cron', 'jobs.json');
+  try {
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.jobs)) return data.jobs;
+    if (data?.jobs && typeof data.jobs === 'object') return Object.values(data.jobs);
+    if (data && typeof data === 'object') return Object.values(data);
+  } catch {
+    // no job store yet
+  }
+  return [];
+}
+
+// Every bridge gets its own persistent watchdog cron in its own Hermes profile:
+// a no-agent script job that checks only this bridge and delivers to this
+// bridge's chat, so a stuck session, dead process or queued reply is noticed
+// without anyone opening a terminal. The job lives in the profile's cron store
+// and is fired by the persistent gateway service and cron ticker, so it survives
+// restarts. Idempotent: an existing job is left alone.
+export function ensureWatchdogCron(values = {}, {
+  home = homedir(),
+  runCommand = spawnSync,
+  command = '',
+  log = () => {},
+  root = ROOT,
+  nodePath = process.execPath,
+  bridgeName = '',
+  bridgeEnvPath = '',
+} = {}) {
+  const name = bridgeProfileName(values);
+  if (!name) return { ok: false, error: 'TELEGRAM_BOT_TOKEN is not set' };
+  const dir = bridgeHermesHome(values, home);
+  if (!existsSync(dir)) return { ok: false, name, error: 'the bridge profile does not exist yet' };
+  const id = String(bridgeName || '').trim() || bridgeNameFromEnvPath(bridgeEnvPath || process.env.GATELANE_ENV || '');
+  const scriptPath = join(dir, 'scripts', WATCHDOG_SCRIPT);
+  const text = watchdogScriptText({ nodePath, root, bridgeName: id });
+  mkdirSync(dirname(scriptPath), { recursive: true });
+  const before = existsSync(scriptPath) ? readFileSync(scriptPath, 'utf8') : '';
+  if (before !== text) writeFileSync(scriptPath, text, { mode: 0o755 });
+  const existing = readCronJobs(dir).find(
+    (job) => job?.name === WATCHDOG_JOB_NAME && job?.script === WATCHDOG_SCRIPT,
+  );
+  if (existing) return { ok: true, name, already: true, jobId: existing.id || '', scriptPath };
+  const hermes = String(command || values.HERMES_COMMAND || 'hermes').trim() || 'hermes';
+  const env = { ...process.env };
+  delete env.HERMES_HOME;
+  const args = [
+    '--profile', name,
+    'cron', 'create', WATCHDOG_EVERY,
+    '--name', WATCHDOG_JOB_NAME,
+    '--no-agent',
+    '--script', WATCHDOG_SCRIPT,
+    '--no-wrap-response',
+  ];
+  const chatId = String(values.TELEGRAM_CHAT_ID || '').trim();
+  if (chatId) args.push('--deliver', `telegram:${chatId}`);
+  let result;
+  try {
+    result = runCommand(hermes, args, { encoding: 'utf8', env, timeout: 120_000 });
+  } catch (error) {
+    return { ok: false, name, error: error?.message ?? String(error), scriptPath };
+  }
+  if (result?.status !== 0) {
+    const detail = String(result?.stderr || result?.stdout || '').trim().split('\n').filter(Boolean).pop() || '';
+    const error = detail || `${hermes} --profile ${name} cron create failed`;
+    log(`watchdog cron ${name}: ${error}`);
+    return { ok: false, name, error, scriptPath };
+  }
+  return { ok: true, name, created: true, scriptPath };
+}
+
 export function ensureBridgeHermesProfile(values = {}, {
   home = homedir(),
   runCommand = spawnSync,
   command = '',
   log = () => {},
+  root = ROOT,
+  execPath = process.execPath,
+  bridgeName = '',
+  bridgeEnvPath = '',
 } = {}) {
   const name = bridgeProfileName(values);
   if (!name) return { ok: false, error: 'TELEGRAM_BOT_TOKEN is not set' };
@@ -154,7 +250,18 @@ export function ensureBridgeHermesProfile(values = {}, {
   }
   const gateway = ensureBridgeGatewayService(values, { home, runCommand, command, log });
   if (!gateway.ok) log(`gateway service ${name}: ${gateway.error}`);
-  return { ok: true, name, dir, created, envChanged, configChanged, model, gateway };
+  const watchdog = ensureWatchdogCron(values, {
+    home,
+    runCommand,
+    command,
+    log,
+    root,
+    nodePath: execPath,
+    bridgeName,
+    bridgeEnvPath,
+  });
+  if (!watchdog.ok) log(`watchdog cron ${name}: ${watchdog.error}`);
+  return { ok: true, name, dir, created, envChanged, configChanged, model, gateway, watchdog };
 }
 
 // Install this bridge profile's Hermes gateway as a persistent launchd/systemd
