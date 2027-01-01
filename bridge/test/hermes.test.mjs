@@ -596,6 +596,41 @@ test('a hermes chat cut off mid-turn reports stopped instead of dumping its tool
   assert.notEqual(state.hermesSessions['42'].name, nameOf(seen[0]), 'the cut-off session is rotated so its tool trace is not resent');
 });
 
+test('a hermes chat refused by a lost turn starts a fresh session and retries', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-lostturn-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const seen = [];
+  const refused = 'Your message was not sent. To continue, run `hermes sessions discard gatelane-x --yes`, or resume this session in an interactive chat and /discard the paused turn there; then send it again.';
+  const ctx = {
+    values: { AGENT_CLI: 'hermes', AGENT_REPO: repo, TELEGRAM_CHAT_ID: '42' },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async (payload) => {
+      seen.push(payload);
+      if (seen.length === 1) {
+        return {
+          ok: false,
+          exitCode: 3,
+          error: 'hermes exited 3',
+          output: [
+            JSON.stringify({ type: 'result', failed: true, error: refused, exit_code: 3 }),
+            refused,
+          ].join('\n'),
+        };
+      }
+      return { ok: true, exitCode: 0, output: streamOutput({ text: 'Answer after the fresh session.' }) };
+    },
+  };
+  const reply = await (await runOneOff({ ctx, text: 'why is the bot not responding?' })).follow();
+  assert.equal(reply, 'Answer after the fresh session.');
+  assert.equal(seen.length, 2, 'the refused message was sent again on a new session');
+  const nameOf = (payload) => payload.args[payload.args.indexOf('--continue') + 1];
+  assert.notEqual(nameOf(seen[0]), nameOf(seen[1]), 'the stuck session is replaced');
+  assert.match(seen[1].args.at(-1), /why is the bot not responding\?/);
+});
+
 test('hermes keeps a turn going on the same session when it stopped with work left', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-keepgoing-'));
   await mkdir(join(repo, '.git'));

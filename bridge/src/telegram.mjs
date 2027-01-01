@@ -177,9 +177,26 @@ export function createTelegram({
 } = {}) {
   const cleanToken = String(token ?? '').trim();
   const chat = String(chatId ?? '').trim();
+  // Telegram's flood wait applies to the whole bot: once it says "retry after
+  // N", every send/edit from here on would be rejected (and ignoring it makes
+  // the wait longer). Remember the deadline and fail fast until it passes.
+  let floodUntil = 0;
+  const floodRemaining = () => Math.max(0, floodUntil - Date.now());
+  const floodBlocked = () => {
+    const ms = floodRemaining();
+    if (!ms) return null;
+    const secs = Math.ceil(ms / 1000);
+    return { ok: false, error: `Too Many Requests: retry after ${secs}`, status: 429, retryAfter: secs, flood: true };
+  };
+  const noteFlood = (retryAfter) => {
+    const secs = Number(retryAfter) || 0;
+    if (secs > 0) floodUntil = Math.max(floodUntil, Date.now() + secs * 1000);
+  };
 
   async function call(method, body, { timeoutMs = 30_000, attempts = retries } = {}) {
     if (!cleanToken) return { ok: false, error: 'no token' };
+    const blocked = floodBlocked();
+    if (blocked) return blocked;
     const { __retried, ...payload } = body;
     void __retried;
     let retried429 = false;
@@ -199,6 +216,7 @@ export function createTelegram({
         const description = parsed?.description ?? `HTTP ${response.status}`;
         const retryAfter = Number(parsed?.parameters?.retry_after ?? 0);
         if (response.status === 429) {
+          noteFlood(retryAfter);
           // One wait-and-retry honours Telegram's number; past that, the caller
           // (or the outbox) gets the error rather than a loop.
           if (!retried429 && retryAfter > 0 && retryAfter <= 60) {
@@ -231,6 +249,8 @@ export function createTelegram({
   }
 
   async function postForm(url, form, { timeoutMs = 60_000 } = {}) {
+    const blocked = floodBlocked();
+    if (blocked) return blocked;
     let last = { ok: false, error: 'not sent' };
     for (let attempt = 1; attempt <= retries; attempt += 1) {
       const controller = new AbortController();
@@ -268,6 +288,7 @@ export function createTelegram({
 
   return {
     chatId: chat,
+    floodRemaining,
 
     // A private chat looks up commands in this order: this chat, all private
     // chats, then the default list. Registering only the default leaves a chat

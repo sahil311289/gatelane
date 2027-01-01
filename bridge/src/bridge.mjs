@@ -202,6 +202,7 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
 
   const flushOutbox = async () => {
     if (!state.outbox.length) return;
+    if (Number(telegram?.floodRemaining?.() ?? 0) > 0) return;
     const pending = state.outbox.splice(0, state.outbox.length);
     for (const item of pending) {
       let result;

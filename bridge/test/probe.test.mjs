@@ -183,6 +183,32 @@ test('a 429 waits for retry_after and tries once more', async () => {
   assert.equal(attempts, 2);
 });
 
+test('a long Telegram flood wait stops calls until it passes', async () => {
+  const { createTelegram } = await import('../src/telegram.mjs');
+  let attempts = 0;
+  const telegram = createTelegram({
+    token: '123:abc',
+    chatId: '42',
+    sleep: async () => {},
+    fetchImpl: async () => {
+      attempts += 1;
+      return {
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ ok: false, description: 'Too Many Requests', parameters: { retry_after: 3600 } }),
+      };
+    },
+  });
+  const first = await telegram.send('one');
+  assert.equal(first.ok, false);
+  assert.equal(first.retryAfter, 3600);
+  assert.ok(telegram.floodRemaining() > 0);
+  const second = await telegram.send('two');
+  assert.equal(second.ok, false);
+  assert.match(second.error, /Too Many Requests/);
+  assert.equal(attempts, 1, 'no further API call while the flood wait runs');
+});
+
 test('a 429 past the retry only reports the error', async () => {
   const { createTelegram } = await import('../src/telegram.mjs');
   let attempts = 0;

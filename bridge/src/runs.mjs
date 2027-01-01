@@ -1144,6 +1144,13 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
   };
   const flush = () => {
     chain = chain.then(async () => {
+      const flooded = Number(telegram?.floodRemaining?.() ?? 0);
+      if (flooded > 0) {
+        // Telegram said "retry after N": do not keep calling it every few
+        // seconds (that only lengthens the flood wait); try again later.
+        schedule(Math.min(60_000, Math.max(1_000, flooded)));
+        return;
+      }
       const body = subject().trim();
       if (!body) return;
       if (!messageId) {
@@ -1195,6 +1202,7 @@ function liveReply(telegram, { replyTo = 0, ctx = null, resume = null, title = '
   };
   const sendHeartbeat = () => {
     if (done || !telegram?.send) return;
+    if (Number(telegram?.floodRemaining?.() ?? 0) > 0) return;
     const body = `${progressSummary()}`.trim();
     if (!body) return;
     const send = async () => {
@@ -1658,6 +1666,7 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     ctx.state.sessionTurns[key] = (Number(ctx.state.sessionTurns[key]) || 0) + 1;
     if (ctx.values) saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
   };
+  let sessionRestarted = false;
   for (let attempt = 1; attempt <= MODEL_FETCH_TRIES; attempt++) {
     let streamBuffer = '';
     const onOutput = hermes
@@ -1732,6 +1741,24 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     }
     const speech = hermes ? stream.speech : agentSpeech(run.output);
     const failure = speech || run.error || '';
+    // A turn lost in a crash/restart leaves the named Hermes session fenced
+    // behind an "unknown" admission: one-shot chat refuses with exit 3 and
+    // "Your message was not sent" until the session is discarded. Start a
+    // fresh session and send the message again instead of answering every
+    // later turn with "Stopped before answering.".
+    if (
+      hermes
+      && !sessionRestarted
+      && !run.ok
+      && !run.timedOut
+      && /Your message was not sent|hermes sessions discard/.test(String(run.output ?? ''))
+    ) {
+      sessionRestarted = true;
+      rotateHermesSession(ctx, key, 'hermes session had an unfinished lost turn; starting a fresh one');
+      const handoff = await buildHandoff(ctx).catch(() => hermesHandoff(ctx));
+      prompt = continueAfterRotate(prompt, handoff);
+      continue;
+    }
     if (modelFetchReset(failure)) {
       if (attempt < MODEL_FETCH_TRIES) {
         const wait = hubRetryDelayMs(attempt);
