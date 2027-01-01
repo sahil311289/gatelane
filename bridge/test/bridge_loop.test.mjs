@@ -303,7 +303,7 @@ test('a chat that ends with "Stopped before answering." keeps the message for re
   bridge.ctx.runCline = async () => ({ ok: false, exitCode: 1, output: '' });
   await bridge.dispatchUpdate(message('fix the parser'));
   await waitFor(/Stopped before answering\./);
-  assert.ok(sent.some((m) => /Stopped before answering\./.test(m)));
+  assert.ok(sent.some((m) => /Stopped before answering\. Send \/retry or send that again\./.test(m)), 'the failure message is not a dead end');
   const { readState } = await import('../src/state.mjs');
   let saved = await readState({ QUEUE_REPO: dir });
   for (let i = 0; i < 100 && saved.lastFailed?.text !== 'fix the parser'; i += 1) {

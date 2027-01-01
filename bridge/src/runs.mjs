@@ -1788,8 +1788,8 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     }
     // Local error details stay in the bridge log; the chat gets a plain line.
     return run.ok
-      ? 'The model finished without a reply of its own.'
-      : 'Stopped before answering.';
+      ? 'The model finished without a reply of its own. Send /retry or send that again.'
+      : 'Stopped before answering. Send /retry or send that again.';
   }
 }
 
