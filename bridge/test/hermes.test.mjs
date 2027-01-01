@@ -631,6 +631,29 @@ test('a hermes chat refused by a lost turn starts a fresh session and retries', 
   assert.match(seen[1].args.at(-1), /why is the bot not responding\?/);
 });
 
+test('a hermes exit 3 with no refusal text still starts a fresh session and retries', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-exit3-'));
+  await mkdir(join(repo, '.git'));
+  const state = {};
+  const seen = [];
+  const ctx = {
+    values: { AGENT_CLI: 'hermes', AGENT_REPO: repo, TELEGRAM_CHAT_ID: '42' },
+    state,
+    telegram: null,
+    log: () => {},
+    runCline: async (payload) => {
+      seen.push(payload);
+      if (seen.length === 1) return { ok: false, exitCode: 3, error: 'hermes exited 3', output: '' };
+      return { ok: true, exitCode: 0, output: streamOutput({ text: 'Recovered without the error text.' }) };
+    },
+  };
+  const reply = await (await runOneOff({ ctx, text: 'are you there?' })).follow();
+  assert.equal(reply, 'Recovered without the error text.');
+  assert.equal(seen.length, 2, 'the message was retried on a new session');
+  const nameOf = (payload) => payload.args[payload.args.indexOf('--continue') + 1];
+  assert.notEqual(nameOf(seen[0]), nameOf(seen[1]), 'the stuck session is replaced');
+});
+
 test('hermes keeps a turn going on the same session when it stopped with work left', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'gatelane-hermes-keepgoing-'));
   await mkdir(join(repo, '.git'));

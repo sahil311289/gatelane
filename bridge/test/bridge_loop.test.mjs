@@ -268,6 +268,69 @@ test('a long undelivered reply is kept whole in the outbox', async () => {
   assert.equal((await readState({ QUEUE_REPO: dir })).outbox[0].text, long, 'the queued reply is not truncated');
 });
 
+test('a chat that ends with "Stopped before answering." keeps the message for retry', async () => {
+  const { mkdtemp, mkdir } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'gatelane-failed-reply-'));
+  await mkdir(join(dir, '.git'));
+  const sent = [];
+  const telegram = {
+    async send(text) {
+      sent.push(text);
+      return { ok: true, result: { message_id: 1 } };
+    },
+    async typing() {
+      return { ok: true };
+    },
+    async react() {
+      return { ok: true };
+    },
+  };
+  const bridge = createBridge({
+    values: { TELEGRAM_CHAT_ID: '4242', AGENT_REPO: dir, QUEUE_REPO: dir, QUEUE_FILE: 'QUEUE.md', AGENT_CLI: 'hermes' },
+    telegram,
+    llm: null,
+    git: null,
+    source: null,
+    log: () => {},
+  });
+  const waitFor = async (pattern) => {
+    for (let i = 0; i < 200 && !sent.some((m) => pattern.test(m)); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  bridge.ctx.runCline = async () => ({ ok: false, exitCode: 1, output: '' });
+  await bridge.dispatchUpdate(message('fix the parser'));
+  await waitFor(/Stopped before answering\./);
+  assert.ok(sent.some((m) => /Stopped before answering\./.test(m)));
+  const { readState } = await import('../src/state.mjs');
+  let saved = await readState({ QUEUE_REPO: dir });
+  for (let i = 0; i < 100 && saved.lastFailed?.text !== 'fix the parser'; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    saved = await readState({ QUEUE_REPO: dir });
+  }
+  assert.equal(saved.lastFailed?.text, 'fix the parser', 'the failed message is kept for /retry');
+
+  bridge.ctx.runCline = async () => ({
+    ok: true,
+    exitCode: 0,
+    output: [
+      JSON.stringify({ type: 'system', subtype: 'init' }),
+      JSON.stringify({ type: 'text', text: 'Fixed it.' }),
+      JSON.stringify({ type: 'result', text: 'Fixed it.', tokens: { input: 10, output: 2 } }),
+    ].join('\n'),
+  });
+  await bridge.dispatchUpdate(message('all good now?'));
+  await waitFor(/Fixed it\./);
+  let after = await readState({ QUEUE_REPO: dir });
+  for (let i = 0; i < 100 && after.lastFailed !== null; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    after = await readState({ QUEUE_REPO: dir });
+  }
+  assert.equal(after.lastFailed, null, 'a real answer clears the failed request');
+});
+
 test('a long message that fails is kept whole for retry', async () => {
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

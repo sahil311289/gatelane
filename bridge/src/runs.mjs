@@ -369,6 +369,13 @@ function recentHandoff(state) {
 }
 
 const BUSY = 'Still on the last message. Say stop to end it.';
+// A reply that means "no answer was produced" (timeout, refusal, dropped
+// connection, empty turn). The bridge keeps the user's message for /retry when
+// it sees one, so a failed turn never loses what was asked.
+const FAILURE_REPLY = /^(?:Stopped(?: after \d+ min)? before answering\.|That failed\.|The model connection dropped before the answer arrived\.|The model finished without a reply of its own\.)/i;
+export function isFailureReply(text = '') {
+  return FAILURE_REPLY.test(String(text ?? '').trim());
+}
 // A plain "status update?" while work is running should answer with the live
 // progress rather than steer the agent and get "Steering current task." back.
 const PROGRESS_QUERY = /^(?:\/?status(?:\s+(?:update|check|now))?|status\s+update|update|progress|what(?:'s| is) (?:happening|going on)|how(?:'s| is) (?:it|the work) going|where (?:are|is) (?:you|it|the work)(?: at)?)[?.!]*$/i;
@@ -1745,14 +1752,12 @@ async function runCliChat(ctx, text, { live = null, flags = null } = {}) {
     // behind an "unknown" admission: one-shot chat refuses with exit 3 and
     // "Your message was not sent" until the session is discarded. Start a
     // fresh session and send the message again instead of answering every
-    // later turn with "Stopped before answering.".
-    if (
-      hermes
-      && !sessionRestarted
-      && !run.ok
-      && !run.timedOut
-      && /Your message was not sent|hermes sessions discard/.test(String(run.output ?? ''))
-    ) {
+    // later turn with "Stopped before answering.". Exit 3 is Hermes's refusal
+    // code for a named session, so it heals even when the text is missing.
+    const refused =
+      /Your message was not sent|hermes sessions discard/.test(String(run.output ?? ''))
+      || (Number(run.exitCode) === 3 && !speech);
+    if (hermes && !sessionRestarted && !run.ok && !run.timedOut && refused) {
       sessionRestarted = true;
       rotateHermesSession(ctx, key, 'hermes session had an unfinished lost turn; starting a fresh one');
       const handoff = await buildHandoff(ctx).catch(() => hermesHandoff(ctx));
@@ -2370,6 +2375,21 @@ async function runConversation(ctx, text, { replyTo = 0, attachments = null, res
   if (handedBack) last = `${last}\n\n${handedBackNote}`.trim();
   if (cancelled && !last) last = '';
   if (!cancelled && !failed && last) rememberChat(ctx, taskText, last);
+  // Guardrail: a turn that produced no answer (stopped, refused, dropped, empty)
+  // keeps the user's message as the last failed request so /retry can rerun it;
+  // a real answer clears an older failure. This is recorded here, where the
+  // answer is known, because the live bubble may deliver the text itself.
+  if (ctx.state && ctx.values) {
+    const asked = String(taskText ?? '').trim();
+    const failedTurn = !cancelled && (failed || !last || isFailureReply(last));
+    if (failedTurn && asked) {
+      ctx.state.lastFailed = { chatId: String(ctx.chatId || ctx.values.TELEGRAM_CHAT_ID || '').trim(), text: asked };
+      await saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+    } else if (!cancelled && !failedTurn && ctx.state.lastFailed) {
+      ctx.state.lastFailed = null;
+      await saveState(ctx.values, stateSnapshot(ctx.state)).catch(() => {});
+    }
+  }
   // The live bubble is edited directly, not through the bridge's sendText, so
   // the daily usage footer is added here; when the bubble is absent the same
   // text goes back through sendText, which adds it instead.

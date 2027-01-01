@@ -221,11 +221,6 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
     state.lastFailed = { chatId: String(chatId || ''), text: String(text ?? '').trim() };
     await save('failed');
   };
-  const clearFailure = async () => {
-    if (!state.lastFailed) return;
-    state.lastFailed = null;
-    await save('failed');
-  };
 
   const startTyping = () => {
     if (!telegram?.typing) return () => {};
@@ -457,7 +452,6 @@ export function createBridge({ values, telegram, llm, git, source, state = {}, l
       const work = Promise.resolve(result.follow())
         .then(async (more) => {
           if (more) await sendText(more, { chatId: ctx.chatId });
-          await clearFailure();
         })
         .catch(async (error) => {
           log(`command failed: ${error?.message ?? error}`);

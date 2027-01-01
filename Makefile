@@ -11,6 +11,7 @@ help:
 	@echo "  make cli ARGS='status'  run the terminal/CI CLI without Telegram"
 	@echo "  make tune ARGS='--task \"...\"'  improve the queue harness from finished tasks (harness2 sidecar)"
 	@echo "  make model-sync  switch every bridge to OpenRouter's most popular model now"
+	@echo "  make watchdog  check every bridge for stuck sessions, dead processes and queued replies"
 	@echo "  make restart  restart every bridge without unloading it"
 	@echo "  make local    start a local model with docker compose"
 	@echo "  make lint     parse every file (what CI runs first)"
@@ -44,6 +45,9 @@ tune:
 
 model-sync:
 	@$(NODE) scripts/model-sync.mjs $(ARGS)
+
+watchdog:
+	@$(NODE) scripts/watchdog.mjs $(ARGS)
 
 lint:
 	@for f in $$(find bridge scripts -name '*.mjs'); do $(NODE) --check $$f || exit 1; done
