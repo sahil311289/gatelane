@@ -60,8 +60,9 @@ one is optional or off until it applies to the repo:
 | **Spec-first workflow** | `/specify`, `/clarify`, `/plan`, `/tasks` and `/implement` write a spec into `.gatelane/specs/` before code: requirements, open questions, approach, checklist. A task that names a spec cannot start until its spec is ready, and each stage refuses to skip the one before it. |
 | **Proof cards and PR mode** | Every run writes `.gatelane/proofs/<branch>.md` (task, commit, gate, files, evidence, model, duration). `PR_MODE=true` makes it the pull request body and posts `gatelane/gate` as a commit status; `proof` returns it in chat. Screenshots, videos and recordings saved under `.evidence/` are posted to the chat. |
 | **Guards and spend limits** | Commits only ever land on the task branch, the gate must pass by default, and a secret scan (`.env`, keys, private keys, service accounts) blocks the commit before it can push. Daily soft/hard USD limits, daily task and minute caps, per-task timeouts, and a usage/cost footer on every reply keep spend visible; a failed provider cools down and the next model in `MODEL_ORDER` answers. |
-| **Local where it can be** | Cline or Hermes as the agent; OpenRouter or a local model (Ollama, Magnitude, any OpenAI-compatible server) with fallback; local voice notes through `whisper.cpp`; the code graph on SQLite; the queue in git. Only the bot and the model you pick need the network. |
-| **Everyday operators** | `make wizard` checks every value live; `make doctor` diagnoses a setup; `make smoke` runs the whole loop offline with fakes; `make prune` clears old sessions; `make restart` restarts every bridge without unloading it; `make cli` runs tasks, status, proof and ship with no Telegram; multi-repo workspaces, GitHub/Jira/file task sources, and Telegram buttons, live progress, message steering and durable outbox are built in. |
+| **Computer Use (CUADriver)** | With Hermes chosen, `make wizard` can give the agent control of this computer's screen, mouse and keyboard through CUADriver (Hermes' `computer_use` toolset, the pinned `cua-driver` binary installed into `~/.hermes/tools`). It installs the driver when missing, reports the macOS Accessibility and Screen Recording grants, writes `COMPUTER_USE=true`, and enables the toolset in the bridge's Hermes profile and the default profile. `make doctor` checks the driver and the grants. Cline setups skip it; it is local and free. |
+| **Local where it can be** | Cline or Hermes as the agent; OpenRouter or a local model (Ollama, Magnitude, any OpenAI-compatible server) with fallback; local voice notes and spoken replies (`whisper.cpp`, `say`/`espeak-ng`); the code graph on SQLite; the queue in git. Only the bot and the model you pick need the network. |
+| **Everyday operators** | `make wizard` checks every value live; `make doctor` diagnoses a setup; `make smoke` runs the whole loop offline with fakes; `make prune` clears old sessions; `make restart` restarts every bridge without unloading it; `make watchdog` checks every bridge for stuck sessions, dead processes and queued replies; `make cli` runs tasks, status, proof and ship with no Telegram; multi-repo workspaces, GitHub/Jira/file task sources, and Telegram buttons, live progress, message steering and durable outbox are built in. |
 
 The details and numbers are in `docs/workflow.md`, `docs/the-stack.md`,
 `docs/architecture.md` and `CHANGELOG.md`.
@@ -99,7 +100,7 @@ make wizard        # or: node scripts/wizard.mjs
 
 The wizard asks for, in this order, and verifies each one:
 
-1. **Node, git and the agent CLI** - asks whether to run Hermes (the default) or Cline, checks it and the tools on your PATH, and offers to install any missing one (`brew install git`, `npm i -g cline`, or the official Hermes installer script) instead of only printing instructions.
+1. **Node, git and the agent CLI** - asks whether to run Hermes (the default) or Cline, checks it and the tools on your PATH, and offers to install any missing one (`brew install git`, `npm i -g cline`, or the official Hermes installer script) instead of only printing instructions. With Hermes it also asks whether the agent may control this computer with **CUADriver (Computer Use)**: it checks or installs the pinned `cua-driver` through `hermes computer-use install`, reports the macOS Accessibility and Screen Recording grants (printing `hermes computer-use permissions grant` when they are missing), saves `COMPUTER_USE=true|false`, and enables the `computer_use` toolset in the bridge's Hermes profile and the default profile. Cline setups skip it and save `COMPUTER_USE=false`; if the driver cannot be installed the value is turned off with the command to rerun later.
 2. **Telegram bot token** - calls `getMe`, so a typo is caught immediately and
    you see the bot's username before moving on.
 3. **Your chat id** - you send your bot any message, the wizard reads it from
@@ -170,10 +171,12 @@ you want to change.
 | `docs/workflow.md` | The queue: `Approved for Execution`, `In Progress` (cap 1), `Done`, `Backlog`, and the commands `start N`, `approve 1,4`, `done 1`, `add A`, `add+approve A`. |
 | `docs/the-stack.md` | The models we use, the fallback order, and when a local model is good enough. |
 | `stack/` | `docker compose` for a local model (Ollama) and the env it needs. |
-| `bridge/src/voice.mjs` | Local voice notes: Telegram voice notes are transcoded with `ffmpeg` and transcribed by `whisper-cli` (whisper.cpp) on this machine; the model comes from the free `gatelane-models` repo. Spoken commands work like typed ones. |
+| `bridge/src/voice.mjs` | Local voice notes and spoken replies: Telegram voice notes are transcoded with `ffmpeg` and transcribed by `whisper-cli` (whisper.cpp) on this machine (the model comes from the free `gatelane-models` repo), and answers can be spoken back with `say`/`espeak-ng` (`voice on`). Spoken commands work like typed ones. |
 | `bridge/src/local.mjs` | The local engines Gatelane can point at - Ollama, Magnitude (`/inference`), or any OpenAI-compatible server - with the right base URL and how to start each. |
 | `scripts/prune.mjs` | `make prune`: removes local Cline session folders and logs older than `PRUNE_DAYS` (default 7); running, recent, and queue-referenced sessions are kept. |
-| `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git`, repo access, the local engine, `whisper-cli`/`ffmpeg` and disk space, with a fix for each failure. |
+| `scripts/doctor.mjs` | Checks token, chat id, model key, `cline`, `git`, repo access, the local engine, `whisper-cli`/`ffmpeg`, the CUADriver binary and its macOS permissions, and disk space, with a fix for each failure. |
+| `bridge/src/watchdog.mjs`, `scripts/watchdog.mjs` | `make watchdog`: checks each bridge for a chat session that needed an auto-reset, a dead bridge process, a corrupt state file, a Telegram flood wait in progress, queued replies stuck after it ended, or a last answer of "Stopped before answering."; silent when healthy. Every bridge also gets this as a persistent 15-minute Hermes gateway cron. |
+| `bridge/src/computer-use-setup.mjs` | The wizard's CUADriver (Computer Use) step: checks or installs the pinned `cua-driver` through Hermes, reads the macOS Accessibility and Screen Recording grants, and enables the `computer_use` toolset in the bridge's Hermes profile. |
 | `scripts/smoke.mjs` | `make smoke`: the whole loop end to end with a fake Telegram, a throwaway repo and a fake agent. No network. |
 | `docs/` | `quickstart`, `architecture`, `workflow`, `the-stack`, `integrations`, `local-llm`, `cost-model`, `telegram-setup`, `ops`, `security`, `troubleshooting`, `faq`. |
 | `CHANGELOG.md`, `LICENSING.md`, `TRADEMARK.md`, `SECURITY.md` | what changed, what the licence covers, what the name covers, how to report a problem. |
@@ -254,6 +257,12 @@ keep-going nudges continue a stopped turn on the same Hermes session, and
 handled separately, on this machine, for either agent - see
 [Voice notes](#voice-notes-transcribed-on-this-machine).
 
+Every chat answer and task result also ends with a compact footer naming the
+model that answered and today's spend:
+`today usage: 1,500 in / 250 out · $0.0035 · deepseek/deepseek-v4.1-flash-1214`.
+It is read from the local daily ledger (`.gatelane/cost.json`, updated from
+Hermes's `--usage-file` and Cline's usage events), so it costs no model tokens.
+
 ## The rules are yours to set
 
 Everything about how the agent behaves is a value in `.env`, asked for by the
@@ -275,6 +284,7 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `SORT_TIME` | | unused: reply `sort now` when you want the queue reordered |
 | `TASK_TIMEOUT_MINUTES` | `0` | how long one task may run before it is killed; `0` means no limit, the task runs until it is done |
 | `CHAT_TIMEOUT_MINUTES` | `0` | how long a chat message may work before it is killed; `0` means no limit, the turn keeps going until the job is done |
+| `HEARTBEAT_MINUTES` | `5` | while a chat turn or task runs, post a separate `Still working: … · step · elapsed` message this often so the chat notifies you; `0` turns it off |
 | `MODEL_ORDER` | `openrouter` | provider fallback order (`openrouter`, `local`, `local,openrouter`). A provider that fails is skipped while it cools down and the next one answers: a 429/5xx waits longer each time up to half an hour, a refused key rests for an hour and says which |
 | `REASONING_EFFORT` | `high` | reasoning effort for the coding/chat model (`none`/`low`/`medium`/`high`/`xhigh`); queue sorting and titles turn reasoning off |
 | `AUTO_MODEL_SYNC` | `true` | once a day after `MODEL_SYNC_TIME`, read OpenRouter's rankings and switch every bridge on this machine (coding, sorting, Cline settings, Hermes default) to the #1 model by weekly token usage; a failed check changes nothing; `false` disables |
@@ -286,6 +296,9 @@ wizard, and shown again on a re-run with your last answer as the default. Type
 | `VOICE_TRANSCRIBE` | `true` | transcribe Telegram voice notes locally with `whisper.cpp`; `false` only saves the audio file |
 | `VOICE_MODEL` / `VOICE_LANGUAGE` | `base.en` / `en` | local ggml Whisper model and spoken language; the model is cached from the free `gatelane-models` GitHub repo |
 | `VOICE_MODEL_MANIFEST` | GitHub `model.json` | where the split model manifest is fetched once; override for a self-hosted or local model |
+| `VOICE_REPLY` | `false` | answer with text plus a local voice note, spoken with `say`/`espeak-ng` and converted by `ffmpeg`; also toggled in chat with `voice on` / `voice off` |
+| `VOICE_REPLY_VOICE` / `VOICE_REPLY_RATE` | system voice / `180` | macOS `say` voice and words per minute for spoken replies |
+| `COMPUTER_USE` | `true` with Hermes | let the Hermes agent see the screen and use the mouse and keyboard through CUADriver (local, free); the wizard installs `cua-driver`, enables the `computer_use` toolset in the bridge profile and has macOS prompt for Accessibility and Screen Recording; Cline setups store `false` |
 | `CHAT_COMPACTION_STRATEGY` | `basic` | Cline compaction inside chat sessions: `basic` (no extra model call), `agentic` (summariser; costs tokens), `off` |
 | `CLINE_COMPACTION` | `basic` | compaction passed to the `cline` CLI (`--compaction`) for task and CLI chat runs |
 | `TOKEN_SAVINGS` | `on` | harness-side token savings after [MiniMax Code](https://github.com/MiniMax-AI/minimax-code): a long `.clinerules` is sent as the lead of each rule, finished work is kept in a ledger beside the queue (`.gatelane/ledger.json`) instead of in the conversation, rotation handoffs are compacted to the last exchange, and the agent is told about `bridge/src/toolrun.mjs`, a sandboxed script that batches many reads/greps into one short result; `off` sends everything as before |
@@ -377,7 +390,8 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `new` / `new session` | start a fresh chat session (clears old context) |
 | `compact` | rotate the session on the next message, with a short recap of the recent chat |
 | `usage` | model, reasoning effort, session turns, context tokens, session token totals and today's spend |
-| `retry` | run the last request that failed again |
+| `voice` / `voice on` / `voice off` / `voice test` | show, turn on, turn off or test spoken replies; the buttons under each answer do the same |
+| `retry` | run the last request that failed again (`/retry` works too) |
 | `files` | list the files the last task changed |
 | `diff` | send the last task's diff as a file |
 | `sort now` | re-sort the approved queue |
@@ -388,11 +402,16 @@ The bridge registers this list with Telegram, so the `/` menu in the chat shows 
 | `logs` | the tail of the newest run log; `logs file` sends the whole thing |
 | `proof` | the latest Gatelane proof card: gate, files, evidence, model and duration; `proof file` sends the markdown file |
 
-Anything else, on every bridge, goes to that bot's own Cline session, in act
-mode, the same idea as `cline connect telegram`. Each bot keeps its own
-session. Every bot is told to do exactly what you wrote, and it is given that
-bot's queue file so a sentence can change the list. A message while it is
-working steers that same session. The reply is edited in place as it grows.
+Anything else, on every bridge, goes to that bot's own agent session (Hermes
+chat or Cline hub), in act mode, the same idea as `cline connect telegram`. Each
+bot keeps its own session. Every bot is told to do exactly what you wrote, and
+it is given that bot's queue file so a sentence can change the list. Inbound
+messages are saved in a per-chat FIFO before Telegram's offset moves, so none is
+lost across a crash or restart; a message while it is working steers that same
+session. A reply quotes the message you replied to. The reply is edited in
+place as it grows, and its status bubble moves to stay under your newest
+message. A running turn or task also posts a separate `Still working`
+heartbeat every `HEARTBEAT_MINUTES` so the chat notifies you.
 `start` and `rework` remain the direct task runs: a branch, the rules, and the
 gate.
 
@@ -443,6 +462,26 @@ saves `VOICE_TRANSCRIBE=false` with the manual command instead of leaving it bro
 the model download fails during setup it is retried automatically on the first voice
 note. `make doctor` reports both tools. If transcription fails, the saved
 file under `.gatelane/inbox/` and the reason are passed to the agent.
+
+### Spoken replies
+
+Answers can be read aloud too, with no paid speech service. `voice on` in the chat
+(or `VOICE_REPLY=true` in `.env`) makes each model answer arrive as text plus a
+Telegram voice note, spoken on this machine with the system's text-to-speech (`say`
+on macOS, `espeak-ng` on Linux) and converted to Ogg/Opus by `ffmpeg`; markdown, code
+fences and URLs are stripped first and long answers are cut at a sentence boundary.
+`voice off` stops it, `voice` shows whether it is on and the voice in use, and
+`voice test` sends a sample now. The toggle is saved in `state.json` and survives
+restarts. Because local speech is free, every answer carries the choice underneath:
+`Voice reply` for that message and `Voice on (text + voice)` when it is off, or
+`Text only` when it is on. A speech failure is logged and never replaces the text.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `VOICE_REPLY` | `false` | send every answer as text plus a local voice note; `voice on` / `voice off` toggles it |
+| `VOICE_REPLY_VOICE` | system default | macOS `say` voice name (e.g. `Samantha`) |
+| `VOICE_REPLY_RATE` | `180` | words per minute for `say` |
+| `VOICE_TTS_COMMAND` | `say` / `espeak-ng` | override the text-to-speech binary |
 
 ## From a terminal or CI (no Telegram)
 
@@ -495,6 +534,9 @@ launchctl list | grep gatelane
 # restart every bridge (picks up code changes; safe from inside a bridge)
 make restart
 
+# check every bridge now: stuck sessions, dead processes, queued replies
+make watchdog
+
 # or restart just the free bridge
 launchctl kickstart -k gui/$UID/dev.gatelane.bridge
 
@@ -510,6 +552,42 @@ One process, no database. State lives in the queue file and in `~/.cline`. Old l
 Cline session folders and logs are cleaned up with `make prune` (`PRUNE_DAYS=7` by
 default; `node scripts/prune.mjs --dry-run` previews). Running and recent sessions, and
 every session a queue repo's `.gatelane/state.json` still refers to, are always kept.
+
+## Guardrails: it watches itself
+
+A Hermes chat session left wedged behind a lost turn, a silent failure, a dead
+bridge process or a Telegram flood wait used to go unnoticed until someone asked
+why the bot was quiet. The bridge now handles these itself, and a watchdog reports
+what is left:
+
+- **Stuck chat sessions reset themselves.** When Hermes refuses a turn with a lost
+  turn behind it (exit 3, "Your message was not sent"), the bridge starts a fresh
+  session and resends your message, so a wedged session cannot answer "Stopped
+  before answering." forever. A chat turn stopped by `CHAT_TIMEOUT_MINUTES` also
+  rotates the session and says how long it ran (`Stopped after N min before
+  answering.`), so the abandoned transcript is not re-sent on every later message.
+- **A failed turn is never a dead end.** A turn that ends without an answer is
+  kept as the last failed request and cleared only by a real answer; the chat says
+  `Send /retry or send that again.` (`retry` reruns it). Local runtime error
+  details stay in the bridge log, never in the chat.
+- **Telegram flood waits are honored.** A 429 `retry_after` is remembered as a
+  bot-wide deadline, so sends, edits, the command menu and outbox flushes fail
+  fast and stop calling Telegram until it passes; replies stay queued and send
+  automatically when it does. The inbound chat FIFO and the outbox are both kept
+  in `.gatelane/state.json` and replayed after a restart.
+- **The watchdog.** `make watchdog` (or `node scripts/watchdog.mjs`) checks each
+  bridge and reports only what needs attention: a chat session that needed an
+  auto-reset, a dead bridge process (the service pid, with a pid-file fallback), a
+  corrupt state file, a Telegram flood wait in progress (reported once), an outbox
+  still stuck after the flood deadline, or a last answer of "Stopped before
+  answering." It is silent when healthy.
+
+Every bridge profile gets its own persistent watchdog cron, `Gatelane guardrail
+watchdog`, every 15 minutes as a no-agent Hermes gateway job. It checks only that
+bridge and delivers to that bridge's own chat, so a report always comes back to
+the bot it is about. The wizard and every new bridge profile install it, and it
+runs through the launchd/systemd gateway service and the cron ticker, so it
+survives restarts.
 
 ## Local model instead of OpenRouter
 
