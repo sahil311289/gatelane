@@ -313,6 +313,7 @@ test('the wizard downloads a missing local model and the Whisper model during se
     if (cmd === 'which' || cmd === 'where') {
       return { status: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
     }
+    if (cmd === 'hermes') return { status: 0, stdout: '', stderr: '' };
     pullCalls.push([cmd, args]);
     pulled = true;
     return { status: 0, stdout: '', stderr: '' };
@@ -1022,11 +1023,15 @@ test('the wizard can pick Hermes, sets it up and saves AGENT_CLI=hermes', async 
   assert.ok(!installed.includes('cline'), 'the wizard does not require cline when Hermes is picked');
   const profileName = bridgeProfileName({ TELEGRAM_BOT_TOKEN: '123456789:AAHsecret' });
   assert.deepEqual(hermesCalls, [
+    ['hermes', 'computer-use', 'status'],
+    ['hermes', 'computer-use', 'permissions', 'status', '--json'],
     ['hermes', 'config', 'set', 'model.provider', 'openrouter'],
     ['hermes', 'config', 'set', 'model.default', RANKED_TOP],
     ['hermes', 'profile', 'create', profileName, '--clone', '--no-alias'],
     ['hermes', '--profile', profileName, 'gateway', 'install', '--start-now', '--start-on-login'],
     ['hermes', '--profile', profileName, 'cron', 'create', '15m', '--name', 'Gatelane guardrail watchdog', '--no-agent', '--script', 'gatelane-watchdog.sh', '--no-wrap-response', '--deliver', 'telegram:8614315'],
+    ['hermes', '--profile', profileName, 'tools', 'enable', 'computer_use', '--platform', 'cli'],
+    ['hermes', 'tools', 'enable', 'computer_use', '--platform', 'cli'],
   ]);
   const infos = prompter.asked.join('\n');
   assert.match(infos, /passes OPENROUTER_API_KEY from \.env to Hermes/);
@@ -1161,4 +1166,64 @@ test('declining the CodeGraph offer leaves the repo and Cline settings untouched
   await assert.rejects(readFile(join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json'), 'utf8'), {
     code: 'ENOENT',
   });
+});
+
+test('the wizard installs CUADriver and enables Computer Use when chosen', async () => {
+  const repo = await gitRepo();
+  const home = await mkdtemp(join(tmpdir(), 'gatelane-home-'));
+  const envPath = join(home, '.env');
+  const calls = [];
+  let cuaInstalled = false;
+  const runCommand = (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === 'which' || cmd === 'where') {
+      return { status: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
+    }
+    if (cmd === 'hermes' && args[0] === 'computer-use' && args[1] === 'status') {
+      return cuaInstalled
+        ? { status: 0, stdout: 'cua-driver: installed at /opt/cua-driver (0.52.0)\n', stderr: '' }
+        : { status: 1, stdout: 'cua-driver: not installed\n', stderr: '' };
+    }
+    if (cmd === 'hermes' && args[0] === 'computer-use' && args[1] === 'install') {
+      cuaInstalled = true;
+      return { status: 0, stdout: 'installed\n', stderr: '' };
+    }
+    if (cmd === 'hermes' && args[0] === 'computer-use' && args[1] === 'permissions') {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ installed: true, ready: true, accessibility: true, screen_recording: true }),
+        stderr: '',
+      };
+    }
+    return { status: 0, stdout: 'Enabled: computer_use\n', stderr: '' };
+  };
+  const prompter = scripted([
+    ['Token', '123456789:AAHsecret'],
+    ['Path to the work repo', repo],
+    ['Where should the queue file live?', 'same'],
+    ['What should I do?', 'create'],
+    ['Where should the thinking happen', 'openrouter'],
+    ['OpenRouter API key', '***'],
+    ['Optional budget in USD for this key', ''],
+    ['Give the agent control of this computer', true],
+  ]);
+  const result = await runWizard({
+    prompter,
+    fetchImpl: fakeFetch(),
+    envPath,
+    home,
+    configEnv: {},
+    runCommand,
+  });
+
+  assert.equal(result.written, true, prompter.asked.join('\n'));
+  const { values } = await readEnvFile(envPath);
+  assert.equal(values.COMPUTER_USE, 'true');
+  assert.ok(
+    calls.some((call) => call.cmd === 'hermes' && call.args[0] === 'computer-use' && call.args[1] === 'install'),
+    'CUADriver was installed through Hermes',
+  );
+  const enables = calls.filter((call) => call.args.includes('tools') && call.args.includes('computer_use'));
+  assert.equal(enables.length, 2, 'enabled for the default profile and the bridge profile');
+  assert.ok(enables.some((call) => call.args[0] === '--profile'), 'one call targets the bridge profile');
 });

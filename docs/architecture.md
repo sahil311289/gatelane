@@ -55,7 +55,13 @@ adopted. `codegraph.mjs` detects a local CodeGraph index (`.codegraph/`) in the
 work repos and returns the task-prompt note that steers the agent to the
 `codegraph_explore` MCP tool; the wizard uses the same module to index repos and
 merge the MCP server into the Cline CLI settings, and `buildPrompt` renders the
-note as `# Code graph` only when an index exists. `cli.mjs` is the headless driver for the same commands when
+note as `# Code graph` only when an index exists. `computer-use-setup.mjs` is
+the wizard's CUADriver (Computer Use) step: it checks or installs the pinned
+cua-driver binary through `hermes computer-use install`, reads the macOS
+Accessibility and Screen Recording grants, and turns the `computer_use` toolset
+on for the bridge's Hermes profile (`hermes tools enable computer_use`), so the
+agent can see the screen and use the mouse and keyboard without leaving the
+chat. `cli.mjs` is the headless driver for the same commands when
 there is no Telegram bot: it builds the same context and calls `handleCommand`,
 so queue, rules, gates and proof stay one implementation.
 

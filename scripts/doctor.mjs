@@ -17,6 +17,7 @@ import { checkLocalModel, checkOpenRouter, getMe, normalizeBaseUrl } from '../br
 import { engineForUrl } from '../bridge/src/local.mjs';
 import { localServiceStatus } from '../bridge/src/local-service.mjs';
 import { normalizeReasoning, REASONING_LEVELS } from '../bridge/src/reasoning.mjs';
+import { checkComputerUse, checkComputerUsePermissions, computerUseEnabled } from '../bridge/src/computer-use-setup.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -101,6 +102,24 @@ export async function doctor({ envPath = join(ROOT, '.env'), fetchImpl = fetch }
       '',
       path ? '' : 'Install local text-to-speech (say on macOS, espeak-ng on Linux), or set VOICE_REPLY=false and use "voice on" in chat when it is available',
     );
+  }
+
+  const computerUseOn = computerUseEnabled(values);
+  if (computerUseOn) {
+    const status = checkComputerUse({ hermesCommand: agentTool });
+    record(
+      status.ok,
+      `computer use ${status.installed ? status.version || 'cua-driver' : 'not installed'}`,
+      status.installed ? status.path : '',
+      status.ok ? '' : 'Run: hermes computer-use install (or rerun make wizard)',
+    );
+    const perms = checkComputerUsePermissions({ hermesCommand: agentTool });
+    if (perms.checked) {
+      const detail = `${perms.accessibility === true ? 'accessibility' : 'no accessibility'}, ${perms.screenRecording === true ? 'screen recording' : 'no screen recording'}`;
+      record(perms.ok, 'computer use permissions', detail, perms.ok ? '' : 'Run: hermes computer-use permissions grant');
+    }
+  } else {
+    record(true, 'computer use', 'off');
   }
 
   const token = values.TELEGRAM_BOT_TOKEN ?? '';

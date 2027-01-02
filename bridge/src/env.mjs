@@ -9,6 +9,7 @@ import { engineLabel } from './local.mjs';
 import { reasoningEffort } from './reasoning.mjs';
 import { maskSecret } from './secrets.mjs';
 import { voiceEnabled, voiceModelName } from './voice.mjs';
+import { computerUseEnabled } from './computer-use-setup.mjs';
 
 export const ENV_KEYS = [
   'TELEGRAM_BOT_TOKEN',
@@ -61,6 +62,7 @@ export const ENV_KEYS = [
   'VOICE_REPLY_VOICE',
   'VOICE_REPLY_RATE',
   'VOICE_TTS_COMMAND',
+  'COMPUTER_USE',
   'TASK_TIMEOUT_MINUTES',
   'CHAT_TIMEOUT_MINUTES',
   'HEARTBEAT_MINUTES',
@@ -183,6 +185,7 @@ function groupOf(key) {
   if (key === 'TASK_SOURCE' || key.startsWith('GITHUB_') || key.startsWith('JIRA_')) return 'Tasks come from';
   if (RAW_RULES.includes(key)) return 'Rules';
   if (key.startsWith('VOICE_')) return 'Voice notes';
+  if (key.startsWith('COMPUTER_')) return 'Computer use';
   return 'Behaviour';
 }
 
@@ -277,6 +280,7 @@ export function envSummary(values) {
     ['Chat output cap', `${values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per model call`],
     ['CLI output cap', `${values.CLI_MAX_OUTPUT_TOKENS || values.CHAT_MAX_OUTPUT_TOKENS || '16000'} tokens per CLI model call`],
     ['Voice notes', voiceEnabled(values) ? `local whisper.cpp · ${voiceModelName(values)}` : 'off'],
+    ['Computer use', computerUseEnabled(values) ? 'CUADriver (local mouse, keyboard, screen)' : 'off'],
     ['Chat compaction', values.CHAT_COMPACTION_STRATEGY || 'basic'],
     ['Token savings', ['off', 'false', '0', 'no'].includes(String(values.TOKEN_SAVINGS ?? '').trim().toLowerCase()) ? 'off' : 'on'],
     ['CLI compaction', values.CLINE_COMPACTION || 'basic'],

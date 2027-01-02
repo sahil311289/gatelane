@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { bridgeHermesHome, bridgeProfileName } from './hermes.mjs';
+import { computerUseEnabled, enableComputerUseToolset } from './computer-use-setup.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const CRON_TICK_LABEL = 'dev.gatelane.cron-tick';
@@ -261,7 +262,19 @@ export function ensureBridgeHermesProfile(values = {}, {
     bridgeEnvPath,
   });
   if (!watchdog.ok) log(`watchdog cron ${name}: ${watchdog.error}`);
-  return { ok: true, name, dir, created, envChanged, configChanged, model, gateway, watchdog };
+  let computerUse = null;
+  if (computerUseEnabled(values)) {
+    const env = { ...process.env };
+    delete env.HERMES_HOME;
+    computerUse = enableComputerUseToolset({
+      runCommand,
+      hermesCommand: String(command || values.HERMES_COMMAND || 'hermes').trim() || 'hermes',
+      env,
+      profile: name,
+    });
+    if (!computerUse.ok) log(`computer use toolset ${name}: ${computerUse.detail || 'enable failed'}`);
+  }
+  return { ok: true, name, dir, created, envChanged, configChanged, model, gateway, watchdog, computerUse };
 }
 
 // Install this bridge profile's Hermes gateway as a persistent launchd/systemd

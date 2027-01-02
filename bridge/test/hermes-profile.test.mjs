@@ -117,6 +117,41 @@ test('ensuring a bridge profile creates it once, pins its bot, sets its model an
   assert.equal(calls[3], `hermes --profile ${name} gateway install --start-now --start-on-login`);
 });
 
+test('ensuring a bridge profile with COMPUTER_USE enables the computer_use toolset in that profile', async () => {
+  const home = await tempHome();
+  const values = {
+    TELEGRAM_BOT_TOKEN: '55555:bridge-token',
+    TELEGRAM_CHAT_ID: '8614315103',
+    HERMES_COMMAND: 'hermes',
+    OPENROUTER_CODING_MODEL: 'acme/top-model',
+    COMPUTER_USE: 'true',
+  };
+  const name = bridgeProfileName(values);
+  const dir = bridgeHermesHome(values, home);
+  const calls = [];
+  const runCommand = (cmd, args, opts) => {
+    calls.push({ line: [cmd, ...args].join(' '), env: opts?.env });
+    if (args[0] === 'profile' && args[1] === 'create') {
+      mkdirSync(join(dir, 'cron'), { recursive: true });
+      writeFileSync(join(dir, 'config.yaml'), 'model: {}\n');
+      writeFileSync(join(dir, '.env'), '');
+    }
+    if (args[0] === '--profile' && args[2] === 'cron' && args[3] === 'create') {
+      writeFileSync(
+        join(dir, 'cron', 'jobs.json'),
+        JSON.stringify({ jobs: [{ id: 'watchdogjob', name: 'Gatelane guardrail watchdog', script: 'gatelane-watchdog.sh' }] }),
+      );
+    }
+    return { status: 0, stdout: 'Enabled: computer_use\n', stderr: '' };
+  };
+  const result = ensureBridgeHermesProfile(values, { home, runCommand });
+  assert.equal(result.ok, true);
+  assert.equal(result.computerUse.ok, true);
+  const enable = calls.find((call) => call.line.includes('tools enable'));
+  assert.equal(enable.line, `hermes --profile ${name} tools enable computer_use --platform cli`);
+  assert.equal('HERMES_HOME' in enable.env, false);
+});
+
 test('a gateway service install failure is reported on the profile result', async () => {
   const home = await tempHome();
   const values = { TELEGRAM_BOT_TOKEN: '55555:bridge-token' };

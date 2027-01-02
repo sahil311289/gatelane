@@ -37,6 +37,7 @@ import { readEnvFile, writeEnvFile, envSummary } from '../bridge/src/env.mjs';
 import { REASONING_OPTIONS, reasoningEffort } from '../bridge/src/reasoning.mjs';
 import { VOICE_MODEL_MANIFEST_URL, ensureVoiceModel } from '../bridge/src/voice.mjs';
 import { ensureVoicePackages } from '../bridge/src/voice-setup.mjs';
+import { computerUseEnabled, enableComputerUseToolset, ensureComputerUse } from '../bridge/src/computer-use-setup.mjs';
 import { ensurePrerequisites } from '../bridge/src/prereq-setup.mjs';
 import {
   detectGateCommand,
@@ -289,6 +290,32 @@ export async function runWizard({
       const goOn = await prompter.yesNo('Continue anyway and fix it later?', { defaultValue: false });
       if (!goOn) return { written: false, reason: `missing:${prereq.missing.join(',')}` };
     }
+  }
+
+  if (agentBackend === 'hermes') {
+    values.COMPUTER_USE = String(
+      await prompter.yesNo('Give the agent control of this computer with CUADriver (Computer Use)?', {
+        defaultValue: (values.COMPUTER_USE ?? 'true') !== 'false',
+        help: 'Lets the agent see the screen and use the mouse and keyboard in the background. Local and free; installed through Hermes (cua-driver). macOS asks for Accessibility and Screen Recording.',
+      }),
+    );
+    if (values.COMPUTER_USE === 'true') {
+      const cua = await ensureComputerUse({
+        prompter,
+        runCommand,
+        hermesCommand: agentBin,
+        env: configEnv,
+      });
+      if (!cua.ok) {
+        values.COMPUTER_USE = 'false';
+        if (cua.reason !== 'unsupported') {
+          prompter.info('Computer Use turned off for now; run make wizard again once CUADriver is installed.');
+        }
+      }
+    }
+  } else {
+    values.COMPUTER_USE = 'false';
+    prompter.info('Computer Use is a Hermes tool; skipped because Cline is the agent.');
   }
 
   // 2. bot token -----------------------------------------------------------
@@ -1214,6 +1241,21 @@ export async function runWizard({
     });
     if (profile.ok) prompter.ok(`Hermes profile ${profile.name} ready: crons made in this bridge report back here.`);
     else prompter.warn(`Could not set up the bridge's Hermes profile: ${profile.error}`);
+    if (profile.ok && profile.computerUse) {
+      if (profile.computerUse.ok) prompter.ok(`Computer Use enabled in Hermes profile ${profile.name}.`);
+      else prompter.warn(`Could not enable Computer Use in Hermes profile ${profile.name}: ${profile.computerUse.detail || 'enable failed'}`);
+    }
+    if (computerUseEnabled(values)) {
+      const hostEnv = { ...configEnv };
+      delete hostEnv.HERMES_HOME;
+      const host = enableComputerUseToolset({
+        runCommand,
+        hermesCommand: String(values.HERMES_COMMAND || 'hermes').trim() || 'hermes',
+        env: hostEnv,
+      });
+      if (host.ok) prompter.ok('Computer Use enabled in the default Hermes profile.');
+      else prompter.warn(`Could not enable Computer Use in Hermes: ${host.detail || 'enable failed'}`);
+    }
     const ticker = ensureCronTicker({ root: ROOT, home, runCommand });
     if (ticker.ok) prompter.ok('Bridge cron ticker installed (starts at boot).');
     else prompter.warn(`Could not install the bridge cron ticker: ${ticker.error}`);
